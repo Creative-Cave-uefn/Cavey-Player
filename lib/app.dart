@@ -41,6 +41,7 @@ import 'core/media_keys.dart';
 import 'core/share_link.dart';
 import 'core/updater.dart';
 import 'ui/ambient.dart';
+import 'ui/capped_ticker.dart' show HiddenFreeze;
 import 'ui/onboarding.dart';
 import 'ui/window_bar.dart';
 import 'ui/shell.dart';
@@ -362,7 +363,9 @@ class CavePlayerApp extends StatelessWidget {
         theme: buildTheme(),
         // Стеклянный фон под всеми экранами, включая первый запуск и диалоги.
         // Выделяемый текст не должен менять указатель на «текстовый»: над ссылками остаётся рука, над остальным — стрелка
-        builder: (context, child) => DefaultSelectionStyle(
+        // HiddenFreeze: пока окно свёрнуто или в трее, весь визуал стоит
+        builder: (context, child) => HiddenFreeze(
+          child: DefaultSelectionStyle(
           mouseCursor: MouseCursor.defer,
           child: Stack(children: [
             const Positioned.fill(child: AmbientBackground()),
@@ -374,6 +377,7 @@ class CavePlayerApp extends StatelessWidget {
               ]),
             ),
           ]),
+          ),
         ),
         home: ListenableBuilder(
           listenable: Listenable.merge([app.accounts, app.lib]),

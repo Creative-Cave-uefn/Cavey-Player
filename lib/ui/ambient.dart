@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import '../app.dart';
 import '../core/player.dart';
 import '../core/store.dart';
+import '../core/visibility.dart';
 import 'aura.dart';
 import 'capped_ticker.dart';
 import 'theme.dart';
@@ -339,7 +340,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final mute = _hidden || still || paused || AmbientScope.suspended.value;
+    final mute = _hidden || still || paused || AmbientScope.suspended.value || windowAway.value;
     if (!mute) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
@@ -403,6 +404,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.mode.addListener(_updateTicker);
     AmbientScope.suspended.addListener(_updateTicker);
+    windowAway.addListener(_updateTicker);
     final covers = Services.of(context).covers;
     void changed() {
       _sync();
@@ -457,6 +459,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _retryTimer?.cancel();
     AmbientScope.mode.removeListener(_updateTicker);
     AmbientScope.suspended.removeListener(_updateTicker);
+    windowAway.removeListener(_updateTicker);
     _unlisten?.call();
     _ticker?.dispose();
     _auraMix.dispose();

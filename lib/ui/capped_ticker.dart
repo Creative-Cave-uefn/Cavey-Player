@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../core/visibility.dart';
 
 /// Тикер с ограничением кадров. Обычный тикер просыпается на каждом кадре монитора (60–144 раз в секунду)
 /// и каждый раз заставляет окно перерисоваться. Этот ждёт [interval] между кадрами по таймеру, и всё это время
@@ -106,4 +110,82 @@ mixin CappedTickerProviderStateMixin<T extends StatefulWidget> on State<T> imple
     _mode = null;
     super.dispose();
   }
+}
+
+/// Замораживает весь визуал, пока окна не видно: все тикеры ниже по дереву (анимации, караоке, полосы)
+/// останавливаются через TickerMode, а [windowAway] сообщает остальным (фон, полоса перемотки), что рисовать некому.
+/// Окно скрыто, если Windows так сообщает, если оно свёрнуто или убрано в трей
+class HiddenFreeze extends StatefulWidget {
+  final Widget child;
+  const HiddenFreeze({super.key, required this.child});
+
+  @override
+  State<HiddenFreeze> createState() => _HiddenFreezeState();
+}
+
+class _HiddenFreezeState extends State<HiddenFreeze> with WidgetsBindingObserver, WindowListener {
+  bool _lifecycleHidden = false;
+  bool _minimized = false;
+
+  void _update() {
+    final away = _lifecycleHidden || _minimized || trayHidden.value;
+    if (away == windowAway.value) return;
+    windowAway.value = away;
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    trayHidden.addListener(_update);
+    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      try {
+        windowManager.addListener(this);
+      } catch (_) {}
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    trayHidden.removeListener(_update);
+    try {
+      windowManager.removeListener(this);
+    } catch (_) {}
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleHidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    _update();
+  }
+
+  @override
+  void onWindowMinimize() {
+    _minimized = true;
+    _update();
+  }
+
+  @override
+  void onWindowRestore() {
+    _minimized = false;
+    _update();
+  }
+
+  @override
+  void onWindowMaximize() {
+    _minimized = false;
+    _update();
+  }
+
+  @override
+  void onWindowFocus() {
+    _minimized = false;
+    _update();
+  }
+
+  @override
+  Widget build(BuildContext context) => TickerMode(enabled: !windowAway.value, child: widget.child);
 }

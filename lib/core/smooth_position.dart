@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'player.dart';
+import 'visibility.dart';
 
 /// Позиция воспроизведения для полосы перемотки без рывков.
 /// Движок присылает позицию несколько раз в секунду, и полоса прыгает; здесь между такими сообщениями
@@ -71,6 +72,8 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
       _running = false;
       return;
     }
+    // Окна не видно — полосу рисовать некому
+    if (windowAway.value) return;
     notifyListeners();
   }
 
