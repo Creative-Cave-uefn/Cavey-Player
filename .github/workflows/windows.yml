@@ -151,6 +151,17 @@ jobs:
             -replace 'L"cave_player"', 'L"Cavey"' `
             -replace 'Win32Window::Size size\(1280, 720\)', 'Win32Window::Size size(1240, 800)' |
             Set-Content $main
+          # Обход flutter/flutter#183262: движок под Windows засыпает окно сообщениями WM_NULL и держит ядро процессора
+          # занятым даже в простое. При WM_NULL ждём до 1 мс следующего события, а не крутимся впустую
+          $src = Get-Content $main -Raw
+          $loop = "while (::GetMessage(&msg, nullptr, 0, 0)) {"
+          if ($src.Contains($loop)) {
+            $fix = $loop + "`n    if (msg.message == WM_NULL) {`n      ::MsgWaitForMultipleObjectsEx(0, nullptr, 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE);`n    }"
+            Set-Content $main $src.Replace($loop, $fix) -NoNewline
+            Write-Output 'main.cpp: обход WM_NULL добавлен'
+          } else {
+            Write-Output '::warning::main.cpp: цикл сообщений не найден, обход WM_NULL не добавлен'
+          }
 
       - run: flutter pub get
 
