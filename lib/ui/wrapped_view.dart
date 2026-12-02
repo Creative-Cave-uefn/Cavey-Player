@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -29,6 +30,9 @@ const kWrappedYear = 2026;
 
 /// Ключ в настройках вида: Wrapped включён из секретных настроек
 const kWrappedFlag = 'secret.wrapped2026';
+
+/// Музыка в Wrapped (по умолчанию включена)
+const kWrappedMusic = 'secret.wrapped.music';
 
 bool wrappedEnabled(AppServices app) => app.settings.viewOf(kWrappedFlag, '0') == '1';
 
@@ -99,17 +103,17 @@ const _ink = Color(0xFFF6F1E7);
 
 const _palettes = <WrappedPalette>[
   // Ночь: фиолетовый и жёлтый — главные цвета этого года
-  WrappedPalette(Color(0xFF0E0820), Color(0xFF6D2CFF), Color(0xFFFFC93C), Color(0xFFFF4FA3), Color(0xFFFFD86B), _yellow),
+  WrappedPalette(Color(0xFF0E0820), Color(0xFF6D2CFF), Color(0xFFFFC93C), Color(0xFFFF4FA3), Color(0xFFD9C8FF), _yellow),
   // Северное сияние
   WrappedPalette(Color(0xFF06141A), Color(0xFF15C6A5), Color(0xFFC6F432), Color(0xFF5B6CFF), Color(0xFFB9F5E1), Color(0xFFC6F432)),
   // Закат
-  WrappedPalette(Color(0xFF1A0A10), Color(0xFFFF4F6D), Color(0xFFFF9A3C), Color(0xFF8B5CFF), Color(0xFFFFB38A), Color(0xFFFFB13C)),
+  WrappedPalette(Color(0xFF1A0A10), Color(0xFFFF4F6D), Color(0xFFFF9A3C), Color(0xFF8B5CFF), Color(0xFFFFC9D6), Color(0xFFFFB13C)),
   // Глубина
   WrappedPalette(Color(0xFF070B1E), Color(0xFF2F6BFF), Color(0xFF8B5CFF), Color(0xFF00E0FF), Color(0xFFA9C4FF), Color(0xFF7FD8FF)),
   // Неон
   WrappedPalette(Color(0xFF12061A), Color(0xFFE23CFF), Color(0xFF6D2CFF), Color(0xFFFFD23F), Color(0xFFF0A8FF), Color(0xFFFF7BEA)),
   // Лайм
-  WrappedPalette(Color(0xFF0B1206), Color(0xFF9BE22F), Color(0xFFFFD23F), Color(0xFF15C6A5), Color(0xFFE4FF9C), Color(0xFFD7FF5C)),
+  WrappedPalette(Color(0xFF0B1206), Color(0xFF9BE22F), Color(0xFFFFD23F), Color(0xFF15C6A5), Color(0xFFD2F5D0), Color(0xFFD7FF5C)),
 ];
 
 TextStyle _mono(double size, {Color color = const Color(0xFF1A1A1A), FontWeight weight = FontWeight.w500}) {
@@ -147,6 +151,19 @@ class _TopoPainter extends CustomPainter {
       : super(repaint: repaint);
 
   static const _cols = 36;
+
+  static Float32List _grain(int seed, int n) {
+    final r = Random(seed);
+    final out = Float32List(n * 2);
+    for (var i = 0; i < n; i++) {
+      out[i * 2] = r.nextDouble() * _kW;
+      out[i * 2 + 1] = r.nextDouble() * _kH;
+    }
+    return out;
+  }
+
+  static final Float32List _grainLight = _grain(7, 5000);
+  static final Float32List _grainDark = _grain(11, 5000);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -256,10 +273,21 @@ class _TopoPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
-          ..strokeWidth = (major ? 1.6 : 0.9) * (1 + 0.4 * beat)
-          ..color = Color.lerp(pal.line, pal.accent, k)!.withValues(alpha: (major ? 0.55 : 0.28) + 0.15 * beat),
+          ..strokeWidth = (major ? 1.3 : 0.7) * (1 + 0.35 * beat)
+          ..color = Color.lerp(pal.line, Colors.white, k * 0.5)!.withValues(alpha: (major ? 0.32 : 0.13) + 0.12 * beat),
       );
     }
+
+    // Зерно, как на плёнке
+    canvas.save();
+    canvas.scale(w / _kW, h / _kH);
+    canvas.drawRawPoints(ui.PointMode.points, _grainLight, Paint()
+      ..color = Colors.white.withValues(alpha: 0.07)
+      ..strokeWidth = 1);
+    canvas.drawRawPoints(ui.PointMode.points, _grainDark, Paint()
+      ..color = Colors.black.withValues(alpha: 0.16)
+      ..strokeWidth = 1.2);
+    canvas.restore();
 
     // Лёгкая виньетка, чтобы текст читался
     canvas.drawRect(
@@ -321,6 +349,14 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
   bool _paused = false;
   String? _saved;
 
+  /// Предыдущая история: тает и улетает «на камеру», пока появляется новая
+  int? _prevI;
+
+  late AppServices _app;
+  bool _music = true;
+  bool _startedMusic = false;
+  int _musicGen = 0;
+
   WrappedStats get s => widget.stats;
 
   @override
@@ -336,10 +372,77 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     _enter.forward(from: 0);
     _progress.duration = _stories[0].duration;
     _progress.forward(from: 0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_soundtrack());
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _app = Services.of(context);
+    _music = _app.settings.viewOf(kWrappedMusic, '1') == '1';
+  }
+
+  Track? _top(int k) => k < s.topTracks.length ? s.topTracks[k].track : null;
+
+  /// Своя музыка у каждой истории, как в Spotify Wrapped
+  Track? _trackFor(String id) =>
+      (switch (id) {
+        'first' => s.intro?.track,
+        'minutes' => _top(1),
+        'receipt' => _top(2),
+        'cards' => s.topArtists.isEmpty ? null : s.topArtists.first.top,
+        'album' => s.topAlbum?.sample,
+        'status' => _top(4) ?? _top(1),
+        'age' => _top(3),
+        'twin' => s.twin?.gift,
+        'rank' => _top(2),
+        _ => _top(0),
+      }) ??
+      _top(0);
+
+  Future<void> _soundtrack() async {
+    if (!_music || !s.enough || !mounted) return;
+    final t = _trackFor(_stories[_i].id);
+    if (t == null) return;
+    final player = _app.player;
+    final gen = ++_musicGen;
+    if (player.current?.id == t.id) {
+      if (!player.playing) unawaited(player.play());
+      return;
+    }
+    _startedMusic = true;
+    try {
+      await player.playTracks([t], 0);
+      // Сразу с припева: ждём, когда станет известна длительность, и прыгаем на треть трека
+      for (var k = 0; k < 40 && gen == _musicGen && mounted; k++) {
+        final d = player.duration;
+        if (player.current?.id == t.id && d > const Duration(seconds: 40)) {
+          await player.seek(d * 0.3);
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } catch (_) {}
+  }
+
+  void _toggleMusic() {
+    setState(() => _music = !_music);
+    _app.settings.view[kWrappedMusic] = _music ? '1' : '0';
+    _app.lib.viewChanged();
+    if (_music) {
+      unawaited(_soundtrack());
+    } else {
+      _musicGen++;
+      if (_app.player.playing) unawaited(_app.player.pause());
+    }
   }
 
   @override
   void dispose() {
+    _musicGen++;
+    if (_startedMusic && _app.player.playing) unawaited(_app.player.pause());
     _ticker.dispose();
     _enter.dispose();
     _progress.dispose();
@@ -352,9 +455,11 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     final cur = _stories.isEmpty ? 0 : _stories[_i.clamp(0, _stories.length - 1)].pal;
     setState(() {
       _fromPal = cur;
+      _prevI = i == _i ? null : _i;
       _i = i;
       _saved = null;
     });
+    unawaited(_soundtrack());
     _enter.forward(from: 0);
     _progress.duration = _stories[i].duration;
     if (_paused) {
@@ -478,6 +583,29 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                           ),
                         ),
                       ),
+                      if (_prevI != null)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: AnimatedBuilder(
+                              animation: _enter,
+                              builder: (context, _) {
+                                final k = Curves.easeIn.transform((_enter.value / 0.22).clamp(0.0, 1.0));
+                                if (k >= 1) return const SizedBox.shrink();
+                                final old = _stories[_prevI!];
+                                return Opacity(
+                                  opacity: 1 - k,
+                                  child: Transform.scale(
+                                    scale: 1 + 0.12 * k,
+                                    child: KeyedSubtree(
+                                      key: ValueKey('old:${old.id}'),
+                                      child: _WrappedScope(clock: _clock, child: old.build(context, 1)),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
                       Positioned.fill(
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
@@ -571,6 +699,13 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
               right: 18,
               child: Row(children: [
                 _SideButton(
+                  icon: _music ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                  tooltip: _music ? 'Без музыки' : 'С музыкой',
+                  small: true,
+                  onTap: _toggleMusic,
+                ),
+                const SizedBox(width: 8),
+                _SideButton(
                   icon: _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
                   tooltip: _paused ? 'Продолжить (пробел)' : 'Пауза (пробел)',
                   small: true,
@@ -654,8 +789,8 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _rise(t, 0.05, Text(_name.isEmpty ? 'Привет!' : 'Привет, $_name', style: _body(18, color: _ink.withValues(alpha: 0.85)))),
         const Spacer(),
-        _rise(t, 0.12, Text('Cavey', style: _head(64))),
-        _rise(t, 0.2, Text('Wrapped', style: _head(64, color: p.accent))),
+        _reveal(t, 0.12, _OneLine(Text('Cavey', maxLines: 1, softWrap: false, style: _head(64)))),
+        _reveal(t, 0.2, _OneLine(Text('Wrapped', maxLines: 1, softWrap: false, style: _head(64, color: p.accent)))),
         const SizedBox(height: 6),
         _rise(
           t,
@@ -689,7 +824,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
       padding: const EdgeInsets.fromLTRB(28, 80, 28, 40),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Spacer(),
-        _rise(t, 0.05, Text('Карта пока почти пустая', style: _head(34))),
+        _reveal(t, 0.05, Text('Карта пока почти пустая', style: _head(34))),
         const SizedBox(height: 18),
         _rise(
             t,
@@ -710,9 +845,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 74, 28, 36),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.05, Text('С чего всё началось', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.05, _Kicker('С чего всё началось', color: _pal.accent)),
         const SizedBox(height: 10),
-        _rise(t, 0.12, Text('Твой год открыл этот трек', style: _head(32))),
+        _reveal(t, 0.12, Text('Твой год открыл этот трек', style: _head(32))),
         const Spacer(),
         Center(
           child: _pop(
@@ -720,7 +855,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
             0.25,
             Transform.rotate(
               angle: -0.05,
-              child: _CoverCard(track: w.track, size: 230),
+              child: _CoverCard(track: w.track, size: 230, glow: _pal.a),
             ),
           ),
         ),
@@ -741,12 +876,12 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 80, 28, 40),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.05, Text('В этом году ты слушал(а)', style: _head(26))),
+        _reveal(t, 0.05, Text('В этом году ты слушал(а)', style: _head(26))),
         const Spacer(),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(groupDigits(n), style: _head(110, color: _pal.accent, height: 1)),
+          child: Text(groupDigits(n), style: _head(110, color: _pal.accent, height: 1).copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()])),
         ),
         _rise(t, 0.2, Text(plural(s.minutes, 'минуту', 'минуты', 'минут'), style: _head(36))),
         const Spacer(),
@@ -837,7 +972,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 60, 24, 24),
       child: Column(children: [
-        _rise(t, 0.02, Text('Твой чек за год', style: _head(26))),
+        _reveal(t, 0.02, Text('Твой чек за год', style: _head(26))),
         const SizedBox(height: 16),
         Expanded(
           child: Align(
@@ -860,22 +995,21 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 74, 28, 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.05, Text('Трек года', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.05, _Kicker('Трек года', color: _pal.accent)),
         const SizedBox(height: 8),
-        _rise(t, 0.1, Text('Ты не мог(ла) остановиться', style: _head(30))),
+        _reveal(t, 0.1, Text('Ты не мог(ла) остановиться', style: _head(30))),
         const Spacer(),
-        Center(
-          child: SizedBox(
-            width: 330,
-            height: 240,
-            child: Stack(alignment: Alignment.center, children: [
-              Positioned(
-                left: 40 + 100 * Curves.easeOutBack.transform(((t - 0.3) / 0.5).clamp(0.0, 1.0)),
-                child: _Vinyl(track: w.track, size: 220),
-              ),
-              Positioned(left: 30, child: _pop(t, 0.15, _CoverCard(track: w.track, size: 220))),
-            ]),
-          ),
+        SizedBox(
+          width: double.infinity,
+          height: 230,
+          child: Stack(clipBehavior: Clip.none, children: [
+            Positioned(
+              left: 10 + 112 * Curves.easeOutBack.transform(((t - 0.3) / 0.5).clamp(0.0, 1.0)),
+              top: 5,
+              child: _Vinyl(track: w.track, size: 220),
+            ),
+            Positioned(left: 0, top: 0, child: _pop(t, 0.15, _CoverCard(track: w.track, size: 230, glow: _pal.a))),
+          ]),
         ),
         const Spacer(),
         _rise(t, 0.4, Text(w.track.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: _head(28))),
@@ -901,7 +1035,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 74, 24, 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.03, Text('Твои треки года', style: _head(32))),
+        _reveal(t, 0.03, Text('Твои треки года', style: _head(32))),
         const SizedBox(height: 26),
         for (var k = 0; k < s.topTracks.length; k++)
           _rise(
@@ -943,9 +1077,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 72, 22, 26),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.02, Text('Новый пак!', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.02, _Kicker('Новый пак!', color: _pal.accent)),
         const SizedBox(height: 6),
-        _rise(t, 0.06, Text('Карточки твоих исполнителей года', style: _head(26))),
+        _reveal(t, 0.06, Text('Карточки твоих исполнителей года', style: _head(26))),
         const Spacer(),
         SizedBox(
           height: 250,
@@ -996,9 +1130,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 74, 28, 34),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.04, Text('Альбом года', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.04, _Kicker('Альбом года', color: _pal.accent)),
         const SizedBox(height: 8),
-        _rise(t, 0.1, Text('Эту коробку ты затёр(ла) до дыр', style: _head(28))),
+        _reveal(t, 0.1, Text('Эту коробку ты затёр(ла) до дыр', style: _head(28))),
         const Spacer(),
         SizedBox(
           height: 230,
@@ -1061,9 +1195,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 80, 28, 40),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.04, Text('Sound Status', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.04, _Kicker('Sound Status', color: _pal.accent)),
         const SizedBox(height: 8),
-        _rise(t, 0.1, Text('Твои отношения с музыкой в этом году:', style: _head(24))),
+        _reveal(t, 0.1, Text('Твои отношения с музыкой в этом году:', style: _head(24))),
         const Spacer(),
         Center(
           child: _pop(
@@ -1102,11 +1236,11 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 80, 28, 40),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.04, Text('Listening Age', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.04, _Kicker('Listening Age', color: _pal.accent)),
         const SizedBox(height: 8),
-        _rise(t, 0.1, Text('По музыке тебе', style: _head(30))),
+        _reveal(t, 0.1, Text('По музыке тебе', style: _head(30))),
         const Spacer(),
-        Center(child: Text('$n', style: _head(190, color: _pal.accent, height: 1))),
+        Center(child: Text('$n', style: _head(190, color: _pal.accent, height: 1).copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]))),
         Center(child: _rise(t, 0.4, Text(plural(s.listeningAge ?? 0, 'год', 'года', 'лет'), style: _head(36)))),
         const Spacer(),
         _rise(
@@ -1127,9 +1261,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 74, 28, 30),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.04, Text('Audio Twin', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.04, _Kicker('Audio Twin', color: _pal.accent)),
         const SizedBox(height: 8),
-        _rise(t, 0.1, Text('В компании есть человек с твоим вкусом', style: _head(26))),
+        _reveal(t, 0.1, Text('В компании есть человек с твоим вкусом', style: _head(26))),
         const Spacer(),
         SizedBox(
           height: 150,
@@ -1180,9 +1314,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 80, 28, 40),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _rise(t, 0.04, Text('Ты и компания', style: _body(16, color: _pal.accent))),
+        _rise(t, 0.04, _Kicker('Ты и компания', color: _pal.accent)),
         const SizedBox(height: 8),
-        _rise(t, 0.1, Text(first ? 'Никто не слушал больше тебя' : 'По минутам за год ты', style: _head(28))),
+        _reveal(t, 0.1, Text(first ? 'Никто не слушал больше тебя' : 'По минутам за год ты', style: _head(28))),
         const Spacer(),
         _pop(
           t,
@@ -1299,6 +1433,35 @@ Widget _rise(double t, double delay, Widget child) {
   return Opacity(opacity: k, child: Transform.translate(offset: Offset(0, (1 - k) * 26), child: child));
 }
 
+/// Заголовок выезжает из-под маски снизу
+Widget _reveal(double t, double delay, Widget child) {
+  final k = Curves.easeOutQuart.transform(_local(t, delay, 0.45));
+  return ClipRect(child: Transform.translate(offset: Offset(0, (1 - k) * 64), child: child));
+}
+
+/// Строка, которая уменьшается, если не влезает по ширине (никогда не переносится)
+class _OneLine extends StatelessWidget {
+  final Widget child;
+  const _OneLine(this.child);
+
+  @override
+  Widget build(BuildContext context) => FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: child);
+}
+
+/// Маленькая подпись над заголовком: капсом, с разрядкой и чёрточкой
+class _Kicker extends StatelessWidget {
+  final String text;
+  final Color color;
+  const _Kicker(this.text, {required this.color});
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 18, height: 2, color: color),
+        const SizedBox(width: 8),
+        Text(text.toUpperCase(), style: _body(12, color: color, weight: FontWeight.w800).copyWith(letterSpacing: 2.4)),
+      ]);
+}
+
 /// Выпрыгивает с небольшим перелётом
 Widget _pop(double t, double delay, Widget child) {
   final raw = _local(t, delay, 0.4);
@@ -1324,13 +1487,17 @@ class _WrappedScope extends InheritedWidget {
 class _CoverCard extends StatelessWidget {
   final Track track;
   final double size;
-  const _CoverCard({required this.track, required this.size});
+  final Color? glow;
+  const _CoverCard({required this.track, required this.size, this.glow});
 
   @override
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
-          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 30, offset: Offset(0, 14))],
+          boxShadow: [
+            if (glow != null) BoxShadow(color: glow!.withValues(alpha: 0.55), blurRadius: 70, spreadRadius: 6),
+            const BoxShadow(color: Colors.black54, blurRadius: 30, offset: Offset(0, 14)),
+          ],
         ),
         child: CoverImage(track: track, size: size, radius: 10),
       );
@@ -1431,7 +1598,7 @@ class _ArtistCard extends StatelessWidget {
       alignment: Alignment.center,
       child: Text(artist.name.isEmpty ? '?' : artist.name.characters.first.toUpperCase(), style: _head(34, color: const Color(0xFF15111F))),
     );
-    return Container(
+    final card = Container(
       width: w,
       height: h,
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
@@ -1472,6 +1639,40 @@ class _ArtistCard extends StatelessWidget {
         ),
       ]),
     );
+    // Голографический блик: полоса света медленно проходит по карточке
+    final clock = _WrappedScope.of(context);
+    return Stack(children: [
+      card,
+      Positioned.fill(
+        child: IgnorePointer(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: ValueListenableBuilder<double>(
+              valueListenable: clock,
+              builder: (context, v, _) {
+                final x = ((v * 0.45 + rank * 0.17) % 1.6) * 2 - 1.3;
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment(x - 0.6, -1),
+                      end: Alignment(x + 0.6, 1),
+                      colors: [
+                        Colors.transparent,
+                        const Color(0x22FF7BEA),
+                        Colors.white.withValues(alpha: rank == 1 ? 0.28 : 0.16),
+                        const Color(0x2266E0FF),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.3, 0.42, 0.5, 0.58, 0.7],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    ]);
   }
 }
 
@@ -1690,7 +1891,7 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
                 ]),
                 const Spacer(),
                 Text('Твой', style: _head(54)),
-                Text('Wrapped $kWrappedYear', style: _head(54, color: _yellow)),
+                _OneLine(Text('Wrapped $kWrappedYear', maxLines: 1, softWrap: false, style: _head(54, color: _yellow))),
                 Text('готов', style: _head(54)),
                 const SizedBox(height: 18),
                 Text(
@@ -1718,4 +1919,97 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
       ),
     );
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// Подсветка пункта в боковой панели
+// ---------------------------------------------------------------------------
+
+/// Переливается и мягко светится, чтобы пункт «Wrapped» бросался в глаза.
+/// [t] — свёрнутость боковой панели (0 — полная, 1 — узкая), как у остальных пунктов
+class WrappedNavGlow extends StatefulWidget {
+  final double t;
+  final Widget child;
+  const WrappedNavGlow({super.key, required this.t, required this.child});
+
+  @override
+  State<WrappedNavGlow> createState() => _WrappedNavGlowState();
+}
+
+class _WrappedNavGlowState extends State<WrappedNavGlow> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 5))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = 220 - (220 - 52) * widget.t;
+    return Stack(children: [
+      Positioned(
+        left: 10,
+        top: 1,
+        bottom: 1,
+        width: width,
+        child: IgnorePointer(
+          child: RepaintBoundary(
+            child: CustomPaint(painter: _NavGlowPainter(_c)),
+          ),
+        ),
+      ),
+      widget.child,
+    ]);
+  }
+}
+
+class _NavGlowPainter extends CustomPainter {
+  final Animation<double> a;
+  _NavGlowPainter(this.a) : super(repaint: a);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = a.value;
+    final rect = Offset.zero & size;
+    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    final pulse = 0.5 + 0.5 * sin(v * pi * 4);
+    // Свечение
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..color = _violet.withValues(alpha: 0.18 + 0.2 * pulse)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+    // Переливающаяся заливка
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..shader = LinearGradient(
+          colors: [
+            _violet.withValues(alpha: 0.32),
+            const Color(0xFFFF4FA3).withValues(alpha: 0.22),
+            _yellow.withValues(alpha: 0.22),
+            _violet.withValues(alpha: 0.32),
+          ],
+          transform: GradientRotation(v * 2 * pi),
+        ).createShader(rect),
+    );
+    // Бегущая рамка
+    canvas.drawRRect(
+      rr.deflate(0.75),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..shader = SweepGradient(
+          colors: const [_violet, Color(0xFFFF4FA3), _yellow, Color(0xFF66E0FF), _violet],
+          transform: GradientRotation(v * 2 * pi),
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_NavGlowPainter old) => false;
 }

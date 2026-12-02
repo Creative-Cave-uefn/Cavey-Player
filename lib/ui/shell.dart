@@ -47,7 +47,7 @@ import 'migration_ui.dart';
 import 'pin_drag.dart';
 import 'queue_panel.dart';
 import 'secret_settings.dart';
-import 'wrapped_view.dart' show WrappedLauncherPage, wrappedEnabled, kWrappedYear;
+import 'wrapped_view.dart' show WrappedLauncherPage, WrappedNavGlow, wrappedEnabled, kWrappedYear;
 
 class Nav {
   final String kind; // all, albums, album, liked, playlist, sources, accounts
@@ -986,7 +986,7 @@ class _Sidebar extends StatelessWidget {
             // Колокольчик с уведомлениями — справа от названия; в узкой панели он съезжает отдельной строкой под «Компанию»
             item(Icons.groups_outlined, 'Компания', const Nav('company'),
                 trailing: const NoticeBell(), miniTrailing: const SizedBox.shrink()),
-            if (wrappedEnabled(app)) item(Icons.auto_awesome_rounded, 'Wrapped $kWrappedYear', const Nav('wrapped')),
+            if (wrappedEnabled(app)) WrappedNavGlow(t: v, child: item(Icons.auto_awesome_rounded, 'Wrapped $kWrappedYear', const Nav('wrapped'))),
             if (v > 0)
               ClipRect(
                 child: SizedBox(
