@@ -393,6 +393,13 @@ jobs:
           NOTES: ${{ env.RELEASE_NOTES || github.event.head_commit.message }}
         run: |
           $notes = if ($env:NOTES) { $env:NOTES } else { "Cavey $env:APP_VERSION" }
+          # Хотфикс под тем же номером: релиз уже есть — заменяем в нём файлы
+          gh release view "v$env:APP_VERSION" --repo ${{ github.repository }} *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "v$env:APP_VERSION" dist/CavePlayer-Setup.exe dist/CavePlayer-portable.zip --repo ${{ github.repository }} --clobber
+            if ($LASTEXITCODE -ne 0) { Write-Output "::warning::Не получилось заменить файлы релиза в этом репозитории" }
+            exit 0
+          }
           gh release create "v$env:APP_VERSION" dist/CavePlayer-Setup.exe dist/CavePlayer-portable.zip `
             --repo ${{ github.repository }} --target ${{ github.sha }} `
             --title "Cavey $env:APP_VERSION" --notes $notes
@@ -421,6 +428,18 @@ jobs:
             if ($LASTEXITCODE -ne 0) { Write-Output "::error::Первый коммит не создан: $($init.Trim() -replace "`r?`n", ' ')" }
           }
           $notes = if ($env:NOTES) { $env:NOTES } else { "Cavey $env:APP_VERSION" }
+          # Хотфикс под тем же номером: релиз уже есть — заменяем в нём установщик и архив
+          gh release view "v$env:APP_VERSION" --repo Creative-Cave-uefn/cave-player-releases *> $null
+          if ($LASTEXITCODE -eq 0) {
+            $out = gh release upload "v$env:APP_VERSION" dist/CavePlayer-Setup.exe dist/CavePlayer-portable.zip `
+              --repo Creative-Cave-uefn/cave-player-releases --clobber 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output "::error::Файлы хотфикса не заменены: $($out.Trim() -replace "`r?`n", ' ')"
+              exit 1
+            }
+            Write-Output "::notice::Хотфикс: файлы релиза v$env:APP_VERSION заменены"
+            exit 0
+          }
           $out = gh release create "v$env:APP_VERSION" dist/CavePlayer-Setup.exe dist/CavePlayer-portable.zip `
             --repo Creative-Cave-uefn/cave-player-releases `
             --title "Cavey $env:APP_VERSION" --notes $notes 2>&1 | Out-String
