@@ -6,7 +6,7 @@ on:
   # в плеере: Настройки → Обновления → Тестовые сборки
   push:
     # Мобильные ветки собирает только Android-сборка
-    branches: ['**', '!mobile/**']
+    branches: ['**', '!mobile/**', '!android/release']
   workflow_dispatch:
   # Ветку удалили — убираем её тестовую сборку
   delete:

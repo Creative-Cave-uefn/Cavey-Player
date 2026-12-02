@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   # Тестовые сборки новой мобильной версии: APK уходит в черновик релиза, телефоны его не подхватывают
   push:
-    branches: ['mobile/**']
+    branches: ['mobile/**', 'android/release']
 
 permissions:
   contents: write
@@ -140,8 +140,8 @@ jobs:
             echo "::notice::Секрет RELEASES_TOKEN не задан, APK только в артефактах сборки"
             exit 0
           fi
-          repo=Creative-Cave-uefn/cave-player-releases
-          notes="${NOTES:-Cavey Player для Android $APP_VERSION}"
+          repo=Creative-Cave-uefn/Cavey-Player-Releases
+          if [ -f docs/ANDROID_RELEASE_NOTES.txt ]; then notes="$(cat docs/ANDROID_RELEASE_NOTES.txt)"; else notes="${NOTES:-Cavey Player для Android $APP_VERSION}"; fi
           gh release create "android-v$APP_VERSION" dist/CaveyPlayer.apk \
             --repo "$repo" --prerelease \
             --title "Android $APP_VERSION" --notes "$notes"
