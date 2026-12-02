@@ -44,3 +44,5 @@ flutter:
     - assets/taskbar/play.ico
     - assets/taskbar/pause.ico
     - assets/taskbar/next.ico
+  shaders:
+    - shaders/aura.frag

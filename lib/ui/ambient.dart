@@ -10,6 +10,8 @@ import 'package:flutter/scheduler.dart';
 import '../app.dart';
 import '../core/player.dart';
 import '../core/store.dart';
+import '../core/beat_map.dart';
+import 'aura.dart';
 import 'theme.dart';
 
 /// Откуда фон берёт картинку. Профиль (исполнитель, человек) важнее трека:
@@ -56,6 +58,11 @@ class AmbientScope {
     final m = s.viewOf('ambient.mode', 'live');
     return m == 'calm' || m == 'still' ? m : 'live';
   }
+
+  /// Каким фон рисуется: 'aura' — переливы (шейдер, цвета из обложки), 'cover' — размытая обложка
+  static final ValueNotifier<String> style = ValueNotifier('aura');
+
+  static String styleOf(Settings s) => s.viewOf('ambient.style', 'aura') == 'cover' ? 'cover' : 'aura';
 
   /// Настройка фона: (яркость, контраст), 1 — как есть. Меняется в настройках и сразу видна
   static final ValueNotifier<(double, double)> look = ValueNotifier((1.0, 1.0));
@@ -275,7 +282,36 @@ class AmbientBackground extends StatefulWidget {
   State<AmbientBackground> createState() => _AmbientBackgroundState();
 }
 
-class _AmbientBackgroundState extends State<AmbientBackground> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _AmbientBackgroundState extends State<AmbientBackground> with TickerProviderStateMixin, WidgetsBindingObserver {
+  // ---------- переливы ----------
+  static final Expando<AuraColors> _auraCache = Expando();
+  AuraColors _auraFrom = AuraColors.wrapped;
+  AuraColors _auraTo = AuraColors.wrapped;
+  late final AnimationController _auraMix = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200), value: 1);
+  int _auraSeq = 0;
+
+  AuraColors _auraNow() => AuraColors.lerp(_auraFrom, _auraTo, Curves.easeInOut.transform(_auraMix.value));
+
+  /// Картинка фона сменилась: новые цвета переливов, переход плавный
+  Future<void> _retint() async {
+    final seq = ++_auraSeq;
+    final img = _image;
+    final color = _color;
+    AuraColors target;
+    if (img != null) {
+      target = _auraCache[img] ?? await auraColorsOf(img);
+      _auraCache[img] = target;
+    } else if (color != null) {
+      target = AuraColors.fromSeed(color);
+    } else {
+      target = AuraColors.wrapped;
+    }
+    if (!mounted || seq != _auraSeq || target.same(_auraTo)) return;
+    _auraFrom = _auraNow();
+    _auraTo = target;
+    _auraMix.forward(from: 0);
+  }
+
   static final Map<String, ui.Image> _cache = {};
 
   /// Мягкое «пятно» той же картинки с прозрачными краями — для плавающих слоёв
@@ -313,7 +349,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
     final calm = AmbientScope.mode.value == 'calm';
-    if (dt < (calm ? 1 / 12 : 1 / 20)) return;
+    // Переливы реагируют на удары — им нужно 30 кадров, иначе вспышки дёргаются
+    final aura = AmbientScope.style.value == 'aura';
+    if (dt < (calm ? 1 / 12 : (aura ? 1 / 30 : 1 / 20))) return;
     _lastTick = elapsed;
     final p = _player;
     if (p == null) return;
@@ -358,6 +396,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
     final player = _player = Services.of(context).player;
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
+    AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.mode.addListener(_updateTicker);
     final covers = Services.of(context).covers;
     void changed() {
@@ -413,6 +452,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
     AmbientScope.mode.removeListener(_updateTicker);
     _unlisten?.call();
     _ticker?.dispose();
+    _auraMix.dispose();
     _clock.dispose();
     super.dispose();
   }
@@ -428,6 +468,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
   }
 
   Future<void> _sync() async {
+    await _syncSource();
+    if (mounted) unawaited(_retint());
+  }
+
+  Future<void> _syncSource() async {
     final src = AmbientScope.override.value ?? _trackSource();
     if (src?.key == _key) return;
     _key = src?.key;
@@ -584,7 +629,27 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
         const ColoredBox(color: C.bg),
         // И3: яркость и контраст задаём самому движущемуся слою (фильтр на каждой картинке), а не
         // отдельным слоем поверх всего окна на каждый кадр
-        ValueListenableBuilder<(double, double)>(
+        ValueListenableBuilder<String>(
+          valueListenable: AmbientScope.style,
+          builder: (context, style, cover) => style != 'aura'
+              ? cover!
+              : ValueListenableBuilder<(double, double)>(
+                  valueListenable: AmbientScope.look,
+                  builder: (context, look, _) => CustomPaint(
+                    painter: AuraPainter(
+                      clock: _clock,
+                      colors: _auraNow,
+                      pulse: () => AmbientScope.mode.value == 'live' && _player != null ? BeatTracker.of(_player!).now() : (0.0, 0.0),
+                      swirl: () => 0.0,
+                      seed: 0.3,
+                      grain: 0.8,
+                      glow: 0.85 * look.$1,
+                      repaint: Listenable.merge([_clock, _auraMix]),
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+          child: ValueListenableBuilder<(double, double)>(
           valueListenable: AmbientScope.look,
           builder: (context, look, _) {
             final filter = AmbientScope.filter(look.$1, look.$2);
@@ -606,6 +671,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
                     ),
             );
           },
+        ),
         ),
         // Всё затемнение — в отдельном слое: оно не меняется, и каждый кадр перерисовывается только движущийся фон
         RepaintBoundary(

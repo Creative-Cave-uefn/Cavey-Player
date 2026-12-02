@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -18,6 +17,7 @@ import '../core/beat_map.dart';
 import '../core/models.dart';
 import '../core/social.dart' show Member;
 import '../core/wrapped.dart';
+import 'aura.dart';
 import 'theme.dart';
 import 'window_bar.dart' show windowBarSolid;
 import 'web_views.dart' show ArtistPhoto;
@@ -103,23 +103,31 @@ class WrappedPalette {
 const _kOuter = Color(0xFF050409);
 
 const _yellow = Color(0xFFFFD23F);
+const _lime = Color(0xFFCDF564);
 const _violet = Color(0xFF8B5CFF);
 const _ink = Color(0xFFF6F1E7);
 
+// Палитры историй в духе Spotify Wrapped 2026: почти чёрный фон, переливы и лаймовый акцент.
+// Порядок: фон, четыре цвета переливов, акцент текста
 const _palettes = <WrappedPalette>[
-  // Ночь: фиолетовый и жёлтый — главные цвета этого года
-  WrappedPalette(Color(0xFF0E0820), Color(0xFF6D2CFF), Color(0xFFFFC93C), Color(0xFFFF4FA3), Color(0xFFD9C8FF), _yellow),
-  // Северное сияние
-  WrappedPalette(Color(0xFF06141A), Color(0xFF15C6A5), Color(0xFFC6F432), Color(0xFF5B6CFF), Color(0xFFB9F5E1), Color(0xFFC6F432)),
-  // Закат
-  WrappedPalette(Color(0xFF1A0A10), Color(0xFFFF4F6D), Color(0xFFFF9A3C), Color(0xFF8B5CFF), Color(0xFFFFC9D6), Color(0xFFFFB13C)),
-  // Глубина
-  WrappedPalette(Color(0xFF070B1E), Color(0xFF2F6BFF), Color(0xFF8B5CFF), Color(0xFF00E0FF), Color(0xFFA9C4FF), Color(0xFF7FD8FF)),
-  // Неон
-  WrappedPalette(Color(0xFF12061A), Color(0xFFE23CFF), Color(0xFF6D2CFF), Color(0xFFFFD23F), Color(0xFFF0A8FF), Color(0xFFFF7BEA)),
-  // Лайм
-  WrappedPalette(Color(0xFF0B1206), Color(0xFF9BE22F), Color(0xFFFFD23F), Color(0xFF15C6A5), Color(0xFFD2F5D0), Color(0xFFD7FF5C)),
+  // Классика: лаванда, бирюза, коралл, зелень
+  WrappedPalette(Color(0xFF0B110B), Color(0xFF9C8CFF), Color(0xFF5CE1FF), Color(0xFFFF4D5E), Color(0xFF7BD35A), Color(0xFFCDF564)),
+  // Холодная: синий, розовый, бирюза, лимон
+  WrappedPalette(Color(0xFF080B14), Color(0xFF6F7BFF), Color(0xFFFF5FA2), Color(0xFF45E3B5), Color(0xFFE8F56A), Color(0xFF9CF0FF)),
+  // Тёплая: коралл, персик, сирень, голубой
+  WrappedPalette(Color(0xFF140A0C), Color(0xFFFF4D5E), Color(0xFFFF9E5C), Color(0xFFB57CFF), Color(0xFF5CE1FF), Color(0xFFFFB8A8)),
+  // Глубина: голубой, синий, лайм, розовый
+  WrappedPalette(Color(0xFF070E16), Color(0xFF5CE1FF), Color(0xFF6F7BFF), Color(0xFFCDF564), Color(0xFFFF5FA2), Color(0xFF5CE1FF)),
+  // Неон: фуксия, синий, коралл, бирюза
+  WrappedPalette(Color(0xFF0F0818), Color(0xFFD36BFF), Color(0xFF6F7BFF), Color(0xFFFF4D5E), Color(0xFF5CE1FF), Color(0xFFF0B0FF)),
+  // Лайм: лайм, мята, лаванда, персик
+  WrappedPalette(Color(0xFF0A1007), Color(0xFFCDF564), Color(0xFF45E3B5), Color(0xFF9C8CFF), Color(0xFFFF9E5C), Color(0xFFCDF564)),
 ];
+
+AuraColors _auraOf(WrappedPalette p) => AuraColors(p.a, p.b, p.c, p.line, p.bg);
+
+/// Истории, где переливы закручиваются в воронку за обложкой или главным числом
+const _swirlStories = {'first', 'song', 'album', 'status', 'age', 'twin'};
 
 TextStyle _mono(double size, {Color color = const Color(0xFF1A1A1A), FontWeight weight = FontWeight.w500}) {
   final base = TextStyle(fontSize: size, color: color, fontWeight: weight, height: 1.35, letterSpacing: 0.2);
@@ -139,205 +147,6 @@ TextStyle _body(double size, {Color color = _ink, FontWeight weight = FontWeight
   } catch (_) {
     return base;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Фон: топографические линии и ауры
-// ---------------------------------------------------------------------------
-
-/// Контурные линии поля, которое медленно течёт. Ауры — пики поля, поэтому линии
-/// обтекают светящиеся пятна, как горизонтали вершину на карте. Пока играет музыка, всё пульсирует
-class _TopoPainter extends CustomPainter {
-  final ValueListenable<double> clock;
-  final WrappedPalette Function() palette;
-  /// Удар и громкость музыки прямо сейчас, 0..1 (см. BeatTracker)
-  final (double, double) Function() pulse;
-  final double seed;
-  _TopoPainter({required this.clock, required this.palette, required this.pulse, required this.seed, required Listenable repaint})
-      : super(repaint: repaint);
-
-  static const _cols = 36;
-
-  /// Плёночное зерно: квадрат случайного серого шума, кладётся поверх в режиме «перекрытие»
-  /// по одному зерну на физический пиксель и меняется 24 раза в секунду
-  static ui.Image? _noise;
-  static bool _noiseAsked = false;
-
-  static void _makeNoise() {
-    if (_noiseAsked) return;
-    _noiseAsked = true;
-    const size = 256;
-    final r = Random(5);
-    final px = Uint8List(size * size * 4);
-    for (var i = 0; i < size * size; i++) {
-      // Сумма трёх случайных — шум ближе к нормальному: мягче, без «соли с перцем»
-      final v = ((r.nextInt(256) + r.nextInt(256) + r.nextInt(256)) / 3).round();
-      px[i * 4] = v;
-      px[i * 4 + 1] = v;
-      px[i * 4 + 2] = v;
-      px[i * 4 + 3] = 255;
-    }
-    ui.decodeImageFromPixels(px, size, size, ui.PixelFormat.rgba8888, (img) => _noise = img);
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final pal = palette();
-    final t = clock.value + seed * 37;
-    final w = size.width, h = size.height;
-    canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
-
-    // Удар и громкость — из самого трека, который сейчас играет
-    final (beat, level) = pulse();
-
-    // Ауры
-    final centers = <Offset>[];
-    final colors = [pal.a, pal.b, pal.c];
-    for (var i = 0; i < 3; i++) {
-      final cx = 0.5 + 0.34 * sin(t * (0.19 + i * 0.05) + i * 2.1 + seed);
-      final cy = 0.5 + 0.36 * cos(t * (0.15 + i * 0.04) + i * 1.7 + seed * 2);
-      centers.add(Offset(cx, cy));
-      final r = w * (0.58 + 0.05 * sin(t * 0.7 + i)) * (1 + 0.12 * level + 0.08 * beat);
-      final c = Offset(cx * w, cy * h);
-      canvas.drawCircle(
-        c,
-        r,
-        Paint()
-          ..shader = ui.Gradient.radial(c, r, [colors[i].withValues(alpha: 0.55), colors[i].withValues(alpha: 0.18), colors[i].withValues(alpha: 0)],
-              [0, 0.45, 1]),
-      );
-    }
-
-    // Поле на сетке
-    final cell = w / _cols;
-    final rows = (h / cell).ceil();
-    final aspect = h / w;
-    final f = List.generate(rows + 1, (_) => List<double>.filled(_cols + 1, 0));
-    for (var j = 0; j <= rows; j++) {
-      final v = j / rows * aspect;
-      for (var i = 0; i <= _cols; i++) {
-        final u = i / _cols;
-        var val = sin(u * 3.1 + t * 0.31) +
-            sin(v * 2.4 - t * 0.23 + 1.3) +
-            0.7 * sin((u + v) * 4.3 + t * 0.17) +
-            0.5 * sin((u - v) * 5.7 - t * 0.21 + seed);
-        for (var k = 0; k < 3; k++) {
-          final dx = u - centers[k].dx;
-          final dy = v - centers[k].dy * aspect;
-          val += (1.7 + 0.5 * beat) * exp(-(dx * dx + dy * dy) / 0.07);
-        }
-        f[j][i] = val;
-      }
-    }
-
-    // Изолинии (марширующие квадраты)
-    const levels = 16;
-    for (var li = 0; li < levels; li++) {
-      final level = -2.6 + li * 0.36;
-      final path = Path();
-      for (var j = 0; j < rows; j++) {
-        final y0 = j * cell, y1 = (j + 1) * cell;
-        final r0 = f[j], r1 = f[j + 1];
-        for (var i = 0; i < _cols; i++) {
-          final a = r0[i], b = r0[i + 1], c = r1[i + 1], d = r1[i];
-          final idx = (a > level ? 8 : 0) | (b > level ? 4 : 0) | (c > level ? 2 : 0) | (d > level ? 1 : 0);
-          if (idx == 0 || idx == 15) continue;
-          final x0 = i * cell, x1 = (i + 1) * cell;
-          Offset top() => Offset(x0 + (level - a) / (b - a) * cell, y0);
-          Offset right() => Offset(x1, y0 + (level - b) / (c - b) * cell);
-          Offset bottom() => Offset(x0 + (level - d) / (c - d) * cell, y1);
-          Offset left() => Offset(x0, y0 + (level - a) / (d - a) * cell);
-          void seg(Offset p, Offset q) {
-            path.moveTo(p.dx, p.dy);
-            path.lineTo(q.dx, q.dy);
-          }
-
-          switch (idx) {
-            case 1:
-            case 14:
-              seg(left(), bottom());
-            case 2:
-            case 13:
-              seg(bottom(), right());
-            case 3:
-            case 12:
-              seg(left(), right());
-            case 4:
-            case 11:
-              seg(top(), right());
-            case 5:
-              seg(left(), bottom());
-              seg(top(), right());
-            case 6:
-            case 9:
-              seg(top(), bottom());
-            case 7:
-            case 8:
-              seg(left(), top());
-            case 10:
-              seg(left(), top());
-              seg(bottom(), right());
-          }
-        }
-      }
-      final major = li % 4 == 0;
-      final k = li / (levels - 1);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = (major ? 1.3 : 0.7) * (1 + 0.35 * beat)
-          ..color = Color.lerp(pal.line, Colors.white, k * 0.5)!.withValues(alpha: (major ? 0.32 : 0.13) + 0.12 * beat),
-      );
-    }
-
-    // Лёгкая виньетка, чтобы текст читался
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = ui.Gradient.linear(Offset.zero, Offset(0, h), [
-          Colors.black.withValues(alpha: 0.35),
-          Colors.transparent,
-          Colors.transparent,
-          Colors.black.withValues(alpha: 0.45),
-        ], [
-          0,
-          0.22,
-          0.7,
-          1
-        ]),
-    );
-    _grainOver(canvas, size);
-  }
-
-  void _grainOver(Canvas canvas, Size size) {
-    _makeNoise();
-    final img = _noise;
-    if (img == null) return;
-    // Масштаб холста (рамка историй уменьшена целиком) и плотность пикселей экрана:
-    // рисуем в физических пикселях, чтобы зерно было мелким и чётким при любом размере окна
-    final m = canvas.getTransform();
-    final sx = sqrt(m[0] * m[0] + m[1] * m[1]);
-    final views = ui.PlatformDispatcher.instance.views;
-    final dpr = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
-    final k = (sx * dpr).clamp(0.25, 8.0);
-    final r = Random((clock.value * 24).floor());
-    final shift = Matrix4.translationValues(r.nextDouble() * 256, r.nextDouble() * 256, 0);
-    canvas.save();
-    canvas.scale(1 / k);
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, size.width * k, size.height * k),
-      Paint()
-        ..shader = ImageShader(img, TileMode.repeated, TileMode.repeated, shift.storage)
-        ..blendMode = BlendMode.overlay
-        ..color = const Color(0x8C000000),
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_TopoPainter old) => true;
 }
 
 // ---------------------------------------------------------------------------
@@ -531,6 +340,14 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     Navigator.of(context).maybePop();
   }
 
+  /// Дуги ↔ воронка: плавно перетекают при смене истории
+  double _swirl() {
+    double of(int i) => _swirlStories.contains(_stories[i].id) ? 1.0 : 0.0;
+    final k = Curves.easeInOut.transform((_enter.value / 0.7).clamp(0.0, 1.0));
+    final from = of(_prevI ?? _i);
+    return from + (of(_i) - from) * k;
+  }
+
   WrappedPalette _palette() {
     final to = _palettes[_stories[_i].pal % _palettes.length];
     final from = _palettes[_fromPal % _palettes.length];
@@ -609,11 +426,12 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                     child: Stack(children: [
                       Positioned.fill(
                         child: CustomPaint(
-                          painter: _TopoPainter(
+                          painter: AuraPainter(
                             clock: _clock,
-                            palette: _palette,
+                            colors: () => _auraOf(_palette()),
                             pulse: BeatTracker.of(app.player).now,
-                            seed: _i * 1.37,
+                            swirl: _swirl,
+                            seed: 0.7,
                             repaint: Listenable.merge([_clock, _enter]),
                           ),
                         ),
@@ -779,7 +597,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                       ),
                     ),
                   FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: _yellow, foregroundColor: const Color(0xFF1A1400)),
+                    style: FilledButton.styleFrom(backgroundColor: _lime, foregroundColor: const Color(0xFF101A00)),
                     onPressed: _saveCard,
                     icon: const Icon(Icons.download_rounded),
                     label: const Text('Сохранить картинку'),
@@ -1920,10 +1738,11 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
         child: Stack(children: [
           Positioned.fill(
             child: CustomPaint(
-              painter: _TopoPainter(
+              painter: AuraPainter(
                 clock: _clock,
-                palette: () => _palettes[0],
+                colors: () => _auraOf(_palettes[0]),
                 pulse: BeatTracker.of(app.player).now,
+                swirl: () => 0.0,
                 seed: 0.4,
                 repaint: _clock,
               ),
@@ -1940,7 +1759,7 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
                 ]),
                 const Spacer(),
                 Text('Твой', style: _head(54)),
-                _OneLine(Text('Wrapped $kWrappedYear', maxLines: 1, softWrap: false, style: _head(54, color: _yellow))),
+                _OneLine(Text('Wrapped $kWrappedYear', maxLines: 1, softWrap: false, style: _head(54, color: _lime))),
                 Text('готов', style: _head(54)),
                 const SizedBox(height: 18),
                 Text(
@@ -1952,8 +1771,8 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
                 const SizedBox(height: 26),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: _yellow,
-                    foregroundColor: const Color(0xFF1A1400),
+                    backgroundColor: _lime,
+                    foregroundColor: const Color(0xFF101A00),
                     padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 18),
                     textStyle: _body(16, weight: FontWeight.w800),
                   ),
