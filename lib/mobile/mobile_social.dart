@@ -242,7 +242,6 @@ class _ListenerCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final social = services.social;
     final lib = services.library;
     final n = member.now!;
     final track = lib.data.tracks[n.trackId];

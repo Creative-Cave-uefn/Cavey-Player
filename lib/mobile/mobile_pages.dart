@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/notices.dart';
-import '../core/social.dart';
 import '../core/wave.dart';
 import '../core/web_info.dart';
 import '../mobile_main.dart';
