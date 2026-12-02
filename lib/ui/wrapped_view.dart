@@ -844,21 +844,18 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
         _rise(
           t,
           0.3,
-          Stack(children: [
-            Text('$kWrappedYear',
-                style: _head(120, height: 1).copyWith(
-                    foreground: Paint()
-                      ..style = PaintingStyle.stroke
-                      ..strokeWidth = 2.5
-                      ..color = _ink)),
+          // Сначала полупрозрачная заготовка, потом цвет заливает её снизу вверх.
+          // Без обводки: у этого шрифта контуры букв пересекаются, и обводка показывала стыки внутри цифр
+          _OneLine(Stack(children: [
+            Text('$kWrappedYear', maxLines: 1, softWrap: false, style: _head(120, height: 1, color: _ink.withValues(alpha: 0.14))),
             ClipRect(
               child: Align(
                 alignment: Alignment.bottomCenter,
                 heightFactor: Curves.easeOutCubic.transform(((t - 0.45) / 0.5).clamp(0.0, 1.0)),
-                child: Text('$kWrappedYear', style: _head(120, height: 1, color: p.b.withValues(alpha: 0.9))),
+                child: Text('$kWrappedYear', maxLines: 1, softWrap: false, style: _head(120, height: 1, color: p.b)),
               ),
             ),
-          ]),
+          ])),
         ),
         const Spacer(),
         _rise(t, 0.55, Text('Год, который ты слушал(а) в Cavey. Сверим карты?', style: _body(17))),
