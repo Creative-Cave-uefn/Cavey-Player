@@ -13,10 +13,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app.dart';
-import '../core/beat_map.dart';
 import '../core/models.dart';
 import '../core/social.dart' show Member;
 import '../core/wrapped.dart';
+import 'ambient.dart' show AmbientScope;
 import 'aura.dart';
 import 'theme.dart';
 import 'window_bar.dart' show windowBarSolid;
@@ -124,6 +124,9 @@ const _palettes = <WrappedPalette>[
   WrappedPalette(Color(0xFF0A1007), Color(0xFFCDF564), Color(0xFF45E3B5), Color(0xFF9C8CFF), Color(0xFFFF9E5C), Color(0xFFCDF564)),
 ];
 
+/// Вспышек на ударах нет: фон течёт сам по себе
+(double, double) _still() => (0.0, 0.0);
+
 AuraColors _auraOf(WrappedPalette p) => AuraColors(p.a, p.b, p.c, p.line, p.bg);
 
 /// Истории, где переливы закручиваются в воронку за обложкой или главным числом
@@ -210,8 +213,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     _enter.forward(from: 0);
     _progress.duration = _stories[0].duration;
     _progress.forward(from: 0);
-    // Шапка окна над Wrapped — того же цвета, что края его фона
+    // Шапка окна над Wrapped — того же цвета, что края его фона; фон плеера под Wrapped не виден — не рисуем его
     windowBarSolid.value = _kOuter;
+    AmbientScope.suspended.value = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_soundtrack());
     });
@@ -282,6 +286,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
   @override
   void dispose() {
     windowBarSolid.value = null;
+    AmbientScope.suspended.value = false;
     _musicGen++;
     if (_startedMusic && _app.player.playing) unawaited(_app.player.pause());
     _ticker.dispose();
@@ -336,7 +341,8 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
   }
 
   void _close() {
-    windowBarSolid.value = null; // шапка возвращается вместе с уходящим экраном, а не после
+    windowBarSolid.value = null;
+    AmbientScope.suspended.value = false; // шапка возвращается вместе с уходящим экраном, а не после
     Navigator.of(context).maybePop();
   }
 
@@ -429,9 +435,10 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                           painter: AuraPainter(
                             clock: _clock,
                             colors: () => _auraOf(_palette()),
-                            pulse: BeatTracker.of(app.player).now,
+                            pulse: _still,
                             swirl: _swirl,
                             seed: 0.7,
+                            grain: 0.5,
                             repaint: Listenable.merge([_clock, _enter]),
                           ),
                         ),
@@ -1741,9 +1748,10 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
               painter: AuraPainter(
                 clock: _clock,
                 colors: () => _auraOf(_palettes[0]),
-                pulse: BeatTracker.of(app.player).now,
+                pulse: _still,
                 swirl: () => 0.0,
                 seed: 0.4,
+                grain: 0.5,
                 repaint: _clock,
               ),
             ),
@@ -1805,12 +1813,36 @@ class WrappedNavGlow extends StatefulWidget {
   State<WrappedNavGlow> createState() => _WrappedNavGlowState();
 }
 
-class _WrappedNavGlowState extends State<WrappedNavGlow> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 5))..repeat();
+class _WrappedNavGlowState extends State<WrappedNavGlow> with WidgetsBindingObserver {
+  /// Фаза 0..1 за 5 секунд. Обновляется таймером 12 раз в секунду, а не каждым кадром:
+  /// движение медленное, а непрерывная анимация заставляла всё окно перерисовываться 60 раз в секунду
+  final ValueNotifier<double> _v = ValueNotifier(0);
+  Timer? _timer;
+  final Stopwatch _sw = Stopwatch()..start();
+
+  void _run(bool on) {
+    _timer?.cancel();
+    _timer = on
+        ? Timer.periodic(const Duration(milliseconds: 83), (_) => _v.value = (_sw.elapsedMilliseconds % 5000) / 5000)
+        : null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _run(true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _run(state != AppLifecycleState.hidden && state != AppLifecycleState.paused);
 
   @override
   void dispose() {
-    _c.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _v.dispose();
     super.dispose();
   }
 
@@ -1825,7 +1857,7 @@ class _WrappedNavGlowState extends State<WrappedNavGlow> with SingleTickerProvid
         width: width,
         child: IgnorePointer(
           child: RepaintBoundary(
-            child: CustomPaint(painter: _NavGlowPainter(_c)),
+            child: CustomPaint(painter: _NavGlowPainter(_v)),
           ),
         ),
       ),
@@ -1835,7 +1867,7 @@ class _WrappedNavGlowState extends State<WrappedNavGlow> with SingleTickerProvid
 }
 
 class _NavGlowPainter extends CustomPainter {
-  final Animation<double> a;
+  final ValueListenable<double> a;
   _NavGlowPainter(this.a) : super(repaint: a);
 
   @override

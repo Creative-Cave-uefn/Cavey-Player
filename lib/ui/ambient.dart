@@ -10,7 +10,6 @@ import 'package:flutter/scheduler.dart';
 import '../app.dart';
 import '../core/player.dart';
 import '../core/store.dart';
-import '../core/beat_map.dart';
 import 'aura.dart';
 import 'theme.dart';
 
@@ -47,6 +46,9 @@ class AmbientScope {
     _owner = null;
     override.value = null;
   }
+
+  /// Фон закрыт чем-то непрозрачным (Cavey Wrapped): кадры не рисуются
+  static final ValueNotifier<bool> suspended = ValueNotifier(false);
 
   /// Ярче и сочнее, меньше затемнения — для кинотеатра
   static final ValueNotifier<bool> vivid = ValueNotifier(false);
@@ -336,7 +338,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final mute = _hidden || still || paused;
+    final mute = _hidden || still || paused || AmbientScope.suspended.value;
     if (!mute) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
@@ -350,9 +352,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
     final calm = AmbientScope.mode.value == 'calm';
-    // Переливы реагируют на удары — им нужно 30 кадров, иначе вспышки дёргаются
-    final aura = AmbientScope.style.value == 'aura';
-    if (dt < (calm ? 1 / 12 : (aura ? 1 / 30 : 1 / 20))) return;
+    if (dt < (calm ? 1 / 12 : 1 / 20)) return;
     _lastTick = elapsed;
     final p = _player;
     if (p == null) return;
@@ -399,6 +399,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.mode.addListener(_updateTicker);
+    AmbientScope.suspended.addListener(_updateTicker);
     final covers = Services.of(context).covers;
     void changed() {
       _sync();
@@ -451,6 +452,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
     AmbientScope.mode.removeListener(_updateTicker);
+    AmbientScope.suspended.removeListener(_updateTicker);
     _unlisten?.call();
     _ticker?.dispose();
     _auraMix.dispose();
@@ -641,7 +643,6 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                     painter: MeshPainter(
                       clock: _clock,
                       colors: _auraNow,
-                      beat: () => AmbientScope.mode.value == 'live' && _player != null ? BeatTracker.of(_player!).now().$1 : 0.0,
                       glow: look.$1,
                       repaint: Listenable.merge([_clock, _auraMix]),
                     ),

@@ -310,20 +310,22 @@ class MeshShader {
 class MeshPainter extends CustomPainter {
   final ValueListenable<double> clock;
   final MeshColors Function() colors;
-  final double Function() beat;
   final double glow;
-  MeshPainter({required this.clock, required this.colors, required this.beat, this.glow = 1, required Listenable repaint})
-      : super(repaint: repaint) {
+  MeshPainter({required this.clock, required this.colors, this.glow = 1, required Listenable repaint}) : super(repaint: repaint) {
     MeshShader.ensure();
   }
 
   ui.FragmentShader? _shader;
 
+  /// Во сколько раз уменьшен кадр шейдера. Фон — крупные мягкие пятна, поэтому разница не видна,
+  /// а видеокарте и процессору работы в 16 раз меньше
+  static const _down = 4.0;
+
   @override
   void paint(Canvas canvas, Size size) {
     final pal = colors();
     final program = MeshShader.program;
-    if (program == null) {
+    if (program == null || size.isEmpty) {
       // Пока шейдер грузится — те же цвета простыми градиентами
       canvas.drawRect(Offset.zero & size, Paint()..color = pal.c[4]);
       for (var i = 0; i < 6; i++) {
@@ -333,24 +335,33 @@ class MeshPainter extends CustomPainter {
       }
       return;
     }
-    final views = ui.PlatformDispatcher.instance.views;
-    final dpr = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
+    final sw = math.max(1, (size.width / _down).ceil());
+    final sh = math.max(1, (size.height / _down).ceil());
     final s = _shader ??= program.fragmentShader();
     var i = 0;
     void f(double v) => s.setFloat(i++, v);
-    f(size.width);
-    f(size.height);
+    f(sw.toDouble());
+    f(sh.toDouble());
     f(clock.value);
-    f(beat());
+    f(0); // удары не используются
     for (final col in pal.c) {
       f(col.r);
       f(col.g);
       f(col.b);
     }
-    f(0.6); // зерно
-    f(dpr);
+    f(0); // зерно: при растягивании оно расплылось бы
+    f(1);
     f(glow);
-    canvas.drawRect(Offset.zero & size, Paint()..shader = s);
+    final rec = ui.PictureRecorder();
+    Canvas(rec).drawRect(Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()), Paint()..shader = s);
+    final img = rec.endRecording().toImageSync(sw, sh);
+    canvas.drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()),
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+    img.dispose();
   }
 
   @override
