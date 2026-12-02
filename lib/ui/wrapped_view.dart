@@ -875,10 +875,11 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
           width: double.infinity,
           height: 230,
           child: Stack(clipBehavior: Clip.none, children: [
+            // Пластинка спрятана за обложкой, пока та не встала на место (обложка выпрыгивает к t = 0,55), и только потом выезжает
             Positioned(
-              left: 10 + 112 * Curves.easeOutBack.transform(((t - 0.3) / 0.5).clamp(0.0, 1.0)),
+              left: 10 + 112 * Curves.easeOutCubic.transform(((t - 0.55) / 0.4).clamp(0.0, 1.0)),
               top: 5,
-              child: _Vinyl(track: w.track, size: 220),
+              child: Opacity(opacity: t < 0.55 ? 0 : 1, child: _Vinyl(track: w.track, size: 220)),
             ),
             Positioned(left: 0, top: 0, child: _pop(t, 0.15, _CoverCard(track: w.track, size: 230, glow: _pal.a))),
           ]),
@@ -1001,7 +1002,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
 
   Widget _album(BuildContext context, double t) {
     final a = s.topAlbum!;
-    final slide = Curves.easeOutCubic.transform(((t - 0.3) / 0.6).clamp(0.0, 1.0));
+    final slide = Curves.easeOutCubic.transform(((t - 0.52) / 0.42).clamp(0.0, 1.0));
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 74, 28, 34),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1013,7 +1014,8 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
           height: 230,
           width: double.infinity,
           child: Stack(clipBehavior: Clip.none, children: [
-            Positioned(left: 10 + 120 * slide, top: 10, child: _Vinyl(track: a.sample, size: 210)),
+            // Пластинка появляется только за вставшей на место коробкой (она выпрыгивает к t = 0,52), потом выезжает
+            Positioned(left: 10 + 120 * slide, top: 10, child: Opacity(opacity: t < 0.52 ? 0 : 1, child: _Vinyl(track: a.sample, size: 210))),
             Positioned(
               left: 0,
               top: 0,
