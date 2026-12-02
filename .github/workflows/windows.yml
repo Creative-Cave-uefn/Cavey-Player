@@ -227,6 +227,9 @@ jobs:
           }
 
       - name: Получить исходники Cavey-Downloader
+        id: dlsrc
+        # Секретной сборке модуль не обязателен: без доступа возьмём готовый exe из последнего релиза
+        continue-on-error: ${{ startsWith(github.ref, 'refs/heads/secret/') }}
         uses: actions/checkout@v5
         with:
           repository: Creative-Cave-uefn/Cavey-Downloader
@@ -238,7 +241,25 @@ jobs:
       # The module's private release contains its SHA-256 and exact source
       # commit; it is readable with the existing repo contents token.
       # Never mix unrelated Downloader versions into the player.
+      - name: Downloader из последнего публичного релиза (секретная сборка без доступа к модулю)
+        if: steps.dlsrc.outcome == 'failure'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Write-Output '::warning::Нет доступа к Cavey-Downloader (проверьте DOWNLOADER_READ_TOKEN). Беру exe из последнего релиза плеера.'
+          $tmp = Join-Path $env:RUNNER_TEMP 'last-release'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          gh release download --repo Creative-Cave-uefn/cave-player-releases --pattern 'CavePlayer-portable.zip' --dir $tmp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive (Join-Path $tmp 'CavePlayer-portable.zip') (Join-Path $tmp 'x') -Force
+          $exe = Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter 'cave-downloader-windows-x64.exe' | Select-Object -First 1
+          if (-not $exe) { Write-Output '::error::В последнем релизе нет cave-downloader-windows-x64.exe'; exit 1 }
+          Copy-Item $exe.FullName build/windows/x64/runner/Release/ -Force
+          "CAVE_DOWNLOADER_PREBUILT=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Использовать готовый Downloader из релиза того же коммита
+        if: steps.dlsrc.outcome == 'success'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.DOWNLOADER_READ_TOKEN }}
