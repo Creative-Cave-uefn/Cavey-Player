@@ -7,9 +7,12 @@ name: Android
 # Keep workflow_dispatch only for an explicit emergency CI build.
 on:
   workflow_dispatch:
+  # Тестовые сборки новой мобильной версии: APK уходит в черновик релиза, телефоны его не подхватывают
+  push:
+    branches: ['mobile/**']
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -20,7 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      APP_VERSION: 1.0.${{ github.run_number }}
+      APP_VERSION: 1.1.${{ github.run_number }}
+      # Код версии выше локальных сборок (split-per-abi даёт до 3xxx), иначе Android не поставит поверх
+      BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -84,7 +89,7 @@ jobs:
           BUILD_CHANNEL: ${{ github.ref_name }}
         run: |
           flutter build apk --release --target lib/mobile_main.dart \
-            --build-name "$APP_VERSION" --build-number "${{ github.run_number }}" \
+            --build-name "$APP_VERSION" --build-number "$((4000 + BUILD_NUMBER))" \
             --dart-define=GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID" \
             --dart-define=GOOGLE_ANDROID_CLIENT_ID="$GOOGLE_ANDROID_CLIENT_ID" \
             --dart-define=APP_VERSION="$APP_VERSION" \
@@ -116,7 +121,17 @@ jobs:
 
       # Пререлиз android-v<версия>: Windows-плеер смотрит только теги v*, test-* и beta-*, так что их не заденет.
       # Приложение на телефоне ищет именно android-v* и ставит самую новую.
+      - name: Черновик для тестовой ветки
+        if: startsWith(github.ref_name, 'mobile/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-test-$APP_VERSION" dist/CaveyPlayer.apk --repo "${{ github.repository }}" \
+            --draft --title "Android тест $APP_VERSION (${{ github.ref_name }})" --notes "Тестовая сборка ${{ github.sha }}"
+          echo "::notice::Черновик android-test-$APP_VERSION создан"
+
       - name: Опубликовать в релизы
+        if: ${{ !startsWith(github.ref_name, 'mobile/') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           NOTES: ${{ github.event.head_commit.message }}
