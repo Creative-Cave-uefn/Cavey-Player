@@ -14,10 +14,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app.dart';
+import '../core/beat_map.dart';
 import '../core/models.dart';
 import '../core/social.dart' show Member;
 import '../core/wrapped.dart';
 import 'theme.dart';
+import 'window_bar.dart' show windowBarSolid;
 import 'web_views.dart' show ArtistPhoto;
 import 'widgets.dart' hide plural;
 
@@ -97,6 +99,9 @@ class WrappedPalette {
       );
 }
 
+/// Цвет за рамкой историй и шапки окна, пока открыт Wrapped
+const _kOuter = Color(0xFF050409);
+
 const _yellow = Color(0xFFFFD23F);
 const _violet = Color(0xFF8B5CFF);
 const _ink = Color(0xFFF6F1E7);
@@ -145,25 +150,35 @@ TextStyle _body(double size, {Color color = _ink, FontWeight weight = FontWeight
 class _TopoPainter extends CustomPainter {
   final ValueListenable<double> clock;
   final WrappedPalette Function() palette;
-  final bool Function() pulsing;
+  /// Удар и громкость музыки прямо сейчас, 0..1 (см. BeatTracker)
+  final (double, double) Function() pulse;
   final double seed;
-  _TopoPainter({required this.clock, required this.palette, required this.pulsing, required this.seed, required Listenable repaint})
+  _TopoPainter({required this.clock, required this.palette, required this.pulse, required this.seed, required Listenable repaint})
       : super(repaint: repaint);
 
   static const _cols = 36;
 
-  static Float32List _grain(int seed, int n) {
-    final r = Random(seed);
-    final out = Float32List(n * 2);
-    for (var i = 0; i < n; i++) {
-      out[i * 2] = r.nextDouble() * _kW;
-      out[i * 2 + 1] = r.nextDouble() * _kH;
-    }
-    return out;
-  }
+  /// Плёночное зерно: квадрат случайного серого шума, кладётся поверх в режиме «перекрытие»
+  /// по одному зерну на физический пиксель и меняется 24 раза в секунду
+  static ui.Image? _noise;
+  static bool _noiseAsked = false;
 
-  static final Float32List _grainLight = _grain(7, 5000);
-  static final Float32List _grainDark = _grain(11, 5000);
+  static void _makeNoise() {
+    if (_noiseAsked) return;
+    _noiseAsked = true;
+    const size = 256;
+    final r = Random(5);
+    final px = Uint8List(size * size * 4);
+    for (var i = 0; i < size * size; i++) {
+      // Сумма трёх случайных — шум ближе к нормальному: мягче, без «соли с перцем»
+      final v = ((r.nextInt(256) + r.nextInt(256) + r.nextInt(256)) / 3).round();
+      px[i * 4] = v;
+      px[i * 4 + 1] = v;
+      px[i * 4 + 2] = v;
+      px[i * 4 + 3] = 255;
+    }
+    ui.decodeImageFromPixels(px, size, size, ui.PixelFormat.rgba8888, (img) => _noise = img);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -172,9 +187,8 @@ class _TopoPainter extends CustomPainter {
     final w = size.width, h = size.height;
     canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
 
-    // Удар: примерно 120 ударов в минуту, пока играет музыка
-    final beatPhase = (clock.value * 2) % 1.0;
-    final beat = pulsing() ? pow(1 - beatPhase, 3).toDouble() : 0.0;
+    // Удар и громкость — из самого трека, который сейчас играет
+    final (beat, level) = pulse();
 
     // Ауры
     final centers = <Offset>[];
@@ -183,7 +197,7 @@ class _TopoPainter extends CustomPainter {
       final cx = 0.5 + 0.34 * sin(t * (0.19 + i * 0.05) + i * 2.1 + seed);
       final cy = 0.5 + 0.36 * cos(t * (0.15 + i * 0.04) + i * 1.7 + seed * 2);
       centers.add(Offset(cx, cy));
-      final r = w * (0.62 + 0.06 * sin(t * 0.7 + i)) * (1 + 0.07 * beat);
+      final r = w * (0.58 + 0.05 * sin(t * 0.7 + i)) * (1 + 0.12 * level + 0.08 * beat);
       final c = Offset(cx * w, cy * h);
       canvas.drawCircle(
         c,
@@ -278,17 +292,6 @@ class _TopoPainter extends CustomPainter {
       );
     }
 
-    // Зерно, как на плёнке
-    canvas.save();
-    canvas.scale(w / _kW, h / _kH);
-    canvas.drawRawPoints(ui.PointMode.points, _grainLight, Paint()
-      ..color = Colors.white.withValues(alpha: 0.07)
-      ..strokeWidth = 1);
-    canvas.drawRawPoints(ui.PointMode.points, _grainDark, Paint()
-      ..color = Colors.black.withValues(alpha: 0.16)
-      ..strokeWidth = 1.2);
-    canvas.restore();
-
     // Лёгкая виньетка, чтобы текст читался
     canvas.drawRect(
       Offset.zero & size,
@@ -305,6 +308,32 @@ class _TopoPainter extends CustomPainter {
           1
         ]),
     );
+    _grainOver(canvas, size);
+  }
+
+  void _grainOver(Canvas canvas, Size size) {
+    _makeNoise();
+    final img = _noise;
+    if (img == null) return;
+    // Масштаб холста (рамка историй уменьшена целиком) и плотность пикселей экрана:
+    // рисуем в физических пикселях, чтобы зерно было мелким и чётким при любом размере окна
+    final m = canvas.getTransform();
+    final sx = sqrt(m[0] * m[0] + m[1] * m[1]);
+    final views = ui.PlatformDispatcher.instance.views;
+    final dpr = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
+    final k = (sx * dpr).clamp(0.25, 8.0);
+    final r = Random((clock.value * 24).floor());
+    final shift = Matrix4.translationValues(r.nextDouble() * 256, r.nextDouble() * 256, 0);
+    canvas.save();
+    canvas.scale(1 / k);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, size.width * k, size.height * k),
+      Paint()
+        ..shader = ImageShader(img, TileMode.repeated, TileMode.repeated, shift.storage)
+        ..blendMode = BlendMode.overlay
+        ..color = const Color(0x8C000000),
+    );
+    canvas.restore();
   }
 
   @override
@@ -372,6 +401,8 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     _enter.forward(from: 0);
     _progress.duration = _stories[0].duration;
     _progress.forward(from: 0);
+    // Шапка окна над Wrapped — того же цвета, что края его фона
+    windowBarSolid.value = _kOuter;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_soundtrack());
     });
@@ -441,6 +472,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
 
   @override
   void dispose() {
+    windowBarSolid.value = null;
     _musicGen++;
     if (_startedMusic && _app.player.playing) unawaited(_app.player.pause());
     _ticker.dispose();
@@ -494,7 +526,10 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     }
   }
 
-  void _close() => Navigator.of(context).maybePop();
+  void _close() {
+    windowBarSolid.value = null; // шапка возвращается вместе с уходящим экраном, а не после
+    Navigator.of(context).maybePop();
+  }
 
   WrappedPalette _palette() {
     final to = _palettes[_stories[_i].pal % _palettes.length];
@@ -549,7 +584,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
       autofocus: true,
       onKeyEvent: _onKey,
       child: Material(
-        color: const Color(0xFF050409),
+        color: _kOuter,
         child: LayoutBuilder(builder: (context, box) {
           final maxH = box.maxHeight - 48;
           final maxW = box.maxWidth - 220;
@@ -577,7 +612,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                           painter: _TopoPainter(
                             clock: _clock,
                             palette: _palette,
-                            pulsing: () => app.player.playing,
+                            pulse: BeatTracker.of(app.player).now,
                             seed: _i * 1.37,
                             repaint: Listenable.merge([_clock, _enter]),
                           ),
@@ -677,12 +712,26 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         radius: 0.9,
-                        colors: [p.a.withValues(alpha: 0.22), p.bg.withValues(alpha: 0.5), const Color(0xFF050409)],
+                        colors: [p.a.withValues(alpha: 0.22), p.bg.withValues(alpha: 0.5), _kOuter],
                         stops: const [0, 0.5, 1],
                       ),
                     ),
                   );
                 },
+              ),
+            ),
+            // Сверху фон уходит в цвет шапки окна, чтобы шов между ними не был виден
+            const Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: 90,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [_kOuter, Color(0x00050409)]),
+                  ),
+                ),
               ),
             ),
             Center(
@@ -1099,7 +1148,10 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
                       transform: Matrix4.identity()
                         ..setEntry(3, 2, 0.0015)
                         ..rotateY(pi * (1 - flip)),
-                      child: flip < 0.5 ? const _CardBack() : _ArtistCard(artist: list[k], rank: k + 1, pal: _pal, big: k == 0),
+                      child: flip < 0.5
+                          // Рубашка видна, пока карточка повёрнута больше чем на 90°: разворачиваем её обратно, иначе логотип зеркальный
+                          ? Transform(alignment: Alignment.center, transform: Matrix4.rotationY(pi), child: const _CardBack())
+                          : _ArtistCard(artist: list[k], rank: k + 1, pal: _pal, big: k == 0),
                     ),
                   ),
                 );
@@ -1874,7 +1926,7 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTi
               painter: _TopoPainter(
                 clock: _clock,
                 palette: () => _palettes[0],
-                pulsing: () => app.player.playing,
+                pulse: BeatTracker.of(app.player).now,
                 seed: 0.4,
                 repaint: _clock,
               ),

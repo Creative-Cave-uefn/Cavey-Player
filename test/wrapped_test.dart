@@ -1,3 +1,4 @@
+import 'package:cave_player/core/beat_map.dart';
 import 'package:cave_player/core/models.dart';
 import 'package:cave_player/core/wrapped.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -113,5 +114,16 @@ void main() {
     expect(plural(25, 'минута', 'минуты', 'минут'), 'минут');
     expect(groupDigits(1234567), '1 234 567');
     expect(wrappedDate('2026-03-14'), '14 марта');
+  });
+
+  test('Удары находятся там, где громкость резко растёт', () {
+    // 20 мс на кадр: фон -30 дБ, каждые 25 кадров (500 мс) — удар -6 дБ
+    final db = [for (var i = 0; i < 500; i++) i % 25 == 0 ? -6.0 : -30.0];
+    final m = BeatMap.fromEnergyDb(db);
+    expect(m.onset[25], greaterThan(0.9));
+    expect(m.onset[30], 0);
+    expect(m.pulseAt(25 * 20), greaterThan(0.9));
+    expect(m.pulseAt(25 * 20 + 60), lessThan(m.pulseAt(25 * 20)));
+    expect(m.pulseAt(25 * 20 + 200), 0);
   });
 }

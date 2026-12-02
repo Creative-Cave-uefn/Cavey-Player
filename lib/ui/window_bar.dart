@@ -79,6 +79,18 @@ class _WindowBarState extends State<WindowBar> with WindowListener {
       child: Stack(children: [
         // На странице человека с баннером: полоса подкрашена цветами верхней кромки баннера и продолжает его вверх
         const Positioned.fill(child: _BannerStrip()),
+        // Сплошной цвет поверх (полноэкранный Cavey Wrapped): шапка сливается с его фоном
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ValueListenableBuilder<Color?>(
+              valueListenable: windowBarSolid,
+              builder: (context, c, _) => AnimatedContainer(
+                duration: const Duration(milliseconds: 350),
+                color: c ?? const Color(0x00000000),
+              ),
+            ),
+          ),
+        ),
         Row(children: [
         // Слева: настройки, «Назад» и «Вперёд» — на одном уровне с кнопками окна
         const _NavButtons(),
@@ -245,6 +257,9 @@ class _CaptionButtonState extends State<_CaptionButton> {
     );
   }
 }
+
+/// Сплошной цвет шапки окна (Cavey Wrapped закрывает собой всё окно); null — обычная прозрачная шапка
+final ValueNotifier<Color?> windowBarSolid = ValueNotifier(null);
 
 /// Когда нажимали на шестерёнку: пять нажатий подряд (не дольше 3 секунд) открывают секретные настройки
 final List<DateTime> _gearTaps = [];
