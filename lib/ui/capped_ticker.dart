@@ -36,7 +36,8 @@ class CappedTicker extends Ticker {
     _wait = Timer(left, () {
       _wait = null;
       if (!isActive || muted || scheduled) return;
-      _now(true);
+      // Из таймера — обычный запрос кадра: флаг «перепланирование» Flutter разрешает только изнутри кадра
+      _now(false);
     });
   }
 
