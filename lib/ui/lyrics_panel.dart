@@ -457,8 +457,8 @@ class _LyricLineState extends State<_LyricLine> {
 
   /// К2: текущая строка в полный размер, остальные тем меньше, прозрачнее и размытее, чем дальше от неё
   Widget _focus(int offset, Widget child) {
+    // Размываются все строки, кроме текущей: дальние — так же, как четвёртая (раньше дальше четвёртой размытие пропадало)
     final d = math.min(offset.abs(), 4).toDouble();
-    final blur = offset.abs() <= 4;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: d),
       duration: const Duration(milliseconds: 450),
@@ -469,7 +469,7 @@ class _LyricLineState extends State<_LyricLine> {
         final scale = k <= 0 ? 1.0 : 0.94 - 0.005 * math.min(k, 4);
         final sigma = k < 1 ? 0.0 : math.min(3.0, 0.8 + 0.7 * (k - 1));
         Widget w = Transform.scale(scale: scale, alignment: Alignment.centerLeft, child: child);
-        if (blur && sigma > 0.05) {
+        if (sigma > 0.05) {
           w = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal), child: w);
         }
         return w;

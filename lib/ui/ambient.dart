@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import '../app.dart';
 import '../core/player.dart';
 import '../core/store.dart';
+import 'aura.dart';
 import 'theme.dart';
 
 /// Откуда фон берёт картинку. Профиль (исполнитель, человек) важнее трека:
@@ -46,6 +47,9 @@ class AmbientScope {
     override.value = null;
   }
 
+  /// Фон закрыт чем-то непрозрачным (Cavey Wrapped): кадры не рисуются
+  static final ValueNotifier<bool> suspended = ValueNotifier(false);
+
   /// Ярче и сочнее, меньше затемнения — для кинотеатра
   static final ValueNotifier<bool> vivid = ValueNotifier(false);
 
@@ -56,6 +60,11 @@ class AmbientScope {
     final m = s.viewOf('ambient.mode', 'live');
     return m == 'calm' || m == 'still' ? m : 'live';
   }
+
+  /// Каким фон рисуется: 'aura' — переливы (шейдер, цвета из обложки), 'cover' — размытая обложка
+  static final ValueNotifier<String> style = ValueNotifier('aura');
+
+  static String styleOf(Settings s) => s.viewOf('ambient.style', 'aura') == 'cover' ? 'cover' : 'aura';
 
   /// Настройка фона: (яркость, контраст), 1 — как есть. Меняется в настройках и сразу видна
   static final ValueNotifier<(double, double)> look = ValueNotifier((1.0, 1.0));
@@ -275,7 +284,37 @@ class AmbientBackground extends StatefulWidget {
   State<AmbientBackground> createState() => _AmbientBackgroundState();
 }
 
-class _AmbientBackgroundState extends State<AmbientBackground> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _AmbientBackgroundState extends State<AmbientBackground> with TickerProviderStateMixin, WidgetsBindingObserver {
+  // ---------- цвета обложки ----------
+  /// Цвета зон обложки — считаются по исходной картинке до размытия (после размытия они сливаются в серое)
+  static final Expando<MeshColors> _meshOf = Expando();
+  MeshColors _auraFrom = MeshColors.fallback;
+  MeshColors _auraTo = MeshColors.fallback;
+  late final AnimationController _auraMix = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200), value: 1);
+  int _auraSeq = 0;
+
+  MeshColors _auraNow() => MeshColors.lerp(_auraFrom, _auraTo, Curves.easeInOut.transform(_auraMix.value));
+
+  /// Картинка фона сменилась: новые цвета переливов, переход плавный
+  Future<void> _retint() async {
+    final seq = ++_auraSeq;
+    final img = _image;
+    final color = _color;
+    MeshColors target;
+    if (img != null) {
+      target = _meshOf[img] ?? await meshColorsOf(img);
+      _meshOf[img] = target;
+    } else if (color != null) {
+      target = MeshColors.fromSeed(color);
+    } else {
+      target = MeshColors.fallback;
+    }
+    if (!mounted || seq != _auraSeq || target.same(_auraTo)) return;
+    _auraFrom = _auraNow();
+    _auraTo = target;
+    _auraMix.forward(from: 0);
+  }
+
   static final Map<String, ui.Image> _cache = {};
 
   /// Мягкое «пятно» той же картинки с прозрачными краями — для плавающих слоёв
@@ -299,7 +338,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final mute = _hidden || still || paused;
+    final mute = _hidden || still || paused || AmbientScope.suspended.value;
     if (!mute) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
@@ -358,7 +397,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
     final player = _player = Services.of(context).player;
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
+    AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.mode.addListener(_updateTicker);
+    AmbientScope.suspended.addListener(_updateTicker);
     final covers = Services.of(context).covers;
     void changed() {
       _sync();
@@ -411,8 +452,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
     AmbientScope.mode.removeListener(_updateTicker);
+    AmbientScope.suspended.removeListener(_updateTicker);
     _unlisten?.call();
     _ticker?.dispose();
+    _auraMix.dispose();
     _clock.dispose();
     super.dispose();
   }
@@ -428,6 +471,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
   }
 
   Future<void> _sync() async {
+    await _syncSource();
+    if (mounted) unawaited(_retint());
+  }
+
+  Future<void> _syncSource() async {
     final src = AmbientScope.override.value ?? _trackSource();
     if (src?.key == _key) return;
     _key = src?.key;
@@ -556,6 +604,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
       canvas.drawImageRect(src, Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
           const Rect.fromLTWH(-44, -44, size + 88, size + 88), paint);
       final base = await rec.endRecording().toImage(size.toInt(), size.toInt());
+      _meshOf[base] = await meshColorsOf(src);
       // Пятно: та же картинка, но края уходят в прозрачность — плавающие слои без видимых границ
       final rec2 = ui.PictureRecorder();
       final c2 = Canvas(rec2);
@@ -584,7 +633,23 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
         const ColoredBox(color: C.bg),
         // И3: яркость и контраст задаём самому движущемуся слою (фильтр на каждой картинке), а не
         // отдельным слоем поверх всего окна на каждый кадр
-        ValueListenableBuilder<(double, double)>(
+        ValueListenableBuilder<String>(
+          valueListenable: AmbientScope.style,
+          builder: (context, style, cover) => style != 'aura'
+              ? cover!
+              : ValueListenableBuilder<(double, double)>(
+                  valueListenable: AmbientScope.look,
+                  builder: (context, look, _) => CustomPaint(
+                    painter: MeshPainter(
+                      clock: _clock,
+                      colors: _auraNow,
+                      glow: look.$1,
+                      repaint: Listenable.merge([_clock, _auraMix]),
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+          child: ValueListenableBuilder<(double, double)>(
           valueListenable: AmbientScope.look,
           builder: (context, look, _) {
             final filter = AmbientScope.filter(look.$1, look.$2);
@@ -606,6 +671,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with SingleTicker
                     ),
             );
           },
+        ),
         ),
         // Всё затемнение — в отдельном слое: оно не меняется, и каждый кадр перерисовывается только движущийся фон
         RepaintBoundary(

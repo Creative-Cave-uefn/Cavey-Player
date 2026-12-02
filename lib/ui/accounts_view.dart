@@ -1509,6 +1509,20 @@ class _LookSectionState extends State<_LookSection> {
       row('Контраст', 'ambient.contrast', contrast, 0.5, 1.8),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        const Text('Рисунок:', style: TextStyle(color: C.muted)),
+        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка')])
+          ChoiceChip(
+            label: Text(label),
+            selected: AmbientScope.styleOf(app.settings) == id,
+            onSelected: (_) {
+              setState(() => app.settings.view['ambient.style'] = id);
+              AmbientScope.style.value = id;
+              app.lib.saveSettings();
+            },
+          ),
+      ]),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         const Text('Движение:', style: TextStyle(color: C.muted)),
         for (final (id, label) in const [('live', 'Живой'), ('calm', 'Спокойный'), ('still', 'Неподвижный')])
           ChoiceChip(

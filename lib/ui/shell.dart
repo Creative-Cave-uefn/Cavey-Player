@@ -46,6 +46,8 @@ import 'device_export_ui.dart';
 import 'migration_ui.dart';
 import 'pin_drag.dart';
 import 'queue_panel.dart';
+import 'secret_settings.dart';
+import 'wrapped_view.dart' show WrappedLauncherPage, WrappedNavGlow, wrappedEnabled, kWrappedYear;
 
 class Nav {
   final String kind; // all, albums, album, liked, playlist, sources, accounts
@@ -705,6 +707,10 @@ class _ShellState extends State<Shell> {
         return const AccountsPage(key: ValueKey('accounts:library'), tab: 'library');
       case 'accounts':
         return AccountsPage(key: ValueKey('accounts:${nav.id}'), tab: nav.id);
+      case 'secret':
+        return const SecretSettingsPage(key: ValueKey('secret'));
+      case 'wrapped':
+        return const WrappedLauncherPage(key: ValueKey('wrapped'));
       default:
         return LibraryHomePage(key: const ValueKey('all'), compact: compact);
     }
@@ -980,6 +986,7 @@ class _Sidebar extends StatelessWidget {
             // Колокольчик с уведомлениями — справа от названия; в узкой панели он съезжает отдельной строкой под «Компанию»
             item(Icons.groups_outlined, 'Компания', const Nav('company'),
                 trailing: const NoticeBell(), miniTrailing: const SizedBox.shrink()),
+            if (wrappedEnabled(app)) WrappedNavGlow(t: v, child: item(Icons.auto_awesome_rounded, 'Wrapped $kWrappedYear', const Nav('wrapped'))),
             if (v > 0)
               ClipRect(
                 child: SizedBox(

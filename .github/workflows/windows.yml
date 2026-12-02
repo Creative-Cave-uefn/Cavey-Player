@@ -111,13 +111,25 @@ jobs:
     # Publish verified installers directly to Releases without Actions artifacts.
     # Flutter 3.27 знает только Visual Studio 2022, она есть на образе windows-2022
     runs-on: windows-2022
-    env:
-      # Номер версии растёт с каждой сборкой: по нему приложение понимает, что вышло обновление
-      APP_VERSION: 0.2.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      # Номер версии: по нему приложение понимает, что вышло обновление.
+      # main — версия из pubspec.yaml (стабильные 0.3.0, 0.4.0… выходили с этими номерами, и 0.2.N оказалась бы «старее»);
+      # остальные ветки — 0.2.<номер сборки>, как раньше
+      - name: Номер версии
+        shell: pwsh
+        run: |
+          $v = "0.2.${{ github.run_number }}"
+          if ("${{ github.ref }}" -eq 'refs/heads/main') {
+            $m = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+            if (-not $m) { Write-Output '::error::В pubspec.yaml нет строки version: X.Y.Z'; exit 1 }
+            $v = $m.Matches[0].Groups[1].Value
+          }
+          Write-Output "Версия сборки: $v"
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # Версия Flutter закреплена: в свежих версиях движок под Windows вылетает
       # (access violation в flutter_windows.dll, см. историю коммитов)
@@ -166,7 +178,8 @@ jobs:
           # Бета не вшивает канал: получать её или нет, решает галочка в настройках
           $beta = if ($ref -eq 'refs/heads/beta') { 'true' } else { 'false' }
           "BUILD_BETA=$beta" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          if ($ref -eq 'refs/heads/main' -or $ref -eq 'refs/heads/beta') {
+          # Секретные ветки (secret/*) собираются как обычная версия: без значка тестовой сборки и без канала
+          if ($ref -eq 'refs/heads/main' -or $ref -eq 'refs/heads/beta' -or $ref.StartsWith('refs/heads/secret/')) {
             "BUILD_CHANNEL=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             "BUILD_SLUG=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } else {
@@ -226,6 +239,9 @@ jobs:
           }
 
       - name: Получить исходники Cavey-Downloader
+        id: dlsrc
+        # Секретной сборке модуль не обязателен: без доступа возьмём готовый exe из последнего релиза
+        continue-on-error: ${{ startsWith(github.ref, 'refs/heads/secret/') }}
         uses: actions/checkout@v5
         with:
           repository: Creative-Cave-uefn/Cavey-Downloader
@@ -237,7 +253,25 @@ jobs:
       # The module's private release contains its SHA-256 and exact source
       # commit; it is readable with the existing repo contents token.
       # Never mix unrelated Downloader versions into the player.
+      - name: Downloader из последнего публичного релиза (секретная сборка без доступа к модулю)
+        if: steps.dlsrc.outcome == 'failure'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Write-Output '::warning::Нет доступа к Cavey-Downloader (проверьте DOWNLOADER_READ_TOKEN). Беру exe из последнего релиза плеера.'
+          $tmp = Join-Path $env:RUNNER_TEMP 'last-release'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          gh release download --repo Creative-Cave-uefn/cave-player-releases --pattern 'CavePlayer-portable.zip' --dir $tmp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive (Join-Path $tmp 'CavePlayer-portable.zip') (Join-Path $tmp 'x') -Force
+          $exe = Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter 'cave-downloader-windows-x64.exe' | Select-Object -First 1
+          if (-not $exe) { Write-Output '::error::В последнем релизе нет cave-downloader-windows-x64.exe'; exit 1 }
+          Copy-Item $exe.FullName build/windows/x64/runner/Release/ -Force
+          "CAVE_DOWNLOADER_PREBUILT=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Использовать готовый Downloader из релиза того же коммита
+        if: steps.dlsrc.outcome == 'success'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.DOWNLOADER_READ_TOKEN }}
@@ -398,7 +432,7 @@ jobs:
       # Тестовая сборка ветки: пререлиз в cave-player-releases. Обычные пользователи его не получают
       # (автообновление смотрит только на последний обычный релиз), выбрать его можно в настройках плеера.
       - name: Опубликовать тестовую сборку
-        if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta' && startsWith(github.ref, 'refs/heads/')
+        if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta' && startsWith(github.ref, 'refs/heads/') && !startsWith(github.ref, 'refs/heads/secret/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
@@ -423,6 +457,30 @@ jobs:
             exit 1
           }
           Write-Output "::notice::Тестовая сборка $env:APP_VERSION ветки $env:BUILD_CHANNEL опубликована"
+
+      # Секретная сборка (ветки secret/*): только черновик релиза в этом репозитории.
+      # Черновики видны лишь тем, у кого есть доступ на запись; в плеер и к друзьям они не попадают
+      - name: Секретная сборка (черновик релиза)
+        if: startsWith(github.ref, 'refs/heads/secret/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          $repo = '${{ github.repository }}'
+          $slug = ($env:BRANCH.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
+          $prefix = "$slug-v"
+          $old = @(gh release list --repo $repo --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' 2>$null) |
+            Where-Object { $_ -and $_.StartsWith($prefix) }
+          foreach ($tag in $old) { gh release delete $tag --repo $repo --yes | Out-Null }
+          $out = gh release create "$prefix$env:APP_VERSION" dist/CavePlayer-Setup.exe dist/CavePlayer-portable.zip `
+            --repo $repo --draft --target ${{ github.sha }} `
+            --title "Секрет: $env:BRANCH · $env:APP_VERSION" --notes "Секретная сборка ветки $env:BRANCH. Не публиковать." 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::Черновик не создан: $($out.Trim() -replace "`r?`n", ' ')"
+            exit 1
+          }
+          Write-Output "::notice::Секретная сборка $env:APP_VERSION лежит в черновиках релизов: $($out.Trim())"
 
       # Бета: пререлиз beta-v<версия>. Его получают те, у кого включено «Получать бета-версии»
       - name: Опубликовать бету

@@ -79,6 +79,18 @@ class _WindowBarState extends State<WindowBar> with WindowListener {
       child: Stack(children: [
         // На странице человека с баннером: полоса подкрашена цветами верхней кромки баннера и продолжает его вверх
         const Positioned.fill(child: _BannerStrip()),
+        // Сплошной цвет поверх (полноэкранный Cavey Wrapped): шапка сливается с его фоном
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ValueListenableBuilder<Color?>(
+              valueListenable: windowBarSolid,
+              builder: (context, c, _) => AnimatedContainer(
+                duration: const Duration(milliseconds: 350),
+                color: c ?? const Color(0x00000000),
+              ),
+            ),
+          ),
+        ),
         Row(children: [
         // Слева: настройки, «Назад» и «Вперёд» — на одном уровне с кнопками окна
         const _NavButtons(),
@@ -246,6 +258,22 @@ class _CaptionButtonState extends State<_CaptionButton> {
   }
 }
 
+/// Сплошной цвет шапки окна (Cavey Wrapped закрывает собой всё окно); null — обычная прозрачная шапка
+final ValueNotifier<Color?> windowBarSolid = ValueNotifier(null);
+
+/// Когда нажимали на шестерёнку: пять нажатий подряд (не дольше 3 секунд) открывают секретные настройки
+final List<DateTime> _gearTaps = [];
+
+bool _gearTapped() {
+  final now = DateTime.now();
+  _gearTaps
+    ..add(now)
+    ..removeWhere((t) => now.difference(t) > const Duration(seconds: 3));
+  if (_gearTaps.length < 5) return false;
+  _gearTaps.clear();
+  return true;
+}
+
 /// Шестерёнка «Настройки» и стрелки истории. Видны, когда открыт основной экран
 class _NavButtons extends StatelessWidget {
   const _NavButtons();
@@ -260,7 +288,7 @@ class _NavButtons extends StatelessWidget {
         return AnimatedBuilder(
           animation: Listenable.merge([nav, app.accounts, app.lib]),
           builder: (context, _) {
-            final inSettings = nav.value.kind == 'accounts' || nav.value.kind == 'sources';
+            final inSettings = nav.value.kind == 'accounts' || nav.value.kind == 'sources' || nav.value.kind == 'secret';
             final needSignIn = app.accounts.accounts.any((a) => a.needsSignIn);
             return Padding(
               padding: const EdgeInsets.only(left: 8),
@@ -269,7 +297,7 @@ class _NavButtons extends StatelessWidget {
                   icon: Icons.settings_outlined,
                   tooltip: needSignIn ? 'Настройки: нужно снова войти в аккаунт' : 'Настройки',
                   active: inSettings,
-                  onTap: () => nav.go(const Nav('accounts')),
+                  onTap: () => nav.go(_gearTapped() ? const Nav('secret') : const Nav('accounts')),
                   badge: needSignIn
                       ? const Icon(Icons.error_rounded, size: 11, color: C.danger)
                       : null,
