@@ -731,7 +731,7 @@ class _NewReleasesPageState extends State<NewReleasesPage> {
 // ───────────────────────────── уведомления ─────────────────────────────
 
 class NoticeTile extends StatelessWidget {
-  const NoticeTile({required this.services, required this.notice, required this.ago});
+  const NoticeTile({super.key, required this.services, required this.notice, required this.ago});
   final MobileServices services;
   final Notice notice;
   final String ago;
@@ -739,23 +739,39 @@ class NoticeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final social = services.social;
+    final lib = services.library;
     final m = social.members[notice.from];
-    final who = m == null || m.name.isEmpty ? notice.from : m.name;
-    final tracks = [for (final id in notice.trackIds) services.library.data.tracks[id]].whereType<Track>().toList();
-    final what = tracks.isEmpty ? '' : (tracks.length == 1 ? '«${tracks.first.title}»' : '${tracks.length} треков');
-    final text = switch (notice.kind) {
-      NoticeKind.like => '$who оценил(а) $what',
-      NoticeKind.addToPlaylist => '$who добавил(а) $what${notice.playlist == null ? '' : ' в «${notice.playlist}»'}',
-      NoticeKind.share => '$who поделился(лась): $what${notice.note == null || notice.note!.isEmpty ? '' : ' — ${notice.note}'}',
-    };
+    final who = m == null || m.name.isEmpty ? lib.firstNameOf(notice.from) : m.name;
+    final tracks = [for (final id in notice.trackIds) lib.data.tracks[id]].whereType<Track>().toList();
+    String title(String id) => lib.data.tracks[id]?.title ?? 'трек';
+    String label(String id) {
+      final t = lib.data.tracks[id];
+      return t == null ? 'трек' : '${t.title} — ${t.displayArtist}';
+    }
+
+    var text = noticeText(notice, who: who, title: title, label: label);
+    if (notice.kind == NoticeKind.share && (notice.note ?? '').isNotEmpty) text = '$text — ${notice.note}';
+    final jam = services.jam;
+    final state = notice.isJam ? jam.noticeState(notice) : null;
     return ListTile(
       leading: Icon(switch (notice.kind) {
         NoticeKind.like => Icons.favorite_rounded,
         NoticeKind.addToPlaylist => Icons.playlist_add_rounded,
         NoticeKind.share => Icons.share_rounded,
+        NoticeKind.jamInvite || NoticeKind.jamRequest => Icons.headphones_rounded,
       }, color: C.accent),
       title: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
-      subtitle: Text(ago, style: const TextStyle(color: C.faint, fontSize: 12)),
+      subtitle: Text(state == null ? ago : '$ago · $state', style: const TextStyle(color: C.faint, fontSize: 12)),
+      trailing: notice.isJam && state == null
+          ? Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(tooltip: 'Отклонить', onPressed: () => jam.declineNotice(notice), icon: const Icon(Icons.close_rounded, color: C.muted)),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: C.accent, foregroundColor: C.accentInk, visualDensity: VisualDensity.compact),
+                onPressed: () => jam.acceptNotice(notice),
+                child: Text(notice.kind == NoticeKind.jamInvite ? 'Войти' : 'Пустить'),
+              ),
+            ])
+          : null,
       onTap: tracks.isEmpty ? null : () => playTracks(context, services, tracks, 0),
     );
   }

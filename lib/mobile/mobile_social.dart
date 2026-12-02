@@ -127,14 +127,14 @@ class CompanyView extends StatelessWidget {
     final social = services.social;
     final lib = services.library;
     return AnimatedBuilder(
-        animation: Listenable.merge([social, lib]),
+        animation: Listenable.merge([social, lib, services.jam]),
         builder: (_, __) {
           final people = [for (final e in lib.people) if (e != lib.me) e]..sort((a, b) => lib.nameOf(a).toLowerCase().compareTo(lib.nameOf(b).toLowerCase()));
           final now = social.listeningNow;
           final chart = social.chart();
           final feed = social.feed.take(40).toList();
           final notices = social.notices.take(20).toList();
-          final following = social.following;
+          final jam = services.jam;
           return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
             if (embedded)
               Padding(
@@ -150,7 +150,7 @@ class CompanyView extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
                 child: Text('Что слушают друзья, что у вас в чарте и что нового в библиотеке.', style: const TextStyle(color: C.muted, height: 1.4)),
               ),
-            if (following != null)
+            if (jam.active)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: Glass(
@@ -158,8 +158,10 @@ class CompanyView extends StatelessWidget {
                   color: C.surface,
                   child: ListTile(
                     leading: Icon(Icons.headphones_rounded, color: C.accent),
-                    title: Text('Слушаете вместе с ${lib.firstNameOf(following)}'),
-                    trailing: TextButton(onPressed: social.stopFollowing, child: Text('Выйти', style: TextStyle(color: C.accent))),
+                    title: Text(jam.participants.length <= 1
+                        ? 'Джем: пока вы одни'
+                        : 'Джем: ${jam.participants.where((e) => e != lib.me).map(lib.firstNameOf).join(', ')}'),
+                    trailing: TextButton(onPressed: jam.leave, child: Text('Выйти', style: TextStyle(color: C.accent))),
                   ),
                 ),
               ),
@@ -244,7 +246,8 @@ class _ListenerCard extends StatelessWidget {
     final lib = services.library;
     final n = member.now!;
     final track = lib.data.tracks[n.trackId];
-    final following = social.following == member.email;
+    final jam = services.jam;
+    final together = jam.active && jam.participants.contains(member.email);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: Glass(
@@ -264,9 +267,9 @@ class _ListenerCard extends StatelessWidget {
             if (track != null)
               IconButton(tooltip: 'Включить у себя', onPressed: () => playTracks(context, services, [track], 0), icon: const Icon(Icons.play_circle_outline_rounded, size: 28, color: C.text)),
             IconButton(
-              tooltip: following ? 'Перестать слушать вместе' : 'Слушать вместе',
-              onPressed: () => following ? social.stopFollowing() : social.follow(member.email),
-              icon: Icon(following ? Icons.headphones_rounded : Icons.headphones_outlined, color: following ? C.accent : C.text),
+              tooltip: together ? 'Вы в одном джеме' : (member.inJam ? 'Попроситься в джем' : 'Позвать в джем'),
+              onPressed: together ? null : () => member.inJam ? jam.requestJoin(member) : jam.invite([member.email]),
+              icon: Icon(together ? Icons.headphones_rounded : Icons.headphones_outlined, color: together ? C.accent : C.text),
             ),
           ]),
         ),
@@ -498,9 +501,9 @@ class UserPage extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => social.following == email ? social.stopFollowing() : social.follow(email),
-                      icon: Icon(social.following == email ? Icons.headphones_rounded : Icons.headphones_outlined),
-                      label: Text(social.following == email ? 'Выйти' : 'Слушать вместе'),
+                      onPressed: () => m.inJam ? s.jam.requestJoin(m) : s.jam.invite([email]),
+                      icon: const Icon(Icons.headphones_outlined),
+                      label: Text(m.inJam ? 'Попроситься в джем' : 'Позвать в джем'),
                     ),
                   ),
                 ],

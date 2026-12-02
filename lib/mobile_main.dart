@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart' hide Track;
 
 import 'core/audio_cache.dart';
 import 'core/drive.dart';
+import 'core/jam.dart';
 import 'core/library.dart';
 import 'mobile/mobile_media.dart';
 import 'core/models.dart';
@@ -73,10 +74,11 @@ class MobileServices {
   final PreviewPlayer preview;
   final WaveService wave;
   final MobileYoutubeService youtube;
+  final JamController jam;
 
   MobileServices._(this.store, this.settings, this.accounts, this.drive,
       this.library, this.covers, this.cache, this.player, this.updater,
-      this.lyrics, this.social, this.web, this.preview, this.wave, this.youtube);
+      this.lyrics, this.social, this.web, this.preview, this.wave, this.youtube, this.jam);
 
   static Future<MobileServices> open() async {
     final store = await AppStore.open();
@@ -156,6 +158,14 @@ class MobileServices {
     }
     SocialController.deviceId = dev;
     final social = SocialController(library, drive, player)..start();
+    // Джем: слушать вместе с друзьями, как на ПК
+    final jam = JamController(library, drive, player, social,
+        serverUrl: () => settings.viewOf('ntfy', '1') == '0' ? '' : settings.viewOf('ntfy.server', 'https://ntfy.sh'));
+    player.jamActive = () => jam.active;
+    social.jamInfo = () => jam.active ? {'id': jam.jamId, 'm': jam.participants, 'h': jam.effectiveHost} : null;
+    social.onFreshNotice = jam.onFreshNotice;
+    jam.start();
+    player.onUserAction = social.onUserAction;
     final web = WebInfoService(store.sub('web'), library);
     final preview = PreviewPlayer(player);
     // Скачивание новых треков из интернета делает программа на ПК; на телефоне её нет,
@@ -166,6 +176,6 @@ class MobileServices {
     final youtube = MobileYoutubeService(library);
     return MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
-        lyrics, social, web, preview, wave, youtube);
+        lyrics, social, web, preview, wave, youtube, jam);
   }
 }

@@ -345,7 +345,7 @@ class _MobileShellState extends State<MobileShell> {
         return Column(children: [
           pageTitle('Скачано', '', trailing: IconButton(
             tooltip: 'Скачать аудио с YouTube',
-            icon: const Icon(Icons.add_link_rounded, color: C.accent),
+            icon: Icon(Icons.add_link_rounded, color: C.accent),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => MobileYoutubePage(services: s),
             )),
