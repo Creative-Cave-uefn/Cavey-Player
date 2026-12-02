@@ -150,7 +150,10 @@ class LibraryController extends ChangeNotifier {
   /// Короткие сообщения для всплывающих уведомлений
   final StreamController<String> messages = StreamController<String>.broadcast();
 
-  LibraryController(this.store, this.settings, this.accounts, this.drive);
+  /// Телефон читает общий индекс и не запускает тяжёлые сканирования Drive: их делает компьютер
+  final bool mobileReadOnlyIndex;
+
+  LibraryController(this.store, this.settings, this.accounts, this.drive, {this.mobileReadOnlyIndex = false});
 
   /// Брокер загрузки (Apps Script): открывает сессии загрузки от имени владельца библиотеки
   late final UploadBroker broker = UploadBroker(accounts, drive);
@@ -219,7 +222,9 @@ class LibraryController extends ChangeNotifier {
     _pollTimer?.cancel();
     _scanTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 30), (_) => _poll());
-    _scanTimer = Timer.periodic(const Duration(minutes: 10), (_) => scanAll(quiet: true).then((_) => fillDurations()));
+    if (!mobileReadOnlyIndex) {
+      _scanTimer = Timer.periodic(const Duration(minutes: 10), (_) => scanAll(quiet: true).then((_) => fillDurations()));
+    }
     _queueTimer?.cancel();
     _queueTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(retryPendingUploads()));
     () async {
@@ -227,8 +232,10 @@ class LibraryController extends ChangeNotifier {
         await reload();
         await _ensureHubSource();
         if (_pending.isNotEmpty) _scheduleFlush();
-        await scanAll(quiet: true);
-        unawaited(fillDurations());
+        if (!mobileReadOnlyIndex) {
+          await scanAll(quiet: true);
+          unawaited(fillDurations());
+        }
         unawaited(retryPendingUploads());
       } catch (e) {
         _report(e);

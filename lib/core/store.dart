@@ -103,6 +103,8 @@ class Settings {
   Set<String> offlinePlaylists = {};
   Set<String> offlineAlbums = {}; // ключи альбомов, сохранённых офлайн
   Set<String> offlineTags = {}; // id моих тегов, треки которых сохранены офлайн
+  /// Треки, скачанные вручную (Android): лежат на телефоне, пока их не удалят, кэш их не вытесняет
+  Set<String> offlineTracks = {};
   /// Активный загрузчик: youtube, sockseek, bandcamp, deezer или full.
   String downloadProvider = 'youtube';
   bool discord = true;
@@ -142,6 +144,7 @@ class Settings {
         'offlinePlaylists': offlinePlaylists.toList(),
         'offlineAlbums': offlineAlbums.toList(),
         if (offlineTags.isNotEmpty) 'offlineTags': offlineTags.toList(),
+        'offlineTracks': offlineTracks.toList(),
         'downloadProvider': downloadProvider,
         'discord': discord,
         'betaUpdates': betaUpdates,
@@ -178,6 +181,7 @@ class Settings {
     s.offlinePlaylists = {for (final x in (j['offlinePlaylists'] as List? ?? const [])) '$x'};
     s.offlineAlbums = {for (final x in (j['offlineAlbums'] as List? ?? const [])) '$x'};
     s.offlineTags = {for (final x in (j['offlineTags'] as List? ?? const [])) '$x'};
+    s.offlineTracks = {for (final x in (j['offlineTracks'] as List? ?? const [])) '$x'};
     // Старые настройки Zotify намеренно не восстанавливаем. Sockseek переносим.
     final provider = j['downloadProvider'];
     if (provider == 'youtube' || provider == 'sockseek' || provider == 'bandcamp' || provider == 'deezer' || provider == 'full') {
