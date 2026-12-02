@@ -18,6 +18,7 @@ import '../core/social.dart' show Member;
 import '../core/wrapped.dart';
 import 'ambient.dart' show AmbientScope;
 import 'aura.dart';
+import 'capped_ticker.dart';
 import 'theme.dart';
 import 'window_bar.dart' show windowBarSolid;
 import 'web_views.dart' show ArtistPhoto;
@@ -1720,7 +1721,7 @@ class WrappedLauncherPage extends StatefulWidget {
   State<WrappedLauncherPage> createState() => _WrappedLauncherPageState();
 }
 
-class _WrappedLauncherPageState extends State<WrappedLauncherPage> with SingleTickerProviderStateMixin {
+class _WrappedLauncherPageState extends State<WrappedLauncherPage> with CappedTickerProviderStateMixin {
   late final Ticker _ticker;
   final ValueNotifier<double> _clock = ValueNotifier(0);
 

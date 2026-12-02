@@ -12,6 +12,7 @@ import '../core/player.dart';
 import 'cinema_view.dart';
 import 'glass_popup.dart';
 import 'shell.dart';
+import 'capped_ticker.dart';
 import 'theme.dart';
 import 'tracks_view.dart';
 import 'widgets.dart';
@@ -321,7 +322,7 @@ class _Wash extends StatefulWidget {
   State<_Wash> createState() => _WashState();
 }
 
-class _WashState extends State<_Wash> with TickerProviderStateMixin {
+class _WashState extends State<_Wash> with CappedTickerProviderStateMixin {
   // Волна медленно течёт по вертикали; один оборот — две секунды
   late final AnimationController _flow = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400));
   bool _init = false;

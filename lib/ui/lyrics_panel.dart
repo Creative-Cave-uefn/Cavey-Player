@@ -12,6 +12,7 @@ import '../core/lyrics.dart';
 import '../core/models.dart';
 import '../core/player.dart';
 import 'shell.dart' show SidePanelSlot;
+import 'capped_ticker.dart';
 import 'theme.dart';
 
 /// Панель справа с текстом песни. Синхронный текст подсвечивается по ходу трека,
@@ -104,7 +105,7 @@ class LyricsBody extends StatefulWidget {
   State<LyricsBody> createState() => _LyricsBodyState();
 }
 
-class _LyricsBodyState extends State<LyricsBody> with SingleTickerProviderStateMixin {
+class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateMixin {
   PlayerController? _player;
   LyricsService? _lyrics;
   Lyrics? _synced;
@@ -530,7 +531,7 @@ class _BreakDots extends StatefulWidget {
   State<_BreakDots> createState() => _BreakDotsState();
 }
 
-class _BreakDotsState extends State<_BreakDots> with SingleTickerProviderStateMixin {
+class _BreakDotsState extends State<_BreakDots> with CappedTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_onTick);
 
   @override
@@ -609,7 +610,7 @@ class KaraokeText extends StatefulWidget {
   State<KaraokeText> createState() => _KaraokeTextState();
 }
 
-class _KaraokeTextState extends State<KaraokeText> with SingleTickerProviderStateMixin {
+class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStateMixin {
   // И5: раскладку текста и прямоугольники слов считаем один раз на текст, стиль и ширину;
   // каждый кадр меняется только степень заливки, а перерисовывается один CustomPaint
   final ValueNotifier<int> _frame = ValueNotifier(0);
