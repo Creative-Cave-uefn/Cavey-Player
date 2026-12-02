@@ -80,6 +80,9 @@ class SleepTimer extends ChangeNotifier {
   SleepTimer(this.player);
   final PlayerController player;
 
+  static final Map<PlayerController, SleepTimer> _all = {};
+  static SleepTimer of(PlayerController p) => _all.putIfAbsent(p, () => SleepTimer(p));
+
   Timer? _timer;
   DateTime? until;
   bool endOfTrack = false;

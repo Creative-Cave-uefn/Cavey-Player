@@ -16,8 +16,14 @@ import '../ui/theme.dart';
 /// На каждом кадре ничего не размывается, поэтому прокрутка не тормозит. Фон замирает,
 /// когда приложение свёрнуто, и замедляется на паузе.
 class MobileAmbient extends StatefulWidget {
-  const MobileAmbient({super.key, required this.services, this.track});
+  const MobileAmbient({super.key, required this.services, this.track, this.overlay = false});
   final MobileServices services;
+
+  /// Фон открытого поверх всего плеера: пока он есть, нижний фон стоит (его всё равно не видно)
+  final bool overlay;
+
+  /// Сколько сейчас открыто фонов-накладок
+  static final ValueNotifier<int> overlays = ValueNotifier(0);
 
   /// Чей цвет брать для фона. Если не задан — играющий сейчас трек (страница альбома задаёт обложку альбома)
   final Track? track;
@@ -49,6 +55,11 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     super.initState();
     widget.services.player.addListener(_changed);
     WidgetsBinding.instance.addObserver(this);
+    if (widget.overlay) {
+      MobileAmbient.overlays.value++;
+    } else {
+      MobileAmbient.overlays.addListener(_updateTicker);
+    }
     _ticker = createTicker(_onTick)..start();
     _sync();
   }
@@ -63,6 +74,11 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.services.player.removeListener(_changed);
+    if (widget.overlay) {
+      MobileAmbient.overlays.value--;
+    } else {
+      MobileAmbient.overlays.removeListener(_updateTicker);
+    }
     _retry?.cancel();
     _ticker?.dispose();
     _clock.dispose();
@@ -85,7 +101,8 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     if (t == null) return;
     final paused = !widget.services.player.playing && _settled;
     if (widget.services.player.playing) _settled = false;
-    final mute = _hidden || paused;
+    final covered = !widget.overlay && MobileAmbient.overlays.value > 0;
+    final mute = _hidden || paused || covered;
     if (t.muted != mute) {
       t.muted = mute;
       if (!mute) _last = Duration.zero;

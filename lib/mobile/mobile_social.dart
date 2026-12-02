@@ -142,7 +142,7 @@ class CompanyView extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Компания', style: display(34)),
                   const SizedBox(height: 6),
-                  const Text('Что слушают друзья и что нового в библиотеке', style: TextStyle(fontSize: 14.5, color: C.muted)),
+                  const Text('Что слушают друзья и что нового в библиотеке', style: TextStyle(fontSize: 15, color: C.muted)),
                 ]),
               )
             else
