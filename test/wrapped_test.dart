@@ -1,6 +1,9 @@
 import 'package:cave_player/core/beat_map.dart';
 import 'package:cave_player/core/models.dart';
 import 'package:cave_player/core/wrapped.dart';
+import 'package:cave_player/ui/aura.dart';
+import 'package:flutter/material.dart' show Color, HSLColor;
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 
 Track tr(String id, String artist, {String album = '', String year = ''}) => Track(
@@ -125,5 +128,27 @@ void main() {
     expect(m.pulseAt(25 * 20), greaterThan(0.9));
     expect(m.pulseAt(25 * 20 + 60), lessThan(m.pulseAt(25 * 20)));
     expect(m.pulseAt(25 * 20 + 200), 0);
+  });
+
+  test('Фон плеера: у каждой зоны свой цвет, а не общее среднее', () {
+    // 6×4: слева красный, справа синий, посередине поровну — средний цвет был бы фиолетово-серым
+    const w = 6, h = 4;
+    final px = Uint8List(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final o = (y * w + x) * 4;
+        final red = x < 3;
+        px[o] = red ? 220 : 20;
+        px[o + 1] = 30;
+        px[o + 2] = red ? 30 : 210;
+        px[o + 3] = 255;
+      }
+    }
+    final m = meshColorsFromPixels(ByteData.sublistView(px), w, h);
+    double hue(Color c) => HSLColor.fromColor(c).hue;
+    expect(hue(m.c[0]), anyOf(lessThan(15), greaterThan(345)));
+    expect(hue(m.c[3]), anyOf(lessThan(15), greaterThan(345)));
+    expect(hue(m.c[2]), closeTo(237, 15));
+    expect(hue(m.c[5]), closeTo(237, 15));
   });
 }

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -181,4 +182,177 @@ class AuraPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(AuraPainter old) => true;
+}
+
+// ---------------------------------------------------------------------------
+// Фон плеера «Цвета обложки» (shaders/mesh.frag), как в Apple Music
+// ---------------------------------------------------------------------------
+
+/// Шесть цветов зон обложки: верхний ряд слева направо, потом нижний
+@immutable
+class MeshColors {
+  final List<Color> c;
+  const MeshColors(this.c);
+
+  static const fallback = MeshColors([
+    Color(0xFF2A1B4A), Color(0xFF3B2470), Color(0xFF1C2B55),
+    Color(0xFF14183A), Color(0xFF2E1F52), Color(0xFF1B1636),
+  ]);
+
+  static MeshColors lerp(MeshColors a, MeshColors b, double t) =>
+      MeshColors([for (var i = 0; i < 6; i++) Color.lerp(a.c[i], b.c[i], t)!]);
+
+  /// Один цвет (друг, профиль без картинки): его оттенки, чуть разные по яркости и тону
+  static MeshColors fromSeed(Color seed) {
+    final h = HSLColor.fromColor(seed);
+    Color v(double dh, double l) => h.withHue((h.hue + dh) % 360).withLightness(l).withSaturation(math.min(0.85, h.saturation + 0.1)).toColor();
+    return MeshColors([v(0, 0.42), v(18, 0.32), v(-14, 0.5), v(-24, 0.26), v(10, 0.38), v(28, 0.3)]);
+  }
+
+  bool same(MeshColors o) {
+    for (var i = 0; i < 6; i++) {
+      if (o.c[i] != c[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// Цвета зон обложки 3×2. В каждой зоне берётся не среднее (оно сереет), а самый частый цвет:
+/// пиксели раскладываются по корзинам (по 16 уровней на канал), побеждает самая весомая корзина,
+/// цветные пиксели весят больше серых. Результат слегка подправляется, чтобы на фоне читался белый текст
+MeshColors meshColorsFromPixels(ByteData data, int w, int h) {
+  final out = <Color>[];
+  for (var row = 0; row < 2; row++) {
+    for (var col = 0; col < 3; col++) {
+      final x0 = (col * w / 3).floor(), x1 = ((col + 1) * w / 3).ceil().clamp(x0 + 1, w);
+      final y0 = (row * h / 2).floor(), y1 = ((row + 1) * h / 2).ceil().clamp(y0 + 1, h);
+      final weight = <int, double>{};
+      final sums = <int, List<double>>{};
+      for (var y = y0; y < y1; y++) {
+        for (var x = x0; x < x1; x++) {
+          final o = (y * w + x) * 4;
+          final r = data.getUint8(o), g = data.getUint8(o + 1), b = data.getUint8(o + 2);
+          final mx = math.max(r, math.max(g, b)), mn = math.min(r, math.min(g, b));
+          final sat = mx == 0 ? 0.0 : (mx - mn) / mx;
+          final k = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4);
+          final wt = 1 + 1.5 * sat;
+          weight[k] = (weight[k] ?? 0) + wt;
+          final s = sums.putIfAbsent(k, () => [0, 0, 0, 0]);
+          s[0] += r * wt;
+          s[1] += g * wt;
+          s[2] += b * wt;
+          s[3] += wt;
+        }
+      }
+      if (weight.isEmpty) {
+        out.add(MeshColors.fallback.c[out.length]);
+        continue;
+      }
+      // Самая весомая корзина вместе с соседними (чтобы шум не дробил один цвет на много корзин)
+      final best = weight.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+      var r = 0.0, g = 0.0, b = 0.0, n = 0.0;
+      for (var dr = -1; dr <= 1; dr++) {
+        for (var dg = -1; dg <= 1; dg++) {
+          for (var db = -1; db <= 1; db++) {
+            final br = (best >> 8 & 15) + dr, bg = (best >> 4 & 15) + dg, bb = (best & 15) + db;
+            if (br < 0 || bg < 0 || bb < 0 || br > 15 || bg > 15 || bb > 15) continue;
+            final s = sums[br << 8 | bg << 4 | bb];
+            if (s == null) continue;
+            r += s[0];
+            g += s[1];
+            b += s[2];
+            n += s[3];
+          }
+        }
+      }
+      final raw = Color.fromARGB(255, (r / n).round(), (g / n).round(), (b / n).round());
+      final hsl = HSLColor.fromColor(raw);
+      // Светлые зоны притемняем (белый текст должен читаться), цвету добавляем немного насыщенности
+      out.add(hsl
+          .withLightness(hsl.lightness.clamp(0.07, 0.56).toDouble())
+          .withSaturation(math.min(1.0, hsl.saturation * 1.12))
+          .toColor());
+    }
+  }
+  return MeshColors(out);
+}
+
+/// То же по картинке
+Future<MeshColors> meshColorsOf(ui.Image img) async {
+  try {
+    final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) return MeshColors.fallback;
+    return meshColorsFromPixels(data, img.width, img.height);
+  } catch (_) {
+    return MeshColors.fallback;
+  }
+}
+
+class MeshShader {
+  static ui.FragmentProgram? program;
+  static bool _asked = false;
+
+  static void ensure() {
+    if (_asked) return;
+    _asked = true;
+    _load();
+  }
+
+  static Future<void> _load() async {
+    try {
+      program = await ui.FragmentProgram.fromAsset('shaders/mesh.frag');
+    } catch (e) {
+      debugPrint('Цвета обложки: шейдер не загрузился: $e');
+    }
+  }
+}
+
+class MeshPainter extends CustomPainter {
+  final ValueListenable<double> clock;
+  final MeshColors Function() colors;
+  final double Function() beat;
+  final double glow;
+  MeshPainter({required this.clock, required this.colors, required this.beat, this.glow = 1, required Listenable repaint})
+      : super(repaint: repaint) {
+    MeshShader.ensure();
+  }
+
+  ui.FragmentShader? _shader;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pal = colors();
+    final program = MeshShader.program;
+    if (program == null) {
+      // Пока шейдер грузится — те же цвета простыми градиентами
+      canvas.drawRect(Offset.zero & size, Paint()..color = pal.c[4]);
+      for (var i = 0; i < 6; i++) {
+        final c = Offset(size.width * (0.15 + 0.35 * (i % 3)), size.height * (i < 3 ? 0.2 : 0.8));
+        final r = size.longestSide * 0.45;
+        canvas.drawCircle(c, r, Paint()..shader = ui.Gradient.radial(c, r, [pal.c[i], pal.c[i].withValues(alpha: 0)]));
+      }
+      return;
+    }
+    final views = ui.PlatformDispatcher.instance.views;
+    final dpr = views.isEmpty ? 1.0 : views.first.devicePixelRatio;
+    final s = _shader ??= program.fragmentShader();
+    var i = 0;
+    void f(double v) => s.setFloat(i++, v);
+    f(size.width);
+    f(size.height);
+    f(clock.value);
+    f(beat());
+    for (final col in pal.c) {
+      f(col.r);
+      f(col.g);
+      f(col.b);
+    }
+    f(0.6); // зерно
+    f(dpr);
+    f(glow);
+    canvas.drawRect(Offset.zero & size, Paint()..shader = s);
+  }
+
+  @override
+  bool shouldRepaint(MeshPainter old) => true;
 }

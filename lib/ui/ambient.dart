@@ -283,28 +283,29 @@ class AmbientBackground extends StatefulWidget {
 }
 
 class _AmbientBackgroundState extends State<AmbientBackground> with TickerProviderStateMixin, WidgetsBindingObserver {
-  // ---------- переливы ----------
-  static final Expando<AuraColors> _auraCache = Expando();
-  AuraColors _auraFrom = AuraColors.wrapped;
-  AuraColors _auraTo = AuraColors.wrapped;
+  // ---------- цвета обложки ----------
+  /// Цвета зон обложки — считаются по исходной картинке до размытия (после размытия они сливаются в серое)
+  static final Expando<MeshColors> _meshOf = Expando();
+  MeshColors _auraFrom = MeshColors.fallback;
+  MeshColors _auraTo = MeshColors.fallback;
   late final AnimationController _auraMix = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200), value: 1);
   int _auraSeq = 0;
 
-  AuraColors _auraNow() => AuraColors.lerp(_auraFrom, _auraTo, Curves.easeInOut.transform(_auraMix.value));
+  MeshColors _auraNow() => MeshColors.lerp(_auraFrom, _auraTo, Curves.easeInOut.transform(_auraMix.value));
 
   /// Картинка фона сменилась: новые цвета переливов, переход плавный
   Future<void> _retint() async {
     final seq = ++_auraSeq;
     final img = _image;
     final color = _color;
-    AuraColors target;
+    MeshColors target;
     if (img != null) {
-      target = _auraCache[img] ?? await auraColorsOf(img);
-      _auraCache[img] = target;
+      target = _meshOf[img] ?? await meshColorsOf(img);
+      _meshOf[img] = target;
     } else if (color != null) {
-      target = AuraColors.fromSeed(color);
+      target = MeshColors.fromSeed(color);
     } else {
-      target = AuraColors.wrapped;
+      target = MeshColors.fallback;
     }
     if (!mounted || seq != _auraSeq || target.same(_auraTo)) return;
     _auraFrom = _auraNow();
@@ -601,6 +602,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       canvas.drawImageRect(src, Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
           const Rect.fromLTWH(-44, -44, size + 88, size + 88), paint);
       final base = await rec.endRecording().toImage(size.toInt(), size.toInt());
+      _meshOf[base] = await meshColorsOf(src);
       // Пятно: та же картинка, но края уходят в прозрачность — плавающие слои без видимых границ
       final rec2 = ui.PictureRecorder();
       final c2 = Canvas(rec2);
@@ -636,14 +638,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
               : ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
                   builder: (context, look, _) => CustomPaint(
-                    painter: AuraPainter(
+                    painter: MeshPainter(
                       clock: _clock,
                       colors: _auraNow,
-                      pulse: () => AmbientScope.mode.value == 'live' && _player != null ? BeatTracker.of(_player!).now() : (0.0, 0.0),
-                      swirl: () => 0.0,
-                      seed: 0.3,
-                      grain: 0.8,
-                      glow: 0.85 * look.$1,
+                      beat: () => AmbientScope.mode.value == 'live' && _player != null ? BeatTracker.of(_player!).now().$1 : 0.0,
+                      glow: look.$1,
                       repaint: Listenable.merge([_clock, _auraMix]),
                     ),
                     child: const SizedBox.expand(),
