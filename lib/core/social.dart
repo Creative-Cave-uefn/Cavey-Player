@@ -246,6 +246,9 @@ class SocialController extends ChangeNotifier {
   String? _lastTrack;
   String? _countedFor;
 
+  /// Пока true, прослушивания не засчитываются (отрывки в Cavey Wrapped не должны накручивать статистику)
+  bool countingMuted = false;
+
   SocialController(this.lib, this.drive, this.player);
 
   String? get me => lib.me;
@@ -299,6 +302,14 @@ class SocialController extends ChangeNotifier {
     final key = '${t.id}@${player.openedAt?.millisecondsSinceEpoch}';
     // Реально прослушанное время: копим шаги позиции, пока трек играет
     final pos = player.position.value;
+    if (countingMuted) {
+      // Не считаем, и этот запуск трека уже не засчитается и позже
+      _tickKey = key;
+      _tickPos = pos;
+      _tickHeard = Duration.zero;
+      _countedFor = key;
+      return;
+    }
     if (key != _tickKey) {
       _tickKey = key;
       _tickHeard = Duration.zero;
@@ -576,7 +587,8 @@ class SocialController extends ChangeNotifier {
   Future<void> _load(String fileId, String email, {String? serverTime}) async {
     _fileOwner[email] = fileId;
     final bytes = await lib.withHub((e) => drive.download(e, fileId));
-    final j = jsonDecode(utf8.decode(bytes));
+    // Большой файл статуса разбираем в фоновом изоляте, чтобы интерфейс не дёргался
+    final j = bytes.length > 200 * 1024 ? await compute(_decodeStatus, bytes) : _decodeStatus(bytes);
     if (j is! Map) return;
     final m = Member.fromJson(j);
     // Часы у друга могут врать: за время берём момент записи файла на Диске
@@ -873,3 +885,5 @@ class SocialController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+Object? _decodeStatus(List<int> bytes) => jsonDecode(utf8.decode(bytes));

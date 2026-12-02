@@ -129,7 +129,7 @@ class _LibrarySectionState extends State<LibrarySection> {
               _SourceRow(
                 name: s.name,
                 detail:
-                    '${countTracks(lib.tracksIn(s.id))} · ${formatBytes(lib.data.tracks.values.where((t) => t.source == s.id).fold(0, (a, t) => a + t.size))}, добавил(а) ${lib.firstNameOf(s.addedBy)}',
+                    '${countTracks(lib.tracksIn(s.id))} · ${formatBytes(lib.data.tracks.values.where((t) => t.source == s.id).fold(0, (a, t) => a + t.size))} · от ${lib.firstNameOf(s.addedBy)}',
                 via: app.settings.sourceAccess[s.id],
                 addedBy: s.addedBy,
                 warning: lib.suspiciousSources[s.id] == null

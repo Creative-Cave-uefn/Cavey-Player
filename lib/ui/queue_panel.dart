@@ -220,7 +220,7 @@ class _QueueRowState extends State<_QueueRow> {
             ),
             if (widget.adder != null)
               Tooltip(
-                message: 'Добавил(а): ${Services.of(context).lib.firstNameOf(widget.adder!)}',
+                message: 'Кто добавил: ${Services.of(context).lib.firstNameOf(widget.adder!)}',
                 child: Padding(
                   padding: const EdgeInsets.only(left: 6),
                   child: Avatar(

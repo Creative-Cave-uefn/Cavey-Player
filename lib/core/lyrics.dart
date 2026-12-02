@@ -18,6 +18,7 @@ import 'better_lyrics.dart';
 import '../config.dart';
 import 'log.dart';
 import 'models.dart';
+import 'atomic_file.dart';
 
 /// Кусок строки со своим временем: слово или слог. [from]–[to] — символы в тексте строки
 class KWord {
@@ -307,7 +308,7 @@ class LyricsService extends ChangeNotifier {
   /// Л4: сохраняем текст, полученный не из LRCLIB (например, с временем, посчитанным по звуку)
   Future<void> saveOwn(Track t, SourceText src) async {
     final key = keyFor(t);
-    await _file(key).writeAsString(jsonEncode(src.toJson()));
+    await writeAtomic(_file(key), jsonEncode(src.toJson()));
     _mem.remove(key);
     _failed.remove(key);
     notifyListeners();
@@ -352,7 +353,7 @@ class LyricsService extends ChangeNotifier {
         final own = src?.parse();
         if (src != null && own != null) {
           try {
-            await f.writeAsString(jsonEncode(src.toJson()));
+            await writeAtomic(f, jsonEncode(src.toJson()));
           } catch (_) {}
           return own.copyWith(origin: src.kind.name);
         }
@@ -365,7 +366,7 @@ class LyricsService extends ChangeNotifier {
     try {
       final result = await betterLyrics.fetch(t, duration);
       if (result != null) {
-        try { await f.writeAsString(jsonEncode({'betterLyrics': result.ttml})); } catch (_) {}
+        try { await writeAtomic(f, jsonEncode({'betterLyrics': result.ttml})); } catch (_) {}
         return result.lyrics;
       }
     } catch (e) {
@@ -380,7 +381,7 @@ class LyricsService extends ChangeNotifier {
       throw LyricsUnavailable();
     }
     try {
-      await f.writeAsString(jsonEncode(found ?? {'none': true, 'at': DateTime.now().toIso8601String()}));
+      await writeAtomic(f, jsonEncode(found ?? {'none': true, 'at': DateTime.now().toIso8601String()}));
     } catch (_) {}
     return found == null ? null : _mark(Lyrics.fromLrclib(found), found, duration);
   }

@@ -2,6 +2,7 @@ import 'package:cave_player/core/beat_map.dart';
 import 'package:cave_player/core/models.dart';
 import 'package:cave_player/core/wrapped.dart';
 import 'package:cave_player/ui/aura.dart';
+import 'package:cave_player/ui/wrapped_view.dart' show wrappedSeason, wrappedYearFor;
 import 'package:flutter/material.dart' show Color, HSLColor;
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
@@ -150,5 +151,14 @@ void main() {
     expect(hue(m.c[3]), anyOf(lessThan(15), greaterThan(345)));
     expect(hue(m.c[2]), closeTo(237, 15));
     expect(hue(m.c[5]), closeTo(237, 15));
+  });
+
+  test('Сезон Wrapped и год итогов', () {
+    expect(wrappedSeason(DateTime(2026, 12, 2)), isTrue);
+    expect(wrappedSeason(DateTime(2027, 1, 15)), isTrue);
+    expect(wrappedSeason(DateTime(2027, 1, 16)), isFalse);
+    expect(wrappedSeason(DateTime(2027, 6, 1)), isFalse);
+    expect(wrappedYearFor(DateTime(2026, 12, 2)), 2026);
+    expect(wrappedYearFor(DateTime(2027, 1, 10)), 2026);
   });
 }

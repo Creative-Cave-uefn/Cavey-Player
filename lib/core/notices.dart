@@ -116,15 +116,15 @@ String noticeText(Notice n, {required String who, required String Function(Strin
     case NoticeKind.jamRequest:
       return '$who просится в джем';
     case NoticeKind.like:
-      return '$who добавил(а) «${title(first)}» в любимое';
+      return '$who: «${title(first)}» в любимом';
     case NoticeKind.addToPlaylist:
-      final where = n.playlist == null ? 'в плейлист' : 'в плейлист «${n.playlist}»';
+      final where = n.playlist == null ? 'в плейлисте' : 'в плейлисте «${n.playlist}»';
       return n.trackIds.length == 1
-          ? '$who добавил(а) «${title(first)}» $where'
-          : '$who добавил(а) ваших треков: ${n.trackIds.length} $where';
+          ? '$who: «${title(first)}» $where'
+          : '$who: ваши треки (${n.trackIds.length}) $where';
     case NoticeKind.share:
-      if (n.thing != null) return '$who поделился(ась) ${thingPhrase(n)}';
-      return '$who поделился(ась): ${label(first)}';
+      if (n.thing != null) return '$who делится ${thingPhrase(n)}';
+      return '$who делится: ${label(first)}';
   }
 }
 
@@ -135,8 +135,9 @@ String thingPhrase(Notice n) {
   return t.isEmpty ? what : '$what «$t»';
 }
 
-/// Текст уведомления без имени (имя стоит в заголовке карточки): «Добавил(а) «Трек» в любимое»
+/// Текст уведомления без имени (имя стоит в заголовке карточки): «Трек» в любимом, «Делится альбомом…»
 String noticeBodyText(Notice n, {required String Function(String id) title, required String Function(String id) label}) {
-  final t = noticeText(n, who: '', title: title, label: label).trim();
+  var t = noticeText(n, who: '', title: title, label: label).trim();
+  if (t.startsWith(':')) t = t.substring(1).trim();
   return t.isEmpty ? t : '${t[0].toUpperCase()}${t.substring(1)}';
 }

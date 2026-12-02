@@ -181,7 +181,7 @@ class _MigrationOfferState extends State<_MigrationOffer> {
           const Text(
             'Файлы не копируются и не перекачиваются: у них просто меняется владелец, поэтому плейлисты, лайки, '
             'статистика и офлайн-копии остаются на месте. Перенос идёт в фоне, Cavey можно пользоваться как обычно.',
-            style: TextStyle(color: C.faint, fontSize: 12.5, height: 1.45),
+            style: TextStyle(color: C.faint, fontSize: 13, height: 1.45),
           ),
         ]),
       ),

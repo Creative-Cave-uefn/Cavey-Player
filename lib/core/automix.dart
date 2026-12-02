@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'audio_cache.dart';
 import 'dl/tools.dart';
 import 'log.dart';
+import 'atomic_file.dart';
 
 // Умный переход между треками (как «Automix» в Spotify). Готовых библиотек для Flutter нет,
 // поэтому делаем сами: ffmpeg один раз переводит трек в тихую «огибающую» громкости,
@@ -195,7 +196,7 @@ class MixAnalyzer {
       final p = MixProfile.fromEnvelope(envelope(bytes));
       if (p == null) return;
       _mem[id] = p;
-      await _file(id).writeAsString(jsonEncode(p.toJson()));
+      await writeAtomic(_file(id), jsonEncode(p.toJson()));
       onProfile?.call(id);
     } catch (e) {
       AppLog.warn('Умный переход: не посчитался звук', e);

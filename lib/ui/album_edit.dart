@@ -316,7 +316,7 @@ class _CoverViewerState extends State<_CoverViewer> with SingleTickerProviderSta
           ),
         ),
       ]),
-      const Text('Щелкните по пустому месту на экране для выхода', style: TextStyle(color: Colors.white38, fontSize: 12.5)),
+      const Text('Щелкните по пустому месту на экране для выхода', style: TextStyle(color: Colors.white38, fontSize: 13)),
     ]));
   }
 

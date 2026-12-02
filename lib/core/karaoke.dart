@@ -20,6 +20,7 @@ import 'log.dart';
 import 'lyric_sources.dart';
 import 'lyrics.dart';
 import 'models.dart';
+import 'atomic_file.dart';
 
 /// Слово, которое распознал Whisper
 class HeardWord {
@@ -593,7 +594,7 @@ class KaraokeService extends ChangeNotifier {
           final text = utf8.decode(bytes);
           final w = decode(jsonDecode(text));
           if (w != null) {
-            await f.writeAsString(text);
+            await writeAtomic(f, text);
             return _ready(key, w);
           }
         }

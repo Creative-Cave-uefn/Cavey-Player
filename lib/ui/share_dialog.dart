@@ -110,12 +110,12 @@ class _ShareDialogState extends State<_ShareDialog> {
             if (s.kind == ShareKind.playlist && app.lib.playlist(s.key) != null && !app.lib.isPlaylistPublic(s.key)) ...[
               const SizedBox(height: 8),
               const Text('Плейлист приватный: друзья его не увидят, пока вы не сделаете его открытым.',
-                  style: TextStyle(color: C.faint, fontSize: 12.5, height: 1.4)),
+                  style: TextStyle(color: C.faint, fontSize: 13, height: 1.4)),
             ],
             if (s.kind == ShareKind.tag) ...[
               const SizedBox(height: 8),
               const Text('Теги личные: друг увидит этот тег и его треки только по вашей ссылке или отправке. Изменить его он не сможет.',
-                  style: TextStyle(color: C.faint, fontSize: 12.5, height: 1.4)),
+                  style: TextStyle(color: C.faint, fontSize: 13, height: 1.4)),
             ],
             const SizedBox(height: 18),
             const Text('Другу в Cavey', style: TextStyle(color: C.muted)),

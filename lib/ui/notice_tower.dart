@@ -226,7 +226,7 @@ class ToastCard extends StatelessWidget {
                 if (note != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text('«$note»', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12.5)),
+                    child: Text('«$note»', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13)),
                   ),
                 if (actions.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Wrap(spacing: 4, runSpacing: 2, children: actions)),
               ]),
@@ -391,7 +391,7 @@ class _SaveCloudState extends State<_SaveCloud> {
                                 : 'Сохраняется: ${widget.labels.first} и ещё ${widget.labels.length - 1}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, color: color, decoration: TextDecoration.none)),
+                    style: TextStyle(fontSize: 13, color: color, decoration: TextDecoration.none)),
                 ),
               ),
             Icon(err != null ? Icons.cloud_off_rounded : Icons.cloud_upload_outlined, size: 16, color: color),

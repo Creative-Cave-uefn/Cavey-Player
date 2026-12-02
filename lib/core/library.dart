@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 
 import '../config.dart';
 import 'auth.dart';
@@ -710,8 +711,17 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
+  DateTime? _lastPollAt;
   Future<void> _poll() async {
     if (!hasHub || _flushing || _pending.isNotEmpty) return;
+    // Окно скрыто — библиотеку сверяем раз в 3 минуты вместо 30 секунд
+    AppLifecycleState? st;
+    try {
+      st = WidgetsBinding.instance.lifecycleState;
+    } catch (_) {}
+    final hidden = st == AppLifecycleState.hidden || st == AppLifecycleState.paused;
+    if (hidden && DateTime.now().difference(_lastPollAt ?? DateTime(2000)) < const Duration(minutes: 3)) return;
+    _lastPollAt = DateTime.now();
     try {
       final meta = await _withHub((e) => drive.getFile(e, settings.libFileId!, fields: 'id,modifiedTime,version'));
       if (meta['modifiedTime'] != _libModified ||

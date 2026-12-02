@@ -16,6 +16,7 @@ import 'capped_ticker.dart';
 import 'theme.dart';
 import 'tracks_view.dart';
 import 'widgets.dart';
+import 'press_scale.dart';
 
 /// Предпросмотр времени при перетаскивании по полосе перемотки: осветление в капсуле идёт за курсором
 final _seekPreview = ValueNotifier<Duration?>(null);
@@ -83,7 +84,8 @@ class PlayerBar extends StatelessWidget {
             dimension: 48,
             child: p.buffering && t != null
                 ? const Padding(padding: EdgeInsets.all(13), child: CircularProgressIndicator(strokeWidth: 2.5, color: ink))
-                : IconButton(
+                : PressScale(
+                    child: IconButton(
                     tooltip: p.playing ? 'Пауза' : 'Играть',
                     onPressed: t == null ? null : p.toggle,
                     // Без внутренних отступов: иконка 36 + отступы по 8 не помещались в 48 и сдвигались от центра круга
@@ -91,6 +93,7 @@ class PlayerBar extends StatelessWidget {
                     alignment: Alignment.center,
                     constraints: const BoxConstraints.tightFor(width: 48, height: 48),
                     icon: Icon(p.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 36, color: ink),
+                  ),
                   ),
           ),
           IconButton(
@@ -806,7 +809,7 @@ class _SoundPanelState extends State<_SoundPanel> {
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 200),
           switchInCurve: Curves.easeOut,
-          switchOutCurve: Curves.easeIn,
+          switchOutCurve: Curves.easeOut,
           layoutBuilder: (current, previous) => Stack(alignment: Alignment.topCenter, children: [...previous, if (current != null) current]),
           child: show
               ? KeyedSubtree(key: const ValueKey('on'), child: child)
@@ -873,7 +876,7 @@ class _SoundPanelState extends State<_SoundPanel> {
         if (locked)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text('В джеме: по настройке организатора', style: TextStyle(color: C.accent, fontSize: 12.5)),
+            child: Text('В джеме: по настройке организатора', style: TextStyle(color: C.accent, fontSize: 13)),
           ),
         _reveal(
           sec > 0,
@@ -930,7 +933,7 @@ class _PanelRow extends StatelessWidget {
           richMessage: WidgetSpan(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 280),
-              child: Text(help, style: const TextStyle(color: C.text, fontSize: 12.5, height: 1.4)),
+              child: Text(help, style: const TextStyle(color: C.text, fontSize: 13, height: 1.4)),
             ),
           ),
           // Облачко появляется почти сразу и держится, пока курсор над значком

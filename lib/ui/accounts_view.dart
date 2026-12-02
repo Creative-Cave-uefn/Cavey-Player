@@ -612,7 +612,7 @@ class _NotifySectionState extends State<_NotifySection> {
           leading: app.lib.me == null
               ? ClipOval(child: BrandMark(size: 48))
               : Avatar(email: app.lib.me!, name: me, size: 48),
-          text: 'Добавил(а) «Название трека» в любимое',
+          text: '«Название трека» в любимом',
           onClose: () {},
         ),
       ),
@@ -1908,7 +1908,7 @@ class HelpMark extends StatelessWidget {
         richMessage: WidgetSpan(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
-            child: Text(text, style: const TextStyle(color: C.text, fontSize: 12.5, height: 1.4)),
+            child: Text(text, style: const TextStyle(color: C.text, fontSize: 13, height: 1.4)),
           ),
         ),
         waitDuration: const Duration(milliseconds: 120),

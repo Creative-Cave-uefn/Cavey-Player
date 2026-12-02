@@ -117,17 +117,15 @@ jobs:
           fetch-depth: 0
 
       # Номер версии: по нему приложение понимает, что вышло обновление.
-      # main — версия из pubspec.yaml (стабильные 0.3.0, 0.4.0… выходили с этими номерами, и 0.2.N оказалась бы «старее»);
-      # остальные ветки — 0.2.<номер сборки>, как раньше
+      # main — версия из pubspec.yaml; остальные ветки — она же плюс номер сборки (0.4.3.590), как у local-test-build.ps1
       - name: Номер версии
         shell: pwsh
         run: |
-          $v = "0.2.${{ github.run_number }}"
-          if ("${{ github.ref }}" -eq 'refs/heads/main') {
-            $m = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
-            if (-not $m) { Write-Output '::error::В pubspec.yaml нет строки version: X.Y.Z'; exit 1 }
-            $v = $m.Matches[0].Groups[1].Value
-          }
+          $m = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+          if (-not $m) { Write-Output '::error::В pubspec.yaml нет строки version: X.Y.Z'; exit 1 }
+          $v = $m.Matches[0].Groups[1].Value
+          # Ветки, бета и секретные сборки: <версия>.<номер сборки> — новее стабильной той же версии и старше следующей
+          if ("${{ github.ref }}" -ne 'refs/heads/main') { $v = "$v.${{ github.run_number }}" }
           Write-Output "Версия сборки: $v"
           "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -206,8 +204,10 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
+          # Flutter принимает имя сборки только из трёх чисел: четвёртое (номер тестовой сборки) остаётся в APP_VERSION
+          $buildName = (($env:APP_VERSION -split '\.') | Select-Object -First 3) -join '.'
           $out = flutter build windows --release `
-            --build-name $env:APP_VERSION --build-number ${{ github.run_number }} `
+            --build-name $buildName --build-number ${{ github.run_number }} `
             "--dart-define=APP_VERSION=$env:APP_VERSION" `
             "--dart-define=BUILD_CHANNEL=$env:BUILD_CHANNEL" `
             "--dart-define=BUILD_BETA=$env:BUILD_BETA" `

@@ -333,6 +333,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   PlayerController? _player;
 
   bool _hidden = false; // окно свёрнуто или спрятано в трей
+  bool _reduceMotion = false;
 
   /// И2: фон не рисует кадры, если окно скрыто, фон неподвижный или музыка на паузе и фон уже замедлился
   void _updateTicker({bool settled = false}) {
@@ -340,7 +341,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final mute = _hidden || still || paused || AmbientScope.suspended.value || windowAway.value;
+    final mute = _hidden || _reduceMotion || still || paused || AmbientScope.suspended.value || windowAway.value;
     if (!mute) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
@@ -397,6 +398,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // В Windows выключены анимации — фон стоит на месте
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduce != _reduceMotion) {
+      _reduceMotion = reduce;
+      _updateTicker();
+    }
     if (_unlisten != null) return;
     final player = _player = Services.of(context).player;
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
@@ -663,7 +670,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
             return AnimatedSwitcher(
               duration: const Duration(milliseconds: 600),
               switchInCurve: Curves.easeOut,
-              switchOutCurve: Curves.easeIn,
+              switchOutCurve: Curves.easeOut,
               layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, if (current != null) current]),
               child: img == null
                   ? ColorFiltered(

@@ -331,7 +331,7 @@ class _ArtistTile extends StatelessWidget {
             ),
             const SizedBox(height: 9),
             Text(a.name,
-                maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           ]),
         ),
       );

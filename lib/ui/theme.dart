@@ -111,7 +111,8 @@ TextStyle display(double size, {FontWeight weight = FontWeight.w600, Color color
     'Golos Text',
     TextStyle(
         fontSize: size,
-        fontWeight: weight.index < FontWeight.w700.index ? FontWeight.w700 : weight,
+        // Вес как попросили: заголовки экранов передают w700, подзаголовки остаются w600 (раньше всё поднималось до 700)
+        fontWeight: weight,
         color: color,
         height: height ?? 1.15,
         letterSpacing: size >= 24 ? -0.6 : -0.2));

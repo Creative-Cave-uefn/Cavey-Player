@@ -161,7 +161,7 @@ Future<void> _say(BuildContext context, String text) async {
   await showGlassDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
-      content: SizedBox(width: 400, child: Text(text, style: const TextStyle(color: C.muted, fontSize: 13.5, height: 1.4))),
+      content: SizedBox(width: 400, child: Text(text, style: const TextStyle(color: C.muted, fontSize: 13, height: 1.4))),
       actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
     ),
   );
@@ -232,7 +232,7 @@ Future<String?> _askImageUrl(BuildContext context) async {
             onSubmitted: (_) => Navigator.pop(ctx, true),
           ),
           const SizedBox(height: 10),
-          const Text('Прямая ссылка на файл: JPG, JFIF, PNG, WebP, GIF.', style: TextStyle(color: C.faint, fontSize: 12.5)),
+          const Text('Прямая ссылка на файл: JPG, JFIF, PNG, WebP, GIF.', style: TextStyle(color: C.faint, fontSize: 13)),
         ]),
       ),
       actions: [
@@ -499,7 +499,7 @@ class CoverEditorView extends StatelessWidget {
           ]),
           if (choice.picked?.info != null) ...[
             const SizedBox(height: 10),
-            Text(choice.picked!.info!, style: TextStyle(color: C.accent, fontSize: 12.5, height: 1.4)),
+            Text(choice.picked!.info!, style: TextStyle(color: C.accent, fontSize: 13, height: 1.4)),
           ],
           if (note != null) ...[
             const SizedBox(height: 10),

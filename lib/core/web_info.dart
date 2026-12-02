@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'library.dart';
 import 'log.dart';
 import 'search_rank.dart';
+import 'atomic_file.dart';
 
 class WebArtist {
   final int id;
@@ -183,7 +184,15 @@ class WebInfoService extends ChangeNotifier {
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(seconds: 2), () async {
       try {
-        await _file.writeAsString(jsonEncode(_cache));
+        // Кэш не растёт бесконечно: держим 4000 самых свежих записей
+        if (_cache.length > 4000) {
+          final keys = _cache.keys.toList()
+            ..sort((a, b) => '${(_cache[a] as Map?)?['at'] ?? ''}'.compareTo('${(_cache[b] as Map?)?['at'] ?? ''}'));
+          for (final k in keys.take(_cache.length - 4000)) {
+            _cache.remove(k);
+          }
+        }
+        await writeAtomic(_file, jsonEncode(_cache));
       } catch (e) {
         AppLog.warn('Не получилось сохранить кэш веб-сведений', e);
       }

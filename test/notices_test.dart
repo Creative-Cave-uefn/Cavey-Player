@@ -62,7 +62,7 @@ void main() {
     expect(album.note, 'огонь');
     expect(thingPhrase(album), 'альбомом «Discovery»');
     expect(thingPhrase(n.firstWhere((x) => x.thing == 'playlist')), 'плейлистом «Дорога»');
-    expect(noticeText(album, who: 'Redsit', title: (_) => '', label: (_) => ''), 'Redsit поделился(ась) альбомом «Discovery»');
+    expect(noticeText(album, who: 'Redsit', title: (_) => '', label: (_) => ''), 'Redsit делится альбомом «Discovery»');
   });
 
   test('Новые — только после отметки; без отметки старое не показывается', () {
@@ -79,13 +79,13 @@ void main() {
     String title(String id) => 'Песня';
     String label(String id) => 'Песня — Автор';
     expect(noticeText(Notice(NoticeKind.like, 'a', t0, ['x']), who: 'Redsit', title: title, label: label),
-        'Redsit добавил(а) «Песня» в любимое');
+        'Redsit: «Песня» в любимом');
     expect(noticeText(Notice(NoticeKind.addToPlaylist, 'a', t0, ['x'], playlist: 'Дорога'), who: 'Redsit', title: title, label: label),
-        'Redsit добавил(а) «Песня» в плейлист «Дорога»');
+        'Redsit: «Песня» в плейлисте «Дорога»');
     expect(noticeText(Notice(NoticeKind.addToPlaylist, 'a', t0, ['x', 'y']), who: 'Redsit', title: title, label: label),
-        'Redsit добавил(а) ваших треков: 2 в плейлист');
+        'Redsit: ваши треки (2) в плейлисте');
     expect(noticeText(Notice(NoticeKind.share, 'a', t0, ['x']), who: 'Danila', title: title, label: label),
-        'Danila поделился(ась): Песня — Автор');
+        'Danila делится: Песня — Автор');
   });
 
   test('Уведомление Windows: текст экранируется, команда кодируется в UTF-16', () {
