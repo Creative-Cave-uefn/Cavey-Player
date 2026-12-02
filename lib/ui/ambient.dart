@@ -11,6 +11,7 @@ import '../app.dart';
 import '../core/player.dart';
 import '../core/store.dart';
 import 'aura.dart';
+import 'capped_ticker.dart';
 import 'theme.dart';
 
 /// Откуда фон берёт картинку. Профиль (исполнитель, человек) важнее трека:
@@ -352,7 +353,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
     final calm = AmbientScope.mode.value == 'calm';
-    if (dt < (calm ? 1 / 12 : 1 / 20)) return;
+    // Тикер сам ограничен 20 кадрами; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
+    if (dt < (calm ? 1 / 13 : 1 / 25)) return;
     _lastTick = elapsed;
     final p = _player;
     if (p == null) return;
@@ -436,7 +438,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     };
     _sync();
     _trackTempo();
-    _ticker = createTicker(_onTick)..start();
+    // Фон: кадры не чаще 20 раз в секунду, и между ними приложение спит
+    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 50))..start();
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -796,7 +799,11 @@ class SmoothGlow extends StatefulWidget {
   State<SmoothGlow> createState() => _SmoothGlowState();
 }
 
-class _SmoothGlowState extends State<SmoothGlow> with SingleTickerProviderStateMixin {
+class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateMixin {
+  // Свечение «дышит» за 16 секунд — 15 кадров хватает с запасом
+  @override
+  Duration get tickInterval => const Duration(milliseconds: 66);
+
   late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16))
     ..repeat(reverse: true);
 

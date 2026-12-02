@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
 
 import 'player.dart';
 
@@ -50,22 +51,27 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     _wake();
   }
 
+  /// 30 раз в секунду по таймеру, а не на каждом кадре монитора (до 144 раз): полоса едет так же плавно,
+  /// а окно не перерисовывается впустую
+  Timer? _timer;
+
   void _wake() {
     if (_running || !player.playing || !hasListeners) return;
     // После паузы или перемотки отсчёт идёт от свежей позиции
     _anchorMs = player.position.value.inMilliseconds;
     _stampMs = _nowMs;
     _running = true;
-    SchedulerBinding.instance.scheduleFrameCallback(_tick);
+    _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
   }
 
-  void _tick(Duration _) {
+  void _tick() {
     if (!player.playing || !hasListeners) {
+      _timer?.cancel();
+      _timer = null;
       _running = false;
       return;
     }
     notifyListeners();
-    SchedulerBinding.instance.scheduleFrameCallback(_tick);
   }
 
   @override

@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/wave.dart';
 import 'cinema_view.dart' show NowControls;
 import 'shell.dart';
+import 'capped_ticker.dart';
 import 'theme.dart';
 import 'tracks_view.dart' show showTrackMenu;
 import 'web_views.dart';
@@ -380,7 +381,7 @@ class _Idle extends StatefulWidget {
   State<_Idle> createState() => _IdleState();
 }
 
-class _IdleState extends State<_Idle> with SingleTickerProviderStateMixin {
+class _IdleState extends State<_Idle> with CappedTickerProviderStateMixin {
   late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 8))..repeat();
 
   @override
