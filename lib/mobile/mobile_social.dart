@@ -227,7 +227,7 @@ class CompanyView extends StatelessWidget {
             for (final n in notices) NoticeTile(services: services, notice: n, ago: timeAgo(n.at)),
             const SectionTitle('Лента'),
             if (feed.isEmpty) const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 8), child: Text('Событий пока нет.', style: TextStyle(color: C.faint))),
-            for (final e in feed) _FeedRow(services: services, event: e),
+            for (final e in feed) FeedRow(services: services, event: e),
           ]);
         },
     );
@@ -330,8 +330,8 @@ class _ChartRow extends StatelessWidget {
   }
 }
 
-class _FeedRow extends StatelessWidget {
-  const _FeedRow({required this.services, required this.event});
+class FeedRow extends StatelessWidget {
+  const FeedRow({super.key, required this.services, required this.event});
   final MobileServices services;
   final FeedEvent event;
 
@@ -346,11 +346,11 @@ class _FeedRow extends StatelessWidget {
     switch (event.kind) {
       case 'upload':
         final n = (d['n'] as num?)?.toInt() ?? 0;
-        text = '$who добавил(а) ${countTracks(n)} в «${d['folder'] ?? 'Cave Player'}»';
+        text = '$who: +${countTracks(n)} в «${d['folder'] ?? 'Cavey'}»';
         icon = Icons.library_add_rounded;
       case 'playlist':
         final p = lib.playlist('${d['id']}');
-        text = '$who создал(а) плейлист «${p?.name ?? d['name']}»';
+        text = '$who: новый плейлист «${p?.name ?? d['name']}»';
         icon = Icons.queue_music_rounded;
         if (p != null) {
           onTap = () => Navigator.of(context).push(MaterialPageRoute<void>(
@@ -359,7 +359,7 @@ class _FeedRow extends StatelessWidget {
       case 'like':
         final t = lib.data.tracks['${d['track']}'];
         if (t == null) return const SizedBox.shrink();
-        text = '$who нравится «${t.title}» — ${t.displayArtist}';
+        text = '$who: «${t.title}» — ${t.displayArtist} в любимом';
         icon = Icons.favorite_rounded;
         onTap = () => playTracks(context, services, [t], 0);
       case 'share':
@@ -367,7 +367,7 @@ class _FeedRow extends StatelessWidget {
         if (t == null) return const SizedBox.shrink();
         final to = [for (final x in (d['to'] as List? ?? const [])) '$x'];
         final whom = to.length == 1 ? lib.firstNameOf(to.first) : 'друзьями (${to.length})';
-        text = '$who поделился(ась) «${t.title}» — ${t.displayArtist} с $whom';
+        text = '$who делится «${t.title}» — ${t.displayArtist} с $whom';
         icon = Icons.share_rounded;
         onTap = () => playTracks(context, services, [t], 0);
       case 'addpl':
@@ -375,7 +375,7 @@ class _FeedRow extends StatelessWidget {
         final first = (d['tracks'] as List? ?? const []).isEmpty ? null : lib.data.tracks[lib.data.resolve('${(d['tracks'] as List).first}')];
         if (name is! String || name.isEmpty || first == null) return const SizedBox.shrink();
         final n = (d['tracks'] as List).length;
-        text = n == 1 ? '$who добавил(а) «${first.title}» в плейлист «$name»' : '$who добавил(а) в плейлист «$name» треков: $n';
+        text = n == 1 ? '$who: «${first.title}» в плейлисте «$name»' : '$who: +$n в плейлисте «$name»';
         icon = Icons.playlist_add_rounded;
       default:
         return const SizedBox.shrink();
@@ -520,7 +520,7 @@ class UserPage extends StatelessWidget {
               for (var i = 0; i < math.min(liked.length, 6); i++) TrackTile(services: s, track: liked[i], onTap: () => playTracks(context, s, liked, i)),
             ],
             if (uploads.isNotEmpty) ...[
-              SectionTitle('Загрузил(а): ${countTracks(uploads.length)}', onMore: () => openList(context, 'Загрузки: $name', uploads)),
+              SectionTitle('Загрузки: ${countTracks(uploads.length)}', onMore: () => openList(context, 'Загрузки: $name', uploads)),
               for (var i = 0; i < math.min(uploads.length, 6); i++) TrackTile(services: s, track: uploads[i], onTap: () => playTracks(context, s, uploads, i)),
             ],
             if (lists.isNotEmpty) ...[

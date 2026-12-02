@@ -7,6 +7,7 @@ import '../core/covers.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/player.dart';
+import 'mobile_system.dart';
 
 /// Системное управление плеером: уведомление и экран блокировки с кнопками, кнопки на наушниках
 /// (один клик — пауза/игра, два — следующий, три — предыдущий), Bluetooth и гарнитура в машине.
@@ -14,6 +15,7 @@ import '../core/player.dart';
 class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
   CaveyAudioHandler(this.player, this.library, this.covers) {
     player.addListener(_sync);
+    library.addListener(_likeChanged);
     player.position.addListener(_position);
     _sync();
   }
@@ -58,6 +60,30 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> seek(Duration position) => player.seek(position);
 
+  /// «В любимое» и «Моя волна» прямо из уведомления и с экрана блокировки
+  static Future<void> Function()? onWave;
+
+  @override
+  Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async {
+    final t = player.current;
+    if (name == 'like' && t != null) {
+      library.toggleLike(t.id);
+      _push();
+    } else if (name == 'wave') {
+      await onWave?.call();
+    }
+    return null;
+  }
+
+  bool? _liked;
+  void _likeChanged() {
+    final t = player.current;
+    final v = t != null && library.isLiked(t.id);
+    if (v == _liked) return;
+    _liked = v;
+    if (t != null) _push();
+  }
+
   // ── состояние для системы ──
   void _sync() {
     final t = player.current;
@@ -67,6 +93,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
         mediaItem.add(null);
       }
       playbackState.add(PlaybackState(processingState: AudioProcessingState.idle, playing: false));
+      PhoneBridge.updateWidgets(title: '', artist: '', playing: false);
       return;
     }
     if (t.id != _trackId || (mediaItem.value?.duration ?? Duration.zero) != player.duration) {
@@ -90,14 +117,22 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
     _reported = pos;
     _reportedAt = DateTime.now();
     _reportedPlaying = player.playing;
+    final t = player.current;
+    final liked = t != null && library.isLiked(t.id);
+    if (t != null) {
+      PhoneBridge.updateWidgets(title: t.title, artist: t.displayArtist, playing: player.playing, cover: _coverFile?.path);
+    }
     playbackState.add(PlaybackState(
       controls: [
+        MediaControl.custom(
+            androidIcon: liked ? 'drawable/cavey_ic_liked' : 'drawable/cavey_ic_like', label: liked ? 'Убрать из любимого' : 'В любимое', name: 'like'),
         MediaControl.skipToPrevious,
         player.playing ? MediaControl.pause : MediaControl.play,
         MediaControl.skipToNext,
+        const MediaControl.custom(androidIcon: 'drawable/cavey_ic_wave', label: 'Моя волна', name: 'wave'),
       ],
       systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward},
-      androidCompactActionIndices: const [0, 1, 2],
+      androidCompactActionIndices: const [1, 2, 3],
       processingState: player.buffering && !player.playing ? AudioProcessingState.buffering : AudioProcessingState.ready,
       playing: player.playing,
       updatePosition: pos,
@@ -129,6 +164,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       final m = mediaItem.value;
       if (m != null && m.id == t.id && _trackId == t.id) mediaItem.add(m.copyWith(artUri: Uri.file(f.path)));
+      PhoneBridge.updateWidgets(title: t.title, artist: t.displayArtist, playing: player.playing, cover: f.path);
     } catch (_) {}
   }
 }

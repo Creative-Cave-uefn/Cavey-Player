@@ -75,6 +75,39 @@ if cid:
         ET.SubElement(f, "data", {f"{{{ANDROID}}}scheme": scheme})
         # Ссылка входа не должна уходить в навигацию Flutter как маршрут
         ET.SubElement(activity, "meta-data", {f"{{{ANDROID}}}name": "flutter_deeply_linking_enabled", f"{{{ANDROID}}}value": "false"})
+# «Поделиться» → Cavey: ссылки и аудиофайлы из других приложений
+activity = application.find("activity")
+def has_share(kind):
+    for f in activity.findall("intent-filter"):
+        if any(d.get(f"{{{ANDROID}}}mimeType") == kind for d in f.findall("data")):
+            return True
+    return False
+for action, kind in (("android.intent.action.SEND", "text/plain"), ("android.intent.action.SEND", "audio/*"),
+                     ("android.intent.action.SEND_MULTIPLE", "audio/*")):
+    if any(d.get(f"{{{ANDROID}}}mimeType") == kind and f.find("action").get(f"{{{ANDROID}}}name") == action
+           for f in activity.findall("intent-filter") for d in f.findall("data")):
+        continue
+    f = ET.SubElement(activity, "intent-filter")
+    ET.SubElement(f, "action", {f"{{{ANDROID}}}name": action})
+    ET.SubElement(f, "category", {f"{{{ANDROID}}}name": "android.intent.category.DEFAULT"})
+    ET.SubElement(f, "data", {f"{{{ANDROID}}}mimeType": kind})
+# Виджеты рабочего стола
+for cls, label, info in ((".NowPlayingWidget", "Cavey: сейчас играет", "cavey_widget_now_info"),
+                         (".CoverWidget", "Cavey: обложка", "cavey_widget_cover_info"),
+                         (".WaveWidget", "Cavey: Моя волна", "cavey_widget_wave_info")):
+    if any(r.get(f"{{{ANDROID}}}name") == cls for r in application.findall("receiver")):
+        continue
+    r = ET.SubElement(application, "receiver", {
+        f"{{{ANDROID}}}name": cls,
+        f"{{{ANDROID}}}label": label,
+        f"{{{ANDROID}}}exported": "true",
+    })
+    f = ET.SubElement(r, "intent-filter")
+    ET.SubElement(f, "action", {f"{{{ANDROID}}}name": "android.appwidget.action.APPWIDGET_UPDATE"})
+    ET.SubElement(r, "meta-data", {
+        f"{{{ANDROID}}}name": "android.appwidget.provider",
+        f"{{{ANDROID}}}resource": f"@xml/{info}",
+    })
 tree.write(manifest, encoding="utf-8", xml_declaration=True)
 print("Android runner ready: app.cavey.cave_player")
 PY
@@ -100,6 +133,12 @@ for f in android/app/src/main/kotlin/app/cavey/cave_player/MainActivity.kt \
 done
 mkdir -p android/app/src/main/kotlin/app/cavey/cave_player
 cp tool/android/MainActivity.kt android/app/src/main/kotlin/app/cavey/cave_player/MainActivity.kt
+cp tool/android/CaveyWidgets.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyWidgets.kt
+# Виджеты, значки уведомления: разметка и картинки
+for d in drawable layout xml; do
+  mkdir -p "android/app/src/main/res/$d"
+  cp tool/android/res/$d/*.xml "android/app/src/main/res/$d/"
+done
 mkdir -p "$HOME/.gradle/init.d"
 cp tool/android/signing.init.gradle "$HOME/.gradle/init.d/cavey-signing.gradle"
 

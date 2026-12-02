@@ -15,9 +15,12 @@ import '../core/social.dart' show Member;
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_ambient.dart';
+import 'mobile_hub.dart';
 import 'mobile_lyrics.dart';
+import 'mobile_media.dart';
 import 'mobile_pages.dart';
 import 'mobile_social.dart';
+import 'mobile_system.dart';
 import 'mobile_updater.dart';
 import 'mobile_youtube_page.dart';
 
@@ -67,27 +70,28 @@ class Backdrop extends StatelessWidget {
       ]);
 }
 
+/// Матовая панель. Размытие того, что под ней, дорогое (фон живой и перерисовывается), поэтому оно только у
+/// плавающих панелей поверх контента ([blur]); карточки в списках — просто полупрозрачные
 class Glass extends StatelessWidget {
-  const Glass({super.key, required this.child, this.radius = 0, this.color = C.glassLight, this.margin});
+  const Glass({super.key, required this.child, this.radius = 0, this.color = C.glassLight, this.margin, this.blur = false});
   final Widget child;
   final double radius;
   final Color color;
   final EdgeInsets? margin;
+  final bool blur;
 
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
+    final box = DecoratedBox(
+      decoration: BoxDecoration(color: color, borderRadius: r, border: Border.all(color: C.line, width: 0.6)),
+      child: child,
+    );
     return Padding(
       padding: margin ?? EdgeInsets.zero,
       child: ClipRRect(
         borderRadius: r,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-          child: DecoratedBox(
-            decoration: BoxDecoration(color: color, borderRadius: r, border: Border.all(color: C.line, width: 0.6)),
-            child: child,
-          ),
-        ),
+        child: blur ? BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22), child: box) : box,
       ),
     );
   }
@@ -238,11 +242,11 @@ class MobileShell extends StatefulWidget {
 }
 
 class _MobileShellState extends State<MobileShell> {
-  int tab = 0;
+  int tab = 7;
 
   /// Нижняя панель свёрнута: при прокрутке вниз остаются кнопка активной вкладки, плеер и поиск
   bool dockCollapsed = false;
-  final Set<int> visited = {0};
+  final Set<int> visited = {7};
 
   /// Чип «Медиатеки»: 0 Обзор, 1 Песни, 2 Альбомы, 3 Исполнители, 4 Плейлисты
   int section = 0;
@@ -254,11 +258,15 @@ class _MobileShellState extends State<MobileShell> {
   final TextEditingController searchCtl = TextEditingController();
 
   /// Какие вкладки стоят на нижней панели и в каком порядке (настраивается, хранится на телефоне)
-  List<int> hotbar = const [0, 1, 3, 4];
+  List<int> hotbar = const [7, 0, 1, 4];
 
-  static const defaultHotbar = [0, 1, 3, 4];
+  static const defaultHotbar = [7, 0, 1, 4];
+
+  /// Прежний набор вкладок: у кого он сохранён без изменений, тот получает новый
+  static const _oldDefault = [0, 1, 3, 4];
 
   static const tabMeta = <int, (String, IconData, IconData)>{
+    7: ('Главная', Icons.home_outlined, Icons.home_rounded),
     0: ('Медиатека', Icons.library_music_outlined, Icons.library_music_rounded),
     1: ('Волна', Icons.waves_rounded, Icons.waves_rounded),
     3: ('Коллекции', Icons.folder_outlined, Icons.folder_rounded),
@@ -267,14 +275,34 @@ class _MobileShellState extends State<MobileShell> {
     6: ('Скачано', Icons.download_outlined, Icons.download_done_rounded),
   };
 
+  StreamSubscription<String>? _messages;
+
   @override
   void initState() {
     super.initState();
     _loadHotbar();
+    // Сообщения библиотеки (загрузка, ошибки сохранения) — внизу экрана
+    _messages = s.library.messages.stream.listen(toast);
+    // «Поделиться» из других приложений, виджеты рабочего стола и кнопка «Моя волна» в уведомлении
+    PhoneBridge.onSharedText = (text) {
+      if (mounted) showAddMusic(context, s, link: firstLink(text) ?? text);
+    };
+    PhoneBridge.onSharedFiles = (files) {
+      if (mounted) showAddMusic(context, s, files: files);
+    };
+    PhoneBridge.onWidgetAction = (a) {
+      if (a == 'wave') unawaited(s.wave.start());
+    };
+    CaveyAudioHandler.onWave = () => s.wave.start();
+    WidgetsBinding.instance.addPostFrameCallback((_) => PhoneBridge.listen());
   }
 
   @override
   void dispose() {
+    _messages?.cancel();
+    PhoneBridge.onSharedText = null;
+    PhoneBridge.onSharedFiles = null;
+    PhoneBridge.onWidgetAction = null;
     searchCtl.dispose();
     super.dispose();
   }
@@ -283,8 +311,17 @@ class _MobileShellState extends State<MobileShell> {
     try {
       final j = await s.store.readJson('hotbar.json');
       if (j is List) {
-        final v = <int>[for (final x in j) if (x is int && tabMeta.containsKey(x)) x].toSet().take(4).toList();
-        if (v.isNotEmpty && mounted) setState(() => hotbar = v);
+        var v = <int>[for (final x in j) if (x is int && tabMeta.containsKey(x)) x].toSet().take(4).toList();
+        if (v.length == _oldDefault.length && [for (var i = 0; i < v.length; i++) v[i] == _oldDefault[i]].every((x) => x)) v = defaultHotbar;
+        if (v.isNotEmpty && mounted) {
+          setState(() {
+            hotbar = v;
+            if (!v.contains(tab)) {
+              tab = v.first;
+              visited.add(tab);
+            }
+          });
+        }
       }
     } catch (_) {}
   }
@@ -325,8 +362,10 @@ class _MobileShellState extends State<MobileShell> {
   Widget tabPage(int i) {
     if (!visited.contains(i)) return const SizedBox.shrink();
     switch (i) {
+      case 7:
+        return HomeTab(services: s, onProfile: openProfile, onTab: selectTab, onToast: toast, onRefresh: refresh);
       case 0:
-        return libraryPage();
+        return LibraryHub(services: s, onProfile: openProfile, onRefresh: refresh);
       case 1:
         return WaveTab(services: s);
       case 2:
@@ -395,9 +434,9 @@ class _MobileShellState extends State<MobileShell> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-        canPop: tab == 0,
+        canPop: tab == hotbar.first,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) selectTab(0);
+          if (!didPop) selectTab(hotbar.first);
         },
         child: AnimatedBuilder(
         animation: Listenable.merge([s.library, s.player, s.updater, s.cache, s.accounts]),
@@ -423,7 +462,7 @@ class _MobileShellState extends State<MobileShell> {
                     return false;
                   },
                   child: IndexedStack(index: tab, children: [
-                    for (var i = 0; i < 7; i++) tabPage(i),
+                    for (var i = 0; i < 8; i++) tabPage(i),
                   ]),
                 ),
               ),
@@ -435,6 +474,7 @@ class _MobileShellState extends State<MobileShell> {
       );
 
   Widget roundButton(Widget icon, VoidCallback onTap, {double size = 56, bool on = false}) => Glass(
+        blur: true,
         radius: size / 2,
         color: on ? const Color(0x663C341E) : const Color(0x9E1A1A24),
         child: InkWell(
@@ -470,6 +510,7 @@ class _MobileShellState extends State<MobileShell> {
         Row(children: [
           Expanded(
             child: Glass(
+              blur: true,
               radius: 32,
               color: const Color(0x9E1A1A24),
               child: SizedBox(
@@ -2391,6 +2432,7 @@ class MiniPlayer extends StatelessWidget {
     final h = compact ? 56.0 : 60.0;
     final coverW = compact ? 88.0 : 108.0;
     return Glass(
+      blur: true,
       radius: 30,
       color: C.glass,
       margin: margin,

@@ -52,10 +52,11 @@ Widget pageHeader(String title, {Widget? trailing}) => Padding(
 
 /// Страница поверх оболочки: обычный Scaffold с мини-плеером снизу
 class SubPage extends StatelessWidget {
-  const SubPage({super.key, required this.services, required this.title, required this.child});
+  const SubPage({super.key, required this.services, required this.title, required this.child, this.actions = const []});
   final MobileServices services;
   final String title;
   final Widget child;
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -63,6 +64,7 @@ class SubPage extends StatelessWidget {
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
           title: Text(title, style: display(20)),
+          actions: actions,
         ),
         body: child,
         bottomNavigationBar: AnimatedBuilder(
