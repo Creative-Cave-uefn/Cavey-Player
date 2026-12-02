@@ -51,13 +51,14 @@ bool wrappedFlag(AppServices app) => app.settings.viewOf(kWrappedFlag, '1') == '
 bool wrappedEnabled(AppServices app) => wrappedFlag(app) && wrappedSeason(DateTime.now());
 
 /// Считает итоги по своему файлу статуса и файлам компании
-WrappedStats wrappedFor(AppServices app, {int year = kWrappedYear}) {
+WrappedStats wrappedFor(AppServices app, {int? year}) {
+  final y = year ?? kWrappedYear;
   final me = app.lib.me;
   final members = app.social.members;
   final mine = me == null ? null : members[me];
   ListenLog log(Member m) => ListenLog(m.plays, m.time);
   return computeWrapped(
-    year: year,
+    year: y,
     me: mine == null ? const ListenLog({}, {}) : log(mine),
     others: {
       for (final e in members.entries)
@@ -1278,7 +1279,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
         if (s.topFan && top != null)
           _rise(t, 0.5, Text('А ещё ты — главный фанат $top в компании. Никто не наслушал больше.', style: _body(18)))
         else
-          _rise(t, 0.5, Text(first ? 'Главный слушатель компании $kWrappedYear года.' : 'Есть куда расти в $kWrappedYear+1 :)', style: _body(18))),
+          _rise(t, 0.5, Text(first ? 'Главный слушатель компании $kWrappedYear года.' : 'Есть куда расти в ${kWrappedYear + 1} :)', style: _body(18))),
       ]),
     );
   }
