@@ -166,7 +166,8 @@ jobs:
           # Бета не вшивает канал: получать её или нет, решает галочка в настройках
           $beta = if ($ref -eq 'refs/heads/beta') { 'true' } else { 'false' }
           "BUILD_BETA=$beta" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          if ($ref -eq 'refs/heads/main' -or $ref -eq 'refs/heads/beta') {
+          # Секретные ветки (secret/*) собираются как обычная версия: без значка тестовой сборки и без канала
+          if ($ref -eq 'refs/heads/main' -or $ref -eq 'refs/heads/beta' -or $ref.StartsWith('refs/heads/secret/')) {
             "BUILD_CHANNEL=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             "BUILD_SLUG=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } else {
@@ -398,7 +399,7 @@ jobs:
       # Тестовая сборка ветки: пререлиз в cave-player-releases. Обычные пользователи его не получают
       # (автообновление смотрит только на последний обычный релиз), выбрать его можно в настройках плеера.
       - name: Опубликовать тестовую сборку
-        if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta' && startsWith(github.ref, 'refs/heads/')
+        if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/beta' && startsWith(github.ref, 'refs/heads/') && !startsWith(github.ref, 'refs/heads/secret/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
@@ -423,6 +424,30 @@ jobs:
             exit 1
           }
           Write-Output "::notice::Тестовая сборка $env:APP_VERSION ветки $env:BUILD_CHANNEL опубликована"
+
+      # Секретная сборка (ветки secret/*): только черновик релиза в этом репозитории.
+      # Черновики видны лишь тем, у кого есть доступ на запись; в плеер и к друзьям они не попадают
+      - name: Секретная сборка (черновик релиза)
+        if: startsWith(github.ref, 'refs/heads/secret/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          $repo = '${{ github.repository }}'
+          $slug = ($env:BRANCH.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
+          $prefix = "$slug-v"
+          $old = @(gh release list --repo $repo --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' 2>$null) |
+            Where-Object { $_ -and $_.StartsWith($prefix) }
+          foreach ($tag in $old) { gh release delete $tag --repo $repo --yes | Out-Null }
+          $out = gh release create "$prefix$env:APP_VERSION" dist/CavePlayer-Setup.exe dist/CavePlayer-portable.zip `
+            --repo $repo --draft --target ${{ github.sha }} `
+            --title "Секрет: $env:BRANCH · $env:APP_VERSION" --notes "Секретная сборка ветки $env:BRANCH. Не публиковать." 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::Черновик не создан: $($out.Trim() -replace "`r?`n", ' ')"
+            exit 1
+          }
+          Write-Output "::notice::Секретная сборка $env:APP_VERSION лежит в черновиках релизов: $($out.Trim())"
 
       # Бета: пререлиз beta-v<версия>. Его получают те, у кого включено «Получать бета-версии»
       - name: Опубликовать бету

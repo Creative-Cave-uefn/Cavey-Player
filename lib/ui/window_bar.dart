@@ -246,6 +246,19 @@ class _CaptionButtonState extends State<_CaptionButton> {
   }
 }
 
+/// Когда нажимали на шестерёнку: пять нажатий подряд (не дольше 3 секунд) открывают секретные настройки
+final List<DateTime> _gearTaps = [];
+
+bool _gearTapped() {
+  final now = DateTime.now();
+  _gearTaps
+    ..add(now)
+    ..removeWhere((t) => now.difference(t) > const Duration(seconds: 3));
+  if (_gearTaps.length < 5) return false;
+  _gearTaps.clear();
+  return true;
+}
+
 /// Шестерёнка «Настройки» и стрелки истории. Видны, когда открыт основной экран
 class _NavButtons extends StatelessWidget {
   const _NavButtons();
@@ -260,7 +273,7 @@ class _NavButtons extends StatelessWidget {
         return AnimatedBuilder(
           animation: Listenable.merge([nav, app.accounts, app.lib]),
           builder: (context, _) {
-            final inSettings = nav.value.kind == 'accounts' || nav.value.kind == 'sources';
+            final inSettings = nav.value.kind == 'accounts' || nav.value.kind == 'sources' || nav.value.kind == 'secret';
             final needSignIn = app.accounts.accounts.any((a) => a.needsSignIn);
             return Padding(
               padding: const EdgeInsets.only(left: 8),
@@ -269,7 +282,7 @@ class _NavButtons extends StatelessWidget {
                   icon: Icons.settings_outlined,
                   tooltip: needSignIn ? 'Настройки: нужно снова войти в аккаунт' : 'Настройки',
                   active: inSettings,
-                  onTap: () => nav.go(const Nav('accounts')),
+                  onTap: () => nav.go(_gearTapped() ? const Nav('secret') : const Nav('accounts')),
                   badge: needSignIn
                       ? const Icon(Icons.error_rounded, size: 11, color: C.danger)
                       : null,
