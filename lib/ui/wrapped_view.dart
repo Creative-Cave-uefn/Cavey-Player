@@ -1824,28 +1824,45 @@ class _WrappedNavGlowState extends State<WrappedNavGlow> with WidgetsBindingObse
   Timer? _timer;
   final Stopwatch _sw = Stopwatch()..start();
 
+  // Переливается первые 8 секунд и пока над пунктом мышь; остальное время стоит — яркий, но без кадров:
+  // каждый кадр анимации заставлял Windows заново собирать всё окно
+  bool _hover = false;
+  bool _visible = true;
+  Timer? _stopAt;
+
   void _run(bool on) {
     _timer?.cancel();
-    _timer = on
+    _timer = on && _visible
         ? Timer.periodic(const Duration(milliseconds: 83), (_) => _v.value = (_sw.elapsedMilliseconds % 5000) / 5000)
         : null;
+  }
+
+  void _burst(Duration d) {
+    _run(true);
+    _stopAt?.cancel();
+    _stopAt = Timer(d, () {
+      if (!_hover) _run(false);
+    });
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _run(true);
+    _burst(const Duration(seconds: 8));
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _run(state != AppLifecycleState.hidden && state != AppLifecycleState.paused);
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible = state != AppLifecycleState.hidden && state != AppLifecycleState.paused;
+    if (!_visible) _run(false);
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _stopAt?.cancel();
     _v.dispose();
     super.dispose();
   }
@@ -1865,7 +1882,17 @@ class _WrappedNavGlowState extends State<WrappedNavGlow> with WidgetsBindingObse
           ),
         ),
       ),
-      widget.child,
+      MouseRegion(
+        onEnter: (_) {
+          _hover = true;
+          _run(true);
+        },
+        onExit: (_) {
+          _hover = false;
+          _burst(const Duration(seconds: 2)); // доигрывает чуть-чуть и замирает
+        },
+        child: widget.child,
+      ),
     ]);
   }
 }

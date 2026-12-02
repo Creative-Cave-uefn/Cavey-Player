@@ -354,13 +354,14 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
     final calm = AmbientScope.mode.value == 'calm';
     // Тикер сам ограничен 20 кадрами; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
-    if (dt < (calm ? 1 / 13 : 1 / 25)) return;
+    if (dt < (calm ? 1 / 9 : 1 / 17)) return;
     _lastTick = elapsed;
     final p = _player;
     if (p == null) return;
     final bpm = _bpm;
     final tempo = bpm == null ? 1.0 : (bpm / 105).clamp(0.55, 2.2).toDouble();
-    final target = (p.playing ? tempo : tempo * 0.4) * (calm ? 0.5 : 1.0);
+    // На паузе фон замедляется почти до нуля и замирает (раньше замедлялся только до 0,4 и не замирал никогда)
+    final target = (p.playing ? tempo : 0.12) * (calm ? 0.5 : 1.0);
     _speed += (target - _speed) * math.min(1.0, dt * 0.8); // скорость меняется плавно
     _clock.value += math.min(dt, 0.1) * _speed;
     // На паузе после плавного замедления фон замирает совсем
@@ -438,8 +439,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     };
     _sync();
     _trackTempo();
-    // Фон: кадры не чаще 20 раз в секунду, и между ними приложение спит
-    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 50))..start();
+    // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
+    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66))..start();
     WidgetsBinding.instance.addObserver(this);
   }
 
