@@ -115,8 +115,8 @@ void main() {
     final t0 = DateTime(2026, 1, 1);
 
     test('текст без имени: с заглавной буквы', () {
-      expect(noticeBodyText(Notice(NoticeKind.like, 'a', t0, ['x']), title: title, label: label), 'Добавил(а) «Песня» в любимое');
-      expect(noticeBodyText(Notice(NoticeKind.share, 'a', t0, ['x']), title: title, label: label), 'Поделился(ась): Песня — Автор');
+      expect(noticeBodyText(Notice(NoticeKind.like, 'a', t0, ['x']), title: title, label: label), '«Песня» в любимом');
+      expect(noticeBodyText(Notice(NoticeKind.share, 'a', t0, ['x']), title: title, label: label), 'Делится: Песня — Автор');
       expect(noticeBodyText(Notice(NoticeKind.jamInvite, 'a', t0, const []), title: title, label: label), 'Зовёт в джем');
     });
 

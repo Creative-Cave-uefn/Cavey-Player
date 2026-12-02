@@ -139,7 +139,7 @@ class _UploaderPanelState extends State<_UploaderPanel> {
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 8, 8, 4),
           child: Row(children: [
-            Expanded(child: Text(widget.title, style: const TextStyle(color: C.muted, fontSize: 12.5, fontWeight: FontWeight.w600))),
+            Expanded(child: Text(widget.title, style: const TextStyle(color: C.muted, fontSize: 13, fontWeight: FontWeight.w600))),
             if (_chosen.isNotEmpty)
               TextButton(
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10)),
@@ -170,7 +170,7 @@ class _UploaderPanelState extends State<_UploaderPanel> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text('${p.count}', style: const TextStyle(color: C.faint, fontSize: 12.5)),
+                      Text('${p.count}', style: const TextStyle(color: C.faint, fontSize: 13)),
                       SizedBox(
                         width: 28,
                         child: _chosen.contains(p.email) ? Icon(Icons.check_rounded, size: 18, color: C.accent) : null,

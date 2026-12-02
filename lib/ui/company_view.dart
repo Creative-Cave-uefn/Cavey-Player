@@ -43,7 +43,7 @@ class CompanyPage extends StatelessWidget {
         final chart = social.chart();
         final feed = social.feed;
         return ListView(key: const PageStorageKey('page:company'), padding: EdgeInsets.fromLTRB(pad, 34, pad, 40), children: [
-          Text('Участники', style: display(36, weight: FontWeight.w700)),
+          Text('Компания', style: display(36, weight: FontWeight.w700)),
           const SizedBox(height: 18),
           _People(),
           const SizedBox(height: 40),
@@ -55,7 +55,7 @@ class CompanyPage extends StatelessWidget {
           ],
           const SizedBox(height: 14),
           if (now.isEmpty)
-            const Text('Сейчас никто ничего не слушает.', style: TextStyle(color: C.faint))
+            const Text('Из друзей сейчас никто не слушает.', style: TextStyle(color: C.muted))
           else
             AnimatedTiles(
               tileWidth: 300,
@@ -429,13 +429,13 @@ class _NoticeRow extends StatelessWidget {
     Widget line(List<Widget> parts) => Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: parts);
     Widget t(String s) => Text(s, style: plain);
     final Widget body = switch (notice.kind) {
-      NoticeKind.like => line([who, t(' добавил(а) '), title, t(' в любимое')]),
+      NoticeKind.like => line([who, t(': '), title, t(' в любимом')]),
       NoticeKind.addToPlaylist => notice.trackIds.length == 1
-          ? line([who, t(' добавил(а) '), title, t(notice.playlist == null ? ' в плейлист' : ' в плейлист «${notice.playlist}»')])
-          : line([who, t(' добавил(а) ваших треков: ${notice.trackIds.length} ${notice.playlist == null ? 'в плейлист' : 'в плейлист «${notice.playlist}»'}')]),
+          ? line([who, t(': '), title, t(notice.playlist == null ? ' в плейлисте' : ' в плейлисте «${notice.playlist}»')])
+          : line([who, t(': ваши треки (${notice.trackIds.length}) ${notice.playlist == null ? 'в плейлисте' : 'в плейлисте «${notice.playlist}»'}')]),
       NoticeKind.share => notice.thing != null
-          ? line([who, t(' поделился(ась) ${thingPhrase(notice)}')])
-          : line([who, t(' поделился(ась): '), title, t(track == null ? '' : ' — ${track.displayArtist}')]),
+          ? line([who, t(' делится ${thingPhrase(notice)}')])
+          : line([who, t(' делится: '), title, t(track == null ? '' : ' — ${track.displayArtist}')]),
       NoticeKind.jamInvite => line([who, t(' зовёт в джем')]),
       NoticeKind.jamRequest => line([who, t(' просится в джем')]),
     };
@@ -565,12 +565,12 @@ class _FeedRow extends StatelessWidget {
     switch (event.kind) {
       case 'upload':
         final n = (d['n'] as num?)?.toInt() ?? 0;
-        text = '$who добавил(а) ${countTracks(n)} в «${d['folder'] ?? 'Cave Player'}»';
+        text = '$who: +${countTracks(n)} в «${d['folder'] ?? 'Cave Player'}»';
         icon = Icons.library_add_rounded;
         onTap = () => NavScope.of(context).go(const Nav('recent'));
       case 'playlist':
         final p = lib.playlist('${d['id']}');
-        text = '$who создал(а) плейлист «${p?.name ?? d['name']}»';
+        text = '$who: новый плейлист «${p?.name ?? d['name']}»';
         icon = Icons.queue_music_rounded;
         if (p != null) onTap = () => NavScope.of(context).go(Nav('playlist', p.id));
       case 'like':
@@ -586,7 +586,7 @@ class _FeedRow extends StatelessWidget {
         if (d['track'] == null && const {'album', 'artist', 'playlist'}.contains(thing) && '${d['key'] ?? ''}'.isNotEmpty) {
           final what = switch (thing) { 'album' => 'альбомом', 'artist' => 'исполнителем', _ => 'плейлистом' };
           final name = '${d['title'] ?? ''}'.trim();
-          text = '$who поделился(ась) $what${name.isEmpty ? '' : ' «$name»'} с $whom';
+          text = '$who делится $what${name.isEmpty ? '' : ' «$name»'} с $whom';
           icon = Icons.share_rounded;
           onTap = () {
             if (!openSharedThing(lib, thing, '${d['key']}')) lib.messages.add('Этого нет в вашей библиотеке');
@@ -595,7 +595,7 @@ class _FeedRow extends StatelessWidget {
         }
         final t = lib.data.tracks[lib.data.resolve('${d['track']}')];
         if (t == null) return const SizedBox.shrink();
-        text = '$who поделился(ась) «${t.title}» — ${t.displayArtist} с $whom';
+        text = '$who делится «${t.title}» — ${t.displayArtist} с $whom';
         icon = Icons.share_rounded;
         onTap = () => app.player.playTracks([t], 0);
       case 'addpl':
@@ -605,8 +605,8 @@ class _FeedRow extends StatelessWidget {
         if (name is! String || name.isEmpty || first == null) return const SizedBox.shrink();
         final n = (d['tracks'] as List).length;
         text = n == 1
-            ? '$who добавил(а) «${first.title}» в плейлист «$name»'
-            : '$who добавил(а) в плейлист «$name» треков: $n';
+            ? '$who: «${first.title}» в плейлисте «$name»'
+            : '$who: +${countTracks(n)} в плейлисте «$name»';
         icon = Icons.playlist_add_rounded;
       default:
         return const SizedBox.shrink();
@@ -1285,9 +1285,9 @@ class _PersonCard extends StatelessWidget {
     } else if (m != null && m.recent) {
       status = 'на паузе';
     } else if (m != null) {
-      status = 'был(а) ${timeAgo(m.updated)}';
+      status = 'в сети ${timeAgo(m.updated)}';
     } else {
-      status = uploads == 0 ? 'ещё не заходил(а)' : '';
+      status = uploads == 0 ? 'ещё не было в Cavey' : '';
     }
     final live = (m?.live ?? false) || (m?.inJam ?? false);
     return SizedBox(
@@ -1311,11 +1311,29 @@ class _PersonCard extends StatelessWidget {
                   Text(email == lib.me ? '$name (вы)' : name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                   if (status.isNotEmpty)
                     Text(status, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: live ? C.accent : C.faint, fontSize: 12)),
-                  Text(uploads == 0 ? 'без загрузок' : 'загрузил(а) ${countTracks(uploads)}',
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-                  if (m != null && m.timeTotals.isNotEmpty)
-                    Text('Наслушал(а): ${formatListened(app.social.listened(email))}',
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.faint, fontSize: 11)),
+                  // Одна строка вместо двух: загрузки и наслушанное значками
+                  const SizedBox(height: 2),
+                  Row(children: [
+                    Tooltip(
+                      message: 'Загрузки',
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.upload_rounded, size: 14, color: C.muted),
+                        const SizedBox(width: 3),
+                        Text(uploads == 0 ? '0' : '$uploads', style: const TextStyle(color: C.muted, fontSize: 12)),
+                      ]),
+                    ),
+                    if (m != null && m.timeTotals.isNotEmpty) ...[
+                      const SizedBox(width: 12),
+                      Tooltip(
+                        message: 'Наслушано',
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.headphones_rounded, size: 14, color: C.muted),
+                          const SizedBox(width: 4),
+                          Text(formatListened(app.social.listened(email)), style: const TextStyle(color: C.muted, fontSize: 12)),
+                        ]),
+                      ),
+                    ],
+                  ]),
                 ]),
               ),
             ]),

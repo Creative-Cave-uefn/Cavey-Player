@@ -8,6 +8,7 @@ import 'log.dart';
 import 'models.dart';
 import 'player.dart';
 import 'store.dart';
+import 'visibility.dart';
 
 /// Значок в области уведомлений Windows. Крестик окна прячет Cave Player в трей, и музыка играет дальше;
 /// закрыть совсем можно пунктом «Выйти» в меню значка.
@@ -96,6 +97,7 @@ class TrayController with TrayListener, WindowListener {
     try {
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
+      trayHidden.value = false;
       await windowManager.focus();
     } catch (e) {
       AppLog.warn('Не получилось показать окно', e);
@@ -176,6 +178,7 @@ class TrayController with TrayListener, WindowListener {
         await save();
       }
       if (settings.trayOnClose) {
+        trayHidden.value = true;
         await windowManager.hide();
       } else {
         await onQuit();

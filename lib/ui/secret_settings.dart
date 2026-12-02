@@ -14,7 +14,7 @@ class SecretSettingsPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: app.lib,
       builder: (context, _) {
-        final on = wrappedEnabled(app);
+        final on = wrappedFlag(app);
         return ListView(
           padding: const EdgeInsets.fromLTRB(36, 18, 36, 40),
           children: [
@@ -24,7 +24,7 @@ class SecretSettingsPage extends StatelessWidget {
               const Icon(Icons.lock_open_rounded, color: C.muted),
             ]),
             const SizedBox(height: 6),
-            const Text('Ты нашёл(ла) тайную комнату. Никому не говори.', style: TextStyle(color: C.muted, fontSize: 14)),
+            const Text('Это тайная комната. Никому не говори.', style: TextStyle(color: C.muted, fontSize: 14)),
             const SizedBox(height: 32),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),

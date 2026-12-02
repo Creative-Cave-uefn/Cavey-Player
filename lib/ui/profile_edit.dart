@@ -99,7 +99,7 @@ Future<void> editProfileDialog(BuildContext context) async {
                     SizedBox(
                       width: 34,
                       child: Text(blur.value == 0 ? 'нет' : blur.value.toStringAsFixed(0),
-                          textAlign: TextAlign.right, style: const TextStyle(color: C.faint, fontSize: 12.5)),
+                          textAlign: TextAlign.right, style: const TextStyle(color: C.faint, fontSize: 13)),
                     ),
                   ]),
                 );

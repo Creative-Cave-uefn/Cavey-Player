@@ -1185,7 +1185,7 @@ class _CollectionViewPanel extends StatelessWidget {
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 220),
               switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeIn,
+              switchOutCurve: Curves.easeOut,
               transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: SizeTransition(sizeFactor: anim, axisAlignment: -1, child: child)),
               child: covers
                   ? Column(key: const ValueKey('cv'), mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1343,7 +1343,7 @@ class _SideRow extends StatelessWidget {
       child: Container(
         height: 46,
         padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 9),
-        decoration: BoxDecoration(color: selected ? C.raised : null, borderRadius: BorderRadius.circular(8)),
+        decoration: BoxDecoration(color: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : null, borderRadius: BorderRadius.circular(8)),
         child: Row(
           mainAxisAlignment: compact ? MainAxisAlignment.center : MainAxisAlignment.start,
           children: [
@@ -1472,7 +1472,7 @@ class _UpdateLine extends StatelessWidget {
                 : Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.system_update_alt_rounded, size: 15, color: C.accent),
                     const SizedBox(width: 8),
-                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.accent, fontSize: 12.5, fontWeight: FontWeight.w600))),
+                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.accent, fontSize: 13, fontWeight: FontWeight.w600))),
                   ]),
           ),
         );
@@ -1528,7 +1528,7 @@ class _NavItem extends StatelessWidget {
       child: Container(
         height: 40,
         decoration: BoxDecoration(
-          color: selected ? C.hover : null,
+          color: selected ? Color.alphaBlend(C.accent.withAlpha(40), C.hover) : null,
           borderRadius: BorderRadius.circular(12),
         ),
         // Содержимое всегда выложено на полную ширину, лишнее обрезает край подсветки

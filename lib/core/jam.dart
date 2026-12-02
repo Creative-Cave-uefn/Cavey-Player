@@ -623,7 +623,7 @@ class JamController extends ChangeNotifier {
     if (n.kind == NoticeKind.jamInvite) return jamId == n.jam ? 'Вы в джеме' : null;
     // Запрос на вход: принять могут только участники
     if (jamId != n.jam) return 'Вы уже не в этом джеме';
-    if (_admitted.contains('${n.jam}|${n.from}') || _seen.containsKey(n.from)) return 'Уже принят(а)';
+    if (_admitted.contains('${n.jam}|${n.from}') || _seen.containsKey(n.from)) return 'Уже в джеме';
     return null;
   }
 
@@ -638,7 +638,7 @@ class JamController extends ChangeNotifier {
       return;
     }
     // Принять запрос: человеку уходит приглашение-ответ, остальные видят, что уже принят
-    _resolved[n.id] = 'Принят(а)';
+    _resolved[n.id] = 'В джеме';
     _admitted.add('$id|${n.from}');
     notifyListeners();
     unawaited(_ntfy?.send({'t': 'admit', 'jam': id, 'who': n.from, 'from': me}));

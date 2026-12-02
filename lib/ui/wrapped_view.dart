@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app.dart';
 import '../core/models.dart';
+import '../core/player.dart' show QueueFeeder;
 import '../core/social.dart' show Member;
 import '../core/wrapped.dart';
 import 'ambient.dart' show AmbientScope;
@@ -29,7 +30,14 @@ import 'widgets.dart' hide plural;
 /// которые пульсируют, пока играет музыка, пак карточек исполнителей, виниловая коробка
 /// альбома года и чек прослушиваний.
 
-const kWrappedYear = 2026;
+/// Год итогов: в декабре — текущий, в январе — прошлый
+final int kWrappedYear = wrappedYearFor(DateTime.now());
+
+int wrappedYearFor(DateTime now) => now.month == 12 ? now.year : now.year - 1;
+
+/// Сезон Wrapped: с 1 декабря по 15 января. В остальное время пункта в панели нет
+/// (из секретных настроек Wrapped открывается всегда)
+bool wrappedSeason(DateTime now) => now.month == 12 || (now.month == 1 && now.day <= 15);
 
 /// Ключ в настройках вида: Wrapped включён из секретных настроек
 const kWrappedFlag = 'secret.wrapped2026';
@@ -38,16 +46,19 @@ const kWrappedFlag = 'secret.wrapped2026';
 const kWrappedMusic = 'secret.wrapped.music';
 
 /// Включён у всех по умолчанию; выключить можно в секретных настройках
-bool wrappedEnabled(AppServices app) => app.settings.viewOf(kWrappedFlag, '1') == '1';
+bool wrappedFlag(AppServices app) => app.settings.viewOf(kWrappedFlag, '1') == '1';
+
+bool wrappedEnabled(AppServices app) => wrappedFlag(app) && wrappedSeason(DateTime.now());
 
 /// Считает итоги по своему файлу статуса и файлам компании
-WrappedStats wrappedFor(AppServices app, {int year = kWrappedYear}) {
+WrappedStats wrappedFor(AppServices app, {int? year}) {
+  final y = year ?? kWrappedYear;
   final me = app.lib.me;
   final members = app.social.members;
   final mine = me == null ? null : members[me];
   ListenLog log(Member m) => ListenLog(m.plays, m.time);
   return computeWrapped(
-    year: year,
+    year: y,
     me: mine == null ? const ListenLog({}, {}) : log(mine),
     others: {
       for (final e in members.entries)
@@ -200,6 +211,56 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
   bool _startedMusic = false;
   int _musicGen = 0;
 
+  // Что играло до Wrapped: после закрытия всё возвращается как было
+  List<String>? _savedQueue;
+  int _savedIndex = 0;
+  Duration _savedPos = Duration.zero;
+  bool _savedPlaying = false;
+  bool _savedShuffle = false;
+  QueueFeeder? _savedFeeder;
+
+  void _rememberQueue() {
+    if (_savedQueue != null) return;
+    final p = _app.player;
+    _savedQueue = List.of(p.queue);
+    _savedIndex = p.index;
+    _savedPos = p.position.value;
+    _savedPlaying = p.playing;
+    _savedShuffle = p.shuffle;
+    _savedFeeder = p.feeder;
+  }
+
+  /// Возвращает очередь, трек, позицию и «Мою волну»; если ничего не играло — просто пауза
+  void _restoreQueue() {
+    final p = _app.player;
+    final ids = _savedQueue;
+    final tracks = [
+      for (final id in ids ?? const <String>[])
+        if (_app.lib.data.tracks[id] != null) _app.lib.data.tracks[id]!,
+    ];
+    if (ids == null || tracks.isEmpty || _savedIndex < 0) {
+      if (p.playing) unawaited(p.pause());
+      return;
+    }
+    final idx = _savedIndex.clamp(0, tracks.length - 1);
+    final pos = _savedPos, wasPlaying = _savedPlaying, shuffle = _savedShuffle, feeder = _savedFeeder;
+    unawaited(() async {
+      try {
+        await p.playTracks(tracks, idx, inOrder: true);
+        p.shuffle = shuffle;
+        if (feeder != null) p.feeder = feeder;
+        for (var k = 0; k < 50; k++) {
+          if (p.current?.id == tracks[idx].id && p.duration > Duration.zero) {
+            if (pos > const Duration(seconds: 1)) await p.seek(pos);
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        if (!wasPlaying) await p.pause();
+      } catch (_) {}
+    }());
+  }
+
   WrappedStats get s => widget.stats;
 
   @override
@@ -228,6 +289,9 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     super.didChangeDependencies();
     _app = Services.of(context);
     _music = _app.settings.viewOf(kWrappedMusic, '1') == '1';
+    _app.social.countingMuted = true;
+    // В Windows выключены анимации — переливы фона замирают
+    _ticker.muted = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   }
 
   Track? _top(int k) => k < s.topTracks.length ? s.topTracks[k].track : null;
@@ -258,6 +322,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
       if (!player.playing) unawaited(player.play());
       return;
     }
+    _rememberQueue();
     _startedMusic = true;
     try {
       await player.playTracks([t], 0);
@@ -290,7 +355,8 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     windowBarSolid.value = null;
     AmbientScope.suspended.value = false;
     _musicGen++;
-    if (_startedMusic && _app.player.playing) unawaited(_app.player.pause());
+    if (_startedMusic) _restoreQueue();
+    _app.social.countingMuted = false;
     _ticker.dispose();
     _enter.dispose();
     _progress.dispose();
@@ -685,7 +751,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
           ])),
         ),
         const Spacer(),
-        _rise(t, 0.55, Text('Год, который ты слушал(а) в Cavey. Сверим карты?', style: _body(17))),
+        _rise(t, 0.55, Text('Твой год в Cavey. Сверим карты?', style: _body(17))),
         const SizedBox(height: 14),
         _rise(t, 0.65, Text('Нажимай справа, чтобы листать', style: _body(13, color: _ink.withValues(alpha: 0.6), weight: FontWeight.w500))),
       ]),
@@ -749,7 +815,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 80, 28, 40),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _reveal(t, 0.05, Text('В этом году ты слушал(а)', style: _head(26))),
+        _reveal(t, 0.05, Text('В этом году у тебя', style: _head(26))),
         const Spacer(),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -870,7 +936,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _rise(t, 0.05, _Kicker('Трек года', color: _pal.accent)),
         const SizedBox(height: 8),
-        _reveal(t, 0.1, Text('Ты не мог(ла) остановиться', style: _head(30))),
+        _reveal(t, 0.1, Text('На повторе весь год', style: _head(30))),
         const Spacer(),
         SizedBox(
           width: double.infinity,
@@ -1009,7 +1075,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _rise(t, 0.04, _Kicker('Альбом года', color: _pal.accent)),
         const SizedBox(height: 8),
-        _reveal(t, 0.1, Text('Эту коробку ты затёр(ла) до дыр', style: _head(28))),
+        _reveal(t, 0.1, Text('Эта коробка затёрта до дыр', style: _head(28))),
         const Spacer(),
         SizedBox(
           height: 230,
@@ -1103,7 +1169,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
           _rise(
               t,
               0.6,
-              Text('${s.topArtists.first.name} — $share% всего, что ты слушал(а). ${s.uniqueArtists} ${plural(s.uniqueArtists, 'исполнитель', 'исполнителя', 'исполнителей')} за год.',
+              Text('${s.topArtists.first.name} — $share% всей твоей музыки. ${s.uniqueArtists} ${plural(s.uniqueArtists, 'исполнитель', 'исполнителя', 'исполнителей')} за год.',
                   style: _body(14, color: _ink.withValues(alpha: 0.7), weight: FontWeight.w500))),
       ]),
     );
@@ -1213,7 +1279,7 @@ class _WrappedScreenState extends State<WrappedScreen> with TickerProviderStateM
         if (s.topFan && top != null)
           _rise(t, 0.5, Text('А ещё ты — главный фанат $top в компании. Никто не наслушал больше.', style: _body(18)))
         else
-          _rise(t, 0.5, Text(first ? 'Главный слушатель компании $kWrappedYear года.' : 'Есть куда расти в $kWrappedYear+1 :)', style: _body(18))),
+          _rise(t, 0.5, Text(first ? 'Главный слушатель компании $kWrappedYear года.' : 'Есть куда расти в ${kWrappedYear + 1} :)', style: _body(18))),
       ]),
     );
   }
@@ -1729,6 +1795,12 @@ class _WrappedLauncherPageState extends State<WrappedLauncherPage> with CappedTi
   void initState() {
     super.initState();
     _ticker = createTicker((e) => _clock.value = e.inMicroseconds / 1e6)..start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ticker.muted = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   }
 
   @override

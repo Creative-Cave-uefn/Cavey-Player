@@ -140,7 +140,7 @@ class _KeepCopy extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final live = lib.data.tracks[lib.data.resolve(keep.id)] ?? keep; // если копию успели поправить — показываем свежую
-    final who = live.by.isEmpty ? '' : 'загрузил(а) ${lib.nameOf(live.by)}';
+    final who = live.by.isEmpty ? '' : 'загрузка: ${lib.nameOf(live.by)}';
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(8),
@@ -151,9 +151,9 @@ class _KeepCopy extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Останется эта копия', style: TextStyle(color: C.faint, fontSize: 11)),
-            Text('${live.title} — ${live.displayArtist}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+            Text('${live.title} — ${live.displayArtist}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
             Text([if (who.isNotEmpty) who, _quality(live)].where((e) => e.isNotEmpty).join(' · '),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.faint, fontSize: 11.5)),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.faint, fontSize: 12)),
           ]),
         ),
       ]),

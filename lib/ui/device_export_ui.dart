@@ -53,13 +53,13 @@ Future<String?> chooseExportFormat(BuildContext context) async {
             const SizedBox(height: 12),
             const Text(
               'Выбранный формат станет форматом по умолчанию. Его можно изменить в «Настройки» → «Основное».',
-              style: TextStyle(color: C.faint, fontSize: 12.5, height: 1.4),
+              style: TextStyle(color: C.faint, fontSize: 13, height: 1.4),
             ),
             if (format != 'original') ...[
               const SizedBox(height: 8),
               const Text(
                 'Треки перекодируются (при первом использовании скачается FFmpeg). Из сжатого файла качество лучше не станет, поэтому для FLAC и WAV файл будет больше, но не чище.',
-                style: TextStyle(color: C.faint, fontSize: 12.5, height: 1.4),
+                style: TextStyle(color: C.faint, fontSize: 13, height: 1.4),
               ),
             ],
           ]),

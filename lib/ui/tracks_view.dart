@@ -944,7 +944,7 @@ class _TracksPageState extends State<TracksPage> {
           ],
           if (show('by')) ...[
             const SizedBox(width: 16),
-            Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: label('by', 'Загрузил(а)'))),
+            Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: label('by', 'Кто загрузил'))),
           ],
         ],
         if (widget.playlistId != null && !compact && show('padded'))
@@ -1442,7 +1442,7 @@ class TrackColumns {
   static const optional = [
     ('tags', 'Теги'),
     ('album', 'Альбом'),
-    ('by', 'Загрузил(а)'),
+    ('by', 'Кто загрузил'),
     ('padded', 'Дата добавления (в плейлистах)'),
     ('added', 'Дата загрузки'),
     ('likes', 'Нравится (сердечко и друзья)'),
@@ -1728,8 +1728,8 @@ Future<void> onTrackMenu(BuildContext context, String v, Track track, String? pl
         context,
         title: 'Удалить «${track.title}» с Диска?',
         text: 'Трек пропадёт из библиотеки у всех, а файл уйдёт в корзину Google Диска (30 дней можно вернуть).'
-            '${mine ? '' : '\n\nЭтот трек загрузил(а) ${app.lib.firstNameOf(track.by)}: с Диска он удалится, когда '
-                '${app.lib.firstNameOf(track.by)} откроет Cavey и подтвердит. Выбранную причину он(а) увидит.'}',
+            '${mine ? '' : '\n\nАвтор загрузки — ${app.lib.firstNameOf(track.by)}: с Диска трек удалится, когда '
+                '${app.lib.firstNameOf(track.by)} откроет Cavey и подтвердит. Выбранная причина будет видна автору.'}',
       );
       if (choice == null) return;
       app.lib.deleteTracks([track], reason: choice.reason, note: choice.note);

@@ -566,7 +566,7 @@ class TrackGrid extends StatelessWidget {
                 Text(t.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: current ? C.accent : C.text)),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: current ? C.accent : C.text)),
                 const SizedBox(height: 3),
                 // Название альбома — ссылка на альбом
                 Links(
@@ -574,7 +574,7 @@ class TrackGrid extends StatelessWidget {
                     LinkPart(t.displayAlbum, () => NavScope.of(context).go(Nav('album', t.albumKey))),
                     if (t.year.isNotEmpty) LinkPart(' · ${t.year}'),
                   ],
-                  style: const TextStyle(color: C.muted, fontSize: 12.5),
+                  style: const TextStyle(color: C.muted, fontSize: 13),
                 ),
               ]),
             ),
@@ -991,7 +991,7 @@ class UserProfilePage extends StatelessWidget {
             ],
             if (uploads.isNotEmpty) ...[
               SizedBox(height: liked.isEmpty ? 0 : 36),
-              SectionTitle('Загрузил(а): ${countTracks(uploads.length)}',
+              SectionTitle('Загрузки: ${countTracks(uploads.length)}',
                   onTap: () => NavScope.of(context).go(Nav('userUploads', email))),
               TrackGrid(tracks: uploads),
             ],
@@ -1117,7 +1117,7 @@ class UserTracksPage extends StatelessWidget {
         final tracks = uploads ? UserProfilePage.uploadedBy(app, email) : UserProfilePage.likedBy(app, email);
         final name = app.lib.nameOf(email);
         return TracksPage(
-          title: uploads ? 'Загрузил(а) $name' : 'Любимое: $name',
+          title: uploads ? 'Загрузки: $name' : 'Любимое: $name',
           subtitle: countTracks(tracks.length),
           tracks: tracks,
           compact: compact,

@@ -399,7 +399,7 @@ class FriendTag extends StatelessWidget {
     if (email.isEmpty) return const SizedBox.shrink();
     final lib = Services.of(context).lib;
     return Tooltip(
-      message: 'Загрузил(а) ${lib.nameOf(email)}',
+      message: 'Кто загрузил: ${lib.nameOf(email)}',
       // Клик открывает страницу этого человека
       child: MouseRegion(
         cursor: SystemMouseCursors.click,

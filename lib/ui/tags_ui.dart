@@ -60,7 +60,7 @@ final Map<String, double> _chipWidths = {};
 double tagChipWidth(String name) {
   if (_chipWidths.length > 3000) _chipWidths.clear();
   return _chipWidths[name] ??= (TextPainter(
-            text: TextSpan(text: name, style: const TextStyle(fontSize: 12.5, height: 1.1)),
+            text: TextSpan(text: name, style: const TextStyle(fontSize: 13, height: 1.1)),
             textDirection: TextDirection.ltr,
             maxLines: 1,
           )..layout())
@@ -505,7 +505,7 @@ class _TagSuggestState extends State<TagSuggest> {
               color: on ? C.accent.withValues(alpha: 0.18) : null,
               border: Border.all(color: on ? C.accent : C.line),
             ),
-            child: Text(label, style: TextStyle(fontSize: 12.5, color: on ? C.accent : C.muted, fontWeight: FontWeight.w600)),
+            child: Text(label, style: TextStyle(fontSize: 13, color: on ? C.accent : C.muted, fontWeight: FontWeight.w600)),
           ),
         );
 
@@ -542,7 +542,7 @@ class _TagSuggestState extends State<TagSuggest> {
                     const Padding(
                       padding: EdgeInsets.fromLTRB(14, 8, 14, 8),
                       child: Text('Тегов пока нет. Добавьте их по правому клику на треке: «Теги…».',
-                          style: TextStyle(fontSize: 12.5, color: C.faint, height: 1.4)),
+                          style: TextStyle(fontSize: 13, color: C.faint, height: 1.4)),
                     ),
                   for (var i = 0; i < st.rows.length; i++)
                     InkWell(
