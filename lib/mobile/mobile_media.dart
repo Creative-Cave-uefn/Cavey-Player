@@ -129,7 +129,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
         MediaControl.skipToPrevious,
         player.playing ? MediaControl.pause : MediaControl.play,
         MediaControl.skipToNext,
-        const MediaControl.custom(androidIcon: 'drawable/cavey_ic_wave', label: 'Моя волна', name: 'wave'),
+        MediaControl.custom(androidIcon: 'drawable/cavey_ic_wave', label: 'Моя волна', name: 'wave'),
       ],
       systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward},
       androidCompactActionIndices: const [1, 2, 3],

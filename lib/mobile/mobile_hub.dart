@@ -4,12 +4,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/library.dart';
 import '../core/models.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
 import 'mobile_pages.dart';
-import 'mobile_social.dart';
+import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
 import 'mobile_youtube_service.dart';
 
