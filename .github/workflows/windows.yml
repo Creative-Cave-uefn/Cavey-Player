@@ -111,13 +111,25 @@ jobs:
     # Publish verified installers directly to Releases without Actions artifacts.
     # Flutter 3.27 знает только Visual Studio 2022, она есть на образе windows-2022
     runs-on: windows-2022
-    env:
-      # Номер версии растёт с каждой сборкой: по нему приложение понимает, что вышло обновление
-      APP_VERSION: 0.2.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      # Номер версии: по нему приложение понимает, что вышло обновление.
+      # main — версия из pubspec.yaml (стабильные 0.3.0, 0.4.0… выходили с этими номерами, и 0.2.N оказалась бы «старее»);
+      # остальные ветки — 0.2.<номер сборки>, как раньше
+      - name: Номер версии
+        shell: pwsh
+        run: |
+          $v = "0.2.${{ github.run_number }}"
+          if ("${{ github.ref }}" -eq 'refs/heads/main') {
+            $m = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+            if (-not $m) { Write-Output '::error::В pubspec.yaml нет строки version: X.Y.Z'; exit 1 }
+            $v = $m.Matches[0].Groups[1].Value
+          }
+          Write-Output "Версия сборки: $v"
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # Версия Flutter закреплена: в свежих версиях движок под Windows вылетает
       # (access violation в flutter_windows.dll, см. историю коммитов)

@@ -36,7 +36,8 @@ const kWrappedFlag = 'secret.wrapped2026';
 /// Музыка в Wrapped (по умолчанию включена)
 const kWrappedMusic = 'secret.wrapped.music';
 
-bool wrappedEnabled(AppServices app) => app.settings.viewOf(kWrappedFlag, '0') == '1';
+/// Включён у всех по умолчанию; выключить можно в секретных настройках
+bool wrappedEnabled(AppServices app) => app.settings.viewOf(kWrappedFlag, '1') == '1';
 
 /// Считает итоги по своему файлу статуса и файлам компании
 WrappedStats wrappedFor(AppServices app, {int year = kWrappedYear}) {
