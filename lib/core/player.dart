@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:media_kit/media_kit.dart' show Media, Player;
+import 'package:media_kit/media_kit.dart' show MPVLogLevel, Media, NativePlayer, Player, PlayerConfiguration;
 
 import 'audio_cache.dart';
 import 'automix.dart';
@@ -89,7 +90,7 @@ class PlayerController extends ChangeNotifier {
   final AccountManager accounts;
   final Settings settings;
   final AudioCache cache;
-  Player _p = Player();
+  Player _p = _newPlayer();
 
   /// Второй проигрыватель для плавного перехода: на нём включается следующий трек, пока затихает текущий
   Player? _q;
@@ -202,6 +203,44 @@ class PlayerController extends ChangeNotifier {
     if (ahead > _maxClockAhead) ahead = _maxClockAhead;
     if (ahead < Duration.zero) ahead = Duration.zero;
     return _clockPos + ahead;
+  }
+
+  /// Проигрыватель с нашими настройками звука; предупреждения движка (mpv) идут в журнал
+  static Player _newPlayer() {
+    final p = Player(configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
+    var logged = 0;
+    var window = DateTime.now();
+    p.stream.log.listen((l) {
+      // Сбойный файл может сыпать одинаковыми предупреждениями: не больше 20 строк в минуту
+      final now = DateTime.now();
+      if (now.difference(window) > const Duration(minutes: 1)) {
+        window = now;
+        logged = 0;
+      }
+      if (++logged <= 20) AppLog.info('mpv ${l.level} [${l.prefix}] ${l.text.trim()}');
+    });
+    if (Platform.isAndroid) unawaited(_tuneAndroidAudio(p));
+    return p;
+  }
+
+  /// media_kit на Android включает вывод OpenSL ES с буфером около 30 мс: при любой нагрузке на телефон
+  /// звуку не хватает данных, и он трещит. Родной для Android вывод AudioTrack (в mpv он есть,
+  /// OpenSL ES остаётся запасным), а запас декодированного звука — полсекунды вместо 0,2
+  static Future<void> _tuneAndroidAudio(Player p) async {
+    try {
+      final n = p.platform as NativePlayer;
+      await n.setProperty('ao', 'audiotrack,opensles');
+      await n.setProperty('audio-buffer', '0.5');
+      // media_kit просит кэш на диске, но не говорит где: на Android mpv на каждом треке писал
+      // «Failed to create file cache». Буфер в памяти (32 МБ) треку хватает с запасом
+      await n.setProperty('cache-on-disk', 'no');
+      // Какой вывод на самом деле заработал (AudioTrack мог не подняться) — видно в журнале
+      await p.stream.playing.firstWhere((v) => v);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      AppLog.info('Звук: вывод ${await n.getProperty('current-ao')}, буфер ${await n.getProperty('audio-buffer')} с');
+    } catch (e) {
+      AppLog.warn('Настройки звука mpv', e);
+    }
   }
 
   /// Подписывается на события проигрывателя [p] (и отписывается от прежнего)
@@ -792,7 +831,7 @@ class PlayerController extends ChangeNotifier {
       try {
         final media = await _mediaFor(t);
         if (seq != _openSeq || _fading) return;
-        final q = _q ??= Player();
+        final q = _q ??= _newPlayer();
         await q.setVolume(0);
         await q.open(media, play: false);
         if (seq != _openSeq) {
@@ -836,7 +875,7 @@ class PlayerController extends ChangeNotifier {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
       if (seq != _openSeq || !_fading) return;
-      final incoming = _q ??= Player();
+      final incoming = _q ??= _newPlayer();
       final prepared = _preparedId == nextTrack.id;
       _preparedId = null;
       await incoming.setVolume(0);

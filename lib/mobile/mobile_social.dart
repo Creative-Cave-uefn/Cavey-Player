@@ -135,7 +135,7 @@ class CompanyView extends StatelessWidget {
           final feed = social.feed.take(40).toList();
           final notices = social.notices.take(20).toList();
           final jam = services.jam;
-          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          return ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
             if (embedded)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
@@ -527,15 +527,18 @@ class UserPage extends StatelessWidget {
               SizedBox(
                 height: 200,
                 child: ListView.builder(
+                  cacheExtent: kShelfLookahead,
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   itemCount: lists.length,
                   itemBuilder: (_, i) {
                     final p = lists[i];
                     final tracks = lib.playlistTracks(p.id);
+                    final art = playlistArt(lib, p, tracks);
                     return _Tile(
                       services: s,
-                      cover: tracks.isEmpty ? null : tracks.first,
+                      cover: art.track,
+                      file: art.file,
                       title: p.name,
                       subtitle: countTracks(p.items.length),
                       onTap: () => openList(context, p.name, tracks),
@@ -548,15 +551,17 @@ class UserPage extends StatelessWidget {
               const SectionTitle('Любимое'),
               SizedBox(
                 height: 200,
-                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
+                child: ListView(cacheExtent: kShelfLookahead, scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 14), children: [
                   for (final a in favs.albums)
                     _Tile(services: s, cover: a.coverTrack, title: a.title, subtitle: 'Альбом · ${a.artist}', onTap: () => openList(context, a.title, a.tracks)),
                   for (final p in favs.playlists)
                     () {
                       final tracks = lib.playlistTracks(p.id);
+                      final art = playlistArt(lib, p, tracks);
                       return _Tile(
                           services: s,
-                          cover: tracks.isEmpty ? null : tracks.first,
+                          cover: art.track,
+                          file: art.file,
                           title: p.name,
                           subtitle: 'Плейлист · ${lib.firstNameOf(p.by)}',
                           onTap: () => openList(context, p.name, tracks));
@@ -579,9 +584,11 @@ class UserPage extends StatelessWidget {
 }
 
 class _Tile extends StatelessWidget {
-  const _Tile({required this.services, required this.cover, required this.title, required this.subtitle, required this.onTap, this.round = false});
+  const _Tile(
+      {required this.services, required this.cover, required this.title, required this.subtitle, required this.onTap, this.round = false, this.file});
   final MobileServices services;
   final Track? cover;
+  final String? file;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
@@ -602,7 +609,7 @@ class _Tile extends StatelessWidget {
                       height: 130,
                       decoration: BoxDecoration(color: C.raised, borderRadius: BorderRadius.circular(round ? 65 : 14)),
                       child: const Icon(Icons.queue_music_rounded, color: C.faint, size: 38))
-                  : TrackCover(services: services, track: cover!, size: 130, radius: round ? 65 : 14),
+                  : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14),
               const SizedBox(height: 8),
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),

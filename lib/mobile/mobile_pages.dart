@@ -96,7 +96,7 @@ class WaveTab extends StatelessWidget {
         final active = wave.active && p.current != null;
         final t = p.current;
         final top = wave.topArtists(8);
-        return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        return ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
             child: Row(children: [
@@ -430,6 +430,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
         SizedBox(
           height: 204,
           child: ListView.builder(
+            cacheExtent: kShelfLookahead,
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             itemCount: r.albums.length,
@@ -649,6 +650,7 @@ class _WebArtistPageState extends State<WebArtistPage> {
                 SizedBox(
                   height: 204,
                   child: ListView.builder(
+                    cacheExtent: kShelfLookahead,
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     itemCount: albums.length,

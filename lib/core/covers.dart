@@ -446,8 +446,23 @@ class CoverService extends ChangeNotifier {
         }
         // GIF отдаём целиком: уменьшенная копия была бы одним кадром, а аватарка и баннер должны двигаться
         final keep = bucket == 0 || isGifBytes(orig);
-        bytes = keep ? orig : await makeThumbnail(orig, bucket);
-        if (thumbFile != null && !keep) await _writeAtomic(thumbFile, bytes);
+        if (keep) {
+          bytes = orig;
+        } else if (bucket >= 640) {
+          // Большую копию кодировать долго (доли секунды на каждую): плитка сразу показывает оригинал
+          // (Flutter сам уменьшит его под размер ячейки), а копия для следующих раз готовится в фоне
+          bytes = orig;
+          unawaited(() async {
+            try {
+              final thumb = await makeThumbnail(orig, bucket);
+              if (thumbFile != null) await _writeAtomic(thumbFile, thumb);
+              if (identical(_mem[mk], orig)) _remember(mk, thumb);
+            } catch (_) {}
+          }());
+        } else {
+          bytes = await makeThumbnail(orig, bucket);
+          if (thumbFile != null) await _writeAtomic(thumbFile, bytes);
+        }
       }
       _failures.remove(key);
       _retryAt.remove(key);

@@ -14,14 +14,18 @@ import 'auth.dart';
 class DriveException implements Exception {
   final int status;
   final String message;
-  DriveException(this.status, this.message);
+  DriveException(this.status, this.message, {this.offline = false});
+  /// Ответа от Google не было вовсе: телефон без интернета (статус 503 — чтобы повторять, как при сбое)
+  final bool offline;
   bool get notFound => status == 404;
   bool get forbidden => status == 403 && !insufficientScope;
   bool get insufficientScope => status == 403 && message.toLowerCase().contains('insufficient');
   @override
   String toString() => insufficientScope
       ? 'У Cavey нет доступа к Google Диску: при входе не отметили галочку про Диск. Нажмите «Войти заново» и отметьте её.'
-      : 'Google Диск ответил $status: $message';
+      : offline
+          ? message
+          : 'Google Диск ответил $status: $message';
 }
 
 class DriveFile {
@@ -176,6 +180,10 @@ class DriveApi {
         }
         if (e is TimeoutException) {
           throw DriveException(408, 'Google Диск не ответил вовремя');
+        }
+        // Телефон не нашёл адрес Диска: нет интернета или не работает DNS сети, Google тут ни при чём
+        if ('$e'.contains('Failed host lookup')) {
+          throw DriveException(503, 'Нет связи с интернетом: не удалось найти ${uri.host}', offline: true);
         }
         if (isRetryableReadFailure(e)) {
           throw DriveException(503,

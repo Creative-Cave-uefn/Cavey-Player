@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../config.dart';
+import '../core/covers.dart' show CoverService;
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/player.dart' show PlayerController, RepeatSetting;
@@ -682,7 +683,7 @@ class _MobileShellState extends State<MobileShell> {
             ),
           ),
         );
-    return ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+    return ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 12), children: [
       pageTitle('Коллекции', 'Любимое, плейлисты и скачанное',
           trailing: Glass(
             radius: 22,
@@ -759,7 +760,7 @@ class _MobileShellState extends State<MobileShell> {
             ),
           ),
         );
-    return ListView(children: [
+    return ListView(cacheExtent: kCoverLookahead, children: [
       header('Профиль и настройки'),
       tile(Icons.tune_rounded, 'Панель вкладок', 'Какие вкладки показывать внизу и в каком порядке', openHotbar),
       tile(Icons.new_releases_outlined, 'Новинки', 'Свежие релизы ваших исполнителей', () => openPage(NewReleasesPage(services: s))),
@@ -887,7 +888,7 @@ class _MobileShellState extends State<MobileShell> {
             ? WebSearchSection(services: s, query: query)
             : q.isEmpty
                 ? const Center(child: Text('Поиск по общей библиотеке', style: TextStyle(color: C.muted)))
-                : ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+                : ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 12), children: [
                     if (artists.isNotEmpty) ...[
                       const SectionTitle('Исполнители'),
                       for (final a in artists)
@@ -1015,7 +1016,7 @@ class _HotbarSettingsPageState extends State<HotbarSettingsPage> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
-          child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          child: ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
               child: Row(children: [
@@ -1258,6 +1259,22 @@ class AlbumCard extends StatelessWidget {
 /// Сколько пикселей списка за краем экрана строится заранее (около 20 строк), чтобы обложки успели скачаться
 const kCoverLookahead = 1500.0;
 
+/// Обложка плейлиста, как на ПК: своя картинка плейлиста, иначе первый трек, у которого картинка есть
+/// (раньше брался просто первый трек, и плейлист с треком без обложки в начале оставался пустым)
+({Track? track, String? file}) playlistArt(LibraryController lib, Playlist p, List<Track> tracks) {
+  Track? t;
+  for (final x in tracks) {
+    if (x.hasCover || lib.customCoverOf(x) != null) {
+      t = x;
+      break;
+    }
+  }
+  return (track: t ?? (tracks.isEmpty ? null : tracks.first), file: lib.playlistCover(p.id));
+}
+
+/// Запас для горизонтальных полок: одна-две обложки за краем, чтобы не качать всю полку разом
+const kShelfLookahead = 400.0;
+
 class TrackList extends StatelessWidget {
   const TrackList({super.key, required this.services, required this.tracks, required this.onPlay, this.onToast});
   final MobileServices services;
@@ -1371,9 +1388,13 @@ class TrackTile extends StatelessWidget {
 }
 
 class TrackCover extends StatefulWidget {
-  const TrackCover({super.key, required this.services, required this.track, required this.size, this.radius = 10, this.fullscreen = false});
+  const TrackCover(
+      {super.key, required this.services, required this.track, required this.size, this.radius = 10, this.fullscreen = false, this.file});
   final MobileServices services;
   final Track track;
+
+  /// Своя картинка (обложка плейлиста из папки covers на Диске): показывается вместо обложки трека
+  final String? file;
   final double size;
   final double radius;
 
@@ -1387,6 +1408,8 @@ class _TrackCoverState extends State<TrackCover> {
   Uint8List? bytes;
   int gen = 0;
   bool first = true;
+  // Показана картинка нужного размера, а не временная маленькая копия
+  bool sharp = false;
   int px = 0;
   // Трек, картинку которого этот виджет ждёт: уйдёт с экрана — ещё не начатая загрузка отменится
   Track? waiting;
@@ -1406,8 +1429,8 @@ class _TrackCoverState extends State<TrackCover> {
   /// Сервис обложек сообщил, что можно пробовать снова (после сбоя сети или отменённой загрузки):
   /// пустая обложка запрашивает картинку ещё раз, иначе она так и оставалась бы пустой
   void _retry() {
-    if (!mounted || bytes != null || waiting != null) return;
-    if (!widget.services.covers.wants(widget.track)) return;
+    if (!mounted || sharp || waiting != null) return;
+    if (widget.file == null && !widget.services.covers.wants(widget.track)) return;
     setState(load);
   }
 
@@ -1430,7 +1453,9 @@ class _TrackCoverState extends State<TrackCover> {
   @override
   void didUpdateWidget(TrackCover old) {
     super.didUpdateWidget(old);
-    if (old.track.id != widget.track.id || old.size != widget.size || old.fullscreen != widget.fullscreen) load();
+    if (old.track.id != widget.track.id || old.size != widget.size || old.fullscreen != widget.fullscreen || old.file != widget.file) {
+      load();
+    }
   }
 
   void load() {
@@ -1440,17 +1465,47 @@ class _TrackCoverState extends State<TrackCover> {
     px = widget.fullscreen ? 1000 : (widget.size * dpr).round();
     final g = ++gen;
     _stopWaiting();
+    final file = widget.file;
+    if (file != null) {
+      bytes = svc.peekFile(file, px: px);
+      sharp = bytes != null;
+      if (bytes == null) {
+        svc.forFile(file, px: px, fullscreen: widget.fullscreen).then((b) {
+          if (mounted && g == gen && b != null) {
+            setState(() {
+              bytes = b;
+              sharp = true;
+            });
+          }
+        }).catchError((_) {});
+      }
+      return;
+    }
     bytes = svc.peek(t, px: px);
-    // На весь экран оригинал грузится дольше: пока он идёт, показываем уже готовую копию поменьше
-    if (bytes == null && widget.fullscreen) bytes = svc.peek(t, px: 640) ?? svc.peek(t, px: 160);
-    if ((bytes == null || widget.fullscreen) && svc.wants(t)) {
+    sharp = bytes != null;
+    // Большой копии (весь экран, сетка альбомов, полки) ждать дольше: пока она готовится,
+    // показываем копию поменьше, а потом подменяем на чёткую
+    final big = widget.fullscreen || CoverService.bucketFor(px) != 160;
+    if (bytes == null && big) bytes = svc.peek(t, px: 640) ?? svc.peek(t, px: 160);
+    if (bytes == null && big && !widget.fullscreen && svc.wants(t)) {
+      // Маленькая копия обычно уже лежит на телефоне (её делает список песен) и открывается сразу
+      svc.forTrack(t, px: 160).then((b) {
+        if (mounted && g == gen && !sharp && bytes == null && b != null) setState(() => bytes = b);
+      }).catchError((_) {});
+    }
+    if ((!sharp || widget.fullscreen) && svc.wants(t)) {
       if (!widget.fullscreen) {
         svc.want(t);
         waiting = t;
       }
       svc.forTrack(t, px: px, fullscreen: widget.fullscreen).then((b) {
         if (g == gen) _stopWaiting();
-        if (mounted && g == gen && b != null) setState(() => bytes = b);
+        if (mounted && g == gen && b != null) {
+          setState(() {
+            bytes = b;
+            sharp = true;
+          });
+        }
       }).catchError((_) {});
     }
   }

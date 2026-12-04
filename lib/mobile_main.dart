@@ -94,7 +94,7 @@ class MobileServices {
     final library = LibraryController(store, settings, accounts, drive,
         mobileReadOnlyIndex: true);
     await library.start();
-    final covers = CoverService(drive, library, store.sub('covers'), driveSlots: 8, deezerSlots: 4);
+    final covers = CoverService(drive, library, store.sub('covers'), driveSlots: 12, deezerSlots: 4);
     // Картинки из кэша на диске — сразу, до первого экрана
     unawaited(covers.warm(library.allTracks, limit: 300));
     final cache = AudioCache(store.sub('audio'), drive, library, settings);
