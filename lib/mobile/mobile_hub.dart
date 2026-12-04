@@ -550,6 +550,7 @@ class ArtistsPage extends StatelessWidget {
           final artists = s.library.artists;
           return ListView.builder(
             padding: const EdgeInsets.only(bottom: 24),
+            cacheExtent: kCoverLookahead,
             itemExtent: 72,
             itemCount: artists.length,
             itemBuilder: (_, i) {

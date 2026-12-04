@@ -116,6 +116,47 @@ void main() {
       expect(order, ['c', 'b']);
     });
 
+    test('the newest request gets the free slot: rows on screen beat rows scrolled past', () async {
+      final gate = LoadGate(1);
+      await gate.acquire('a');
+      final order = <String>[];
+      final b = gate.acquire('b').then((_) => order.add('b'));
+      final c = gate.acquire('c').then((_) => order.add('c'));
+      final d = gate.acquire('d').then((_) => order.add('d'));
+      for (final f in [d, c, b]) {
+        gate.release();
+        await f;
+      }
+      expect(order, ['d', 'c', 'b']);
+    });
+
+    test('a prioritized load beats newer requests', () async {
+      final gate = LoadGate(1);
+      await gate.acquire('a');
+      final order = <String>[];
+      final b = gate.acquire('b').then((_) => order.add('b'));
+      final c = gate.acquire('c').then((_) => order.add('c'));
+      gate.prioritize('b');
+      gate.release();
+      await b;
+      gate.release();
+      await c;
+      expect(order, ['b', 'c']);
+    });
+
+    test('a load nobody waits for any more leaves the queue without taking a slot', () async {
+      final gate = LoadGate(1);
+      await gate.acquire('a');
+      final b = gate.acquire('b');
+      expect(gate.drop('b'), isTrue);
+      await expectLater(b, throwsA(isA<CoverCancelled>()));
+      expect(gate.drop('b'), isFalse);
+      gate.release();
+      expect(gate.active, 0);
+      await gate.acquire('c').timeout(const Duration(seconds: 1));
+      expect(gate.active, 1);
+    });
+
     test('an urgent load does not wait for a free slot', () async {
       final gate = LoadGate(1);
       await gate.acquire('a');

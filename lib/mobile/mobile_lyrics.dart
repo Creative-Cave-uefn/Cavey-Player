@@ -11,6 +11,34 @@ import '../ui/theme.dart';
 /// Тексты песен в полноэкранном плеере: синхронные подсвечиваются по ходу трека
 /// (если у строки есть слова с таймингом — подсвечиваются слова, как в караоке),
 /// нажатие на строку перематывает к ней. Несинхронные показываются просто текстом.
+// Режим текста песни: Inter Display. Семейство задано явно — AnimatedDefaultTextStyle заменяет стиль темы целиком,
+// и без него строки уходили в системный шрифт, а текущая строка караоке — в Golos.
+// Пропорции из макета (50 / 28 / 24) ужаты под ширину телефона (~411 логических пикселей) коэффициентом 0,64.
+// letterSpacing в пикселях: доля em × размер.
+const lyricsLineStyle = TextStyle(
+  fontFamily: 'Inter Display',
+  fontSize: 32,
+  height: 1.3,
+  letterSpacing: -0.025 * 32,
+  fontWeight: FontWeight.w700,
+);
+const lyricsTitleStyle = TextStyle(
+  fontFamily: 'Inter Display',
+  fontSize: 18,
+  height: 1.2,
+  letterSpacing: -0.03 * 18,
+  fontWeight: FontWeight.w700,
+  color: Color(0xFFFFFFFF),
+);
+const lyricsSubtitleStyle = TextStyle(
+  fontFamily: 'Inter Display',
+  fontSize: 15,
+  height: 1.2,
+  letterSpacing: -0.025 * 15,
+  fontWeight: FontWeight.w600,
+  color: Color(0xB3FFFFFF), // 70 %
+);
+
 class LyricsView extends StatefulWidget {
   const LyricsView({super.key, required this.services, required this.track});
   final MobileServices services;
@@ -185,12 +213,8 @@ class _Line extends StatelessWidget {
         final active = synced && now == index;
         final past = synced && now > index;
         final dist = synced ? (now - index).abs() : 0;
-        final base = TextStyle(
-          fontSize: 30,
-          height: 1.18,
-          letterSpacing: -0.5,
-          fontWeight: FontWeight.w700,
-          color: !synced ? C.text : (active ? C.text : (past ? C.text.withValues(alpha: 0.32) : C.text.withValues(alpha: dist <= 2 ? 0.45 : 0.3))),
+        final base = lyricsLineStyle.copyWith(
+          color: !synced || active ? Colors.white : Colors.white.withValues(alpha: past ? 0.32 : (dist <= 2 ? 0.45 : 0.3)),
         );
         final words = line.words;
         Widget text;
@@ -207,8 +231,9 @@ class _Line extends StatelessWidget {
             child: Text(line.text),
           );
           // Как в макете: чем дальше строка от текущей, тем сильнее она размыта
-          if (synced && dist > 0 && dist <= 5) {
-            final sigma = const [0.0, 1.5, 2.5, 4.0, 6.0, 8.0][dist];
+          // Дальше пятой строки размытие остаётся максимальным, иначе дальние строки снова становились чёткими
+          if (synced && dist > 0) {
+            final sigma = const [0.0, 1.5, 2.5, 4.0, 6.0, 8.0][dist.clamp(0, 5)];
             text = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal), child: text);
           }
         }
@@ -223,7 +248,7 @@ class _Line extends StatelessWidget {
 
   /// Слова заливаются плавно по мере пения: спетые — белые, ещё не спетые — приглушённые
   static TextSpan _karaoke(String text, List<KWord> words, Duration pos, TextStyle base) {
-    final dim = C.text.withValues(alpha: 0.38);
+    final dim = Colors.white.withValues(alpha: 0.38);
     final spans = <InlineSpan>[];
     var at = 0;
     for (final w in words) {
@@ -232,7 +257,7 @@ class _Line extends StatelessWidget {
       if (from > at) spans.add(TextSpan(text: text.substring(at, from), style: base.copyWith(color: dim)));
       final span = (w.end - w.start).inMilliseconds;
       final k = pos <= w.start ? 0.0 : (pos >= w.end || span <= 0 ? 1.0 : (pos - w.start).inMilliseconds / span);
-      spans.add(TextSpan(text: text.substring(from, to), style: base.copyWith(color: Color.lerp(dim, C.text, k))));
+      spans.add(TextSpan(text: text.substring(from, to), style: base.copyWith(color: Color.lerp(dim, Colors.white, k))));
       at = to;
     }
     if (at < text.length) spans.add(TextSpan(text: text.substring(at), style: base.copyWith(color: dim)));

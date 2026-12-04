@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 import '../config.dart';
 import '../core/library.dart';
 import '../core/models.dart';
-import '../core/player.dart' show RepeatSetting;
+import '../core/player.dart' show PlayerController, RepeatSetting;
 import '../core/social.dart' show Member;
 import '../mobile_main.dart';
 import '../ui/theme.dart';
@@ -1255,6 +1255,9 @@ class AlbumCard extends StatelessWidget {
       });
 }
 
+/// Сколько пикселей списка за краем экрана строится заранее (около 20 строк), чтобы обложки успели скачаться
+const kCoverLookahead = 1500.0;
+
 class TrackList extends StatelessWidget {
   const TrackList({super.key, required this.services, required this.tracks, required this.onPlay, this.onToast});
   final MobileServices services;
@@ -1265,6 +1268,9 @@ class TrackList extends StatelessWidget {
   Widget build(BuildContext context) => tracks.isEmpty
       ? const Center(child: Text('Здесь пока пусто', style: TextStyle(color: C.muted)))
       : ListView.builder(
+          // Обложки строк ниже экрана начинают грузиться заранее: Диск отвечает около секунды на картинку,
+          // и с таким запасом при обычной прокрутке они появляются уже готовыми
+          cacheExtent: kCoverLookahead,
           itemCount: tracks.length,
           itemBuilder: (_, i) => TrackTile(services: services, track: tracks[i], index: i + 1, onTap: () => onPlay(tracks, i), onToast: onToast),
         );
@@ -1381,6 +1387,36 @@ class _TrackCoverState extends State<TrackCover> {
   Uint8List? bytes;
   int gen = 0;
   bool first = true;
+  int px = 0;
+  // Трек, картинку которого этот виджет ждёт: уйдёт с экрана — ещё не начатая загрузка отменится
+  Track? waiting;
+
+  void _stopWaiting() {
+    final w = waiting;
+    if (w != null) widget.services.covers.release(w);
+    waiting = null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.services.covers.addListener(_retry);
+  }
+
+  /// Сервис обложек сообщил, что можно пробовать снова (после сбоя сети или отменённой загрузки):
+  /// пустая обложка запрашивает картинку ещё раз, иначе она так и оставалась бы пустой
+  void _retry() {
+    if (!mounted || bytes != null || waiting != null) return;
+    if (!widget.services.covers.wants(widget.track)) return;
+    setState(load);
+  }
+
+  @override
+  void dispose() {
+    widget.services.covers.removeListener(_retry);
+    _stopWaiting();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -1401,13 +1437,19 @@ class _TrackCoverState extends State<TrackCover> {
     final svc = widget.services.covers;
     final t = widget.track;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final px = widget.fullscreen ? 1000 : (widget.size * dpr).round();
+    px = widget.fullscreen ? 1000 : (widget.size * dpr).round();
     final g = ++gen;
+    _stopWaiting();
     bytes = svc.peek(t, px: px);
     // На весь экран оригинал грузится дольше: пока он идёт, показываем уже готовую копию поменьше
     if (bytes == null && widget.fullscreen) bytes = svc.peek(t, px: 640) ?? svc.peek(t, px: 160);
     if ((bytes == null || widget.fullscreen) && svc.wants(t)) {
+      if (!widget.fullscreen) {
+        svc.want(t);
+        waiting = t;
+      }
       svc.forTrack(t, px: px, fullscreen: widget.fullscreen).then((b) {
+        if (g == gen) _stopWaiting();
         if (mounted && g == gen && b != null) setState(() => bytes = b);
       }).catchError((_) {});
     }
@@ -1424,6 +1466,9 @@ class _TrackCoverState extends State<TrackCover> {
         child: b != null
             ? Image.memory(b,
                 fit: BoxFit.cover,
+                // В списке декодируем сразу под размер ячейки: даже если пришла большая копия,
+                // телефон не раскладывает в память картинку на 3000 пикселей ради квадрата в 50
+                cacheWidth: widget.fullscreen || px <= 0 ? null : px,
                 gaplessPlayback: true,
                 filterQuality: widget.fullscreen ? FilterQuality.high : FilterQuality.low,
                 errorBuilder: (_, __, ___) => const _CoverPlaceholder())
@@ -1571,7 +1616,7 @@ class CollectionPage extends StatelessWidget {
             final al = _album;
             final ar = _artist;
             final fav = al != null ? lib.isFavAlbum(al) : (ar != null ? lib.isFavArtist(ar.key) : false);
-            return CustomScrollView(slivers: [
+            return CustomScrollView(cacheExtent: kCoverLookahead, slivers: [
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: heroH,
@@ -2457,9 +2502,10 @@ class _FullPlayerState extends State<FullPlayer> {
                             behavior: HitTestBehavior.opaque,
                             onTap: () => goMenu(t),
                             child: Column(key: _nameKey, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                              Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: lyricsTitleStyle),
                               const SizedBox(height: 2),
-                              Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 15)),
+                              Text(t.album.trim().isEmpty ? t.displayArtist : '${t.displayArtist} · ${t.album.trim()}',
+                                  maxLines: 1, overflow: TextOverflow.ellipsis, style: lyricsSubtitleStyle),
                             ]),
                           ),
                         ),
@@ -2552,19 +2598,14 @@ class _FullPlayerState extends State<FullPlayer> {
                                 size: 23, color: services.library.isLiked(t.id) ? C.accent : Colors.white)),
                       ]),
                       const SizedBox(height: 18),
-                      ValueListenableBuilder<Duration>(
-                        valueListenable: p.position,
-                        builder: (_, position, __) {
-                          final max = p.duration.inMilliseconds.toDouble();
-                          final value = max <= 0 ? 0.0 : position.inMilliseconds.toDouble().clamp(0.0, max).toDouble();
+                      _SeekArea(
+                        player: p,
+                        builder: (position, bar) {
                           final ms = t.durationMs ?? p.duration.inMilliseconds;
                           final kbps = ms > 0 && t.size > 0 ? (t.size * 8 / ms).round() : 0;
                           const small = TextStyle(color: Color(0xA6FFFFFF), fontSize: 12, fontWeight: FontWeight.w500, fontFeatures: [ui.FontFeature.tabularFigures()]);
                           return Column(children: [
-                            _FlatBar(
-                              value: max <= 0 ? 0 : value / max,
-                              onChanged: max <= 0 ? null : (v) => p.seek(Duration(milliseconds: (v * max).round())),
-                            ),
+                            bar,
                             const SizedBox(height: 8),
                             Stack(alignment: Alignment.center, children: [
                               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -2887,10 +2928,78 @@ class _RoundBtn extends StatelessWidget {
 }
 
 /// Плоский ползунок из макета: 6 px, без бегунка, белый на светлом фоне
+/// Полоса перемотки со временем. Пока палец ведёт по полосе, двигаются только полоса и время:
+/// перематываем один раз, когда палец отпустили. Раньше каждое движение пальца было отдельной
+/// перемоткой, а у трека с Диска это новый запрос (около секунды): плеер не успевал, полоса дёргалась
+class _SeekArea extends StatefulWidget {
+  const _SeekArea({required this.player, required this.builder});
+  final PlayerController player;
+  final Widget Function(Duration position, Widget bar) builder;
+  @override
+  State<_SeekArea> createState() => _SeekAreaState();
+}
+
+class _SeekAreaState extends State<_SeekArea> {
+  // Куда ведёт палец (0..1); после отпускания держим это место, пока плеер до него не дойдёт
+  double? drag;
+  Timer? hold;
+
+  @override
+  void dispose() {
+    hold?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.player;
+    return ValueListenableBuilder<Duration>(
+      valueListenable: p.position,
+      builder: (_, position, __) {
+        final max = p.duration.inMilliseconds.toDouble();
+        final d = drag;
+        if (d != null && hold != null && max > 0 && ((position.inMilliseconds - d * max).abs() < 1500)) {
+          // Плеер дошёл до нового места: дальше полоса снова идёт за ним
+          hold?.cancel();
+          hold = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && hold == null) setState(() => drag = null);
+          });
+        }
+        final shown = d != null && max > 0 ? Duration(milliseconds: (d * max).round()) : position;
+        final value = max <= 0 ? 0.0 : (shown.inMilliseconds / max).clamp(0.0, 1.0).toDouble();
+        final bar = _FlatBar(
+          value: value,
+          onChanged: max <= 0
+              ? null
+              : (v) {
+                  hold?.cancel();
+                  hold = null;
+                  setState(() => drag = v);
+                },
+          onChangeEnd: max <= 0
+              ? null
+              : (v) {
+                  setState(() => drag = v);
+                  unawaited(p.seek(Duration(milliseconds: (v * max).round())));
+                  // Плеер так и не доложил о новом месте — через 3 с всё равно показываем, где он
+                  hold = Timer(const Duration(seconds: 3), () {
+                    hold = null;
+                    if (mounted) setState(() => drag = null);
+                  });
+                },
+        );
+        return widget.builder(shown, bar);
+      },
+    );
+  }
+}
+
 class _FlatBar extends StatelessWidget {
-  const _FlatBar({required this.value, required this.onChanged});
+  const _FlatBar({required this.value, required this.onChanged, this.onChangeEnd});
   final double value;
   final ValueChanged<double>? onChanged;
+  final ValueChanged<double>? onChangeEnd;
   @override
   Widget build(BuildContext context) => SizedBox(
         height: 22,
@@ -2905,7 +3014,7 @@ class _FlatBar extends StatelessWidget {
             overlayShape: SliderComponentShape.noOverlay,
             trackShape: const RoundedRectSliderTrackShape(),
           ),
-          child: Slider(value: value.clamp(0.0, 1.0), onChanged: onChanged),
+          child: Slider(value: value.clamp(0.0, 1.0), onChanged: onChanged, onChangeEnd: onChangeEnd),
         ),
       );
 }

@@ -48,6 +48,17 @@ flutter:
     - assets/taskbar/play.ico
     - assets/taskbar/pause.ico
     - assets/taskbar/next.ico
+    # Шрифты внутри приложения (OFL): google_fonts берёт их отсюда и не ходит в сеть,
+    # поэтому вид одинаковый на ПК и телефоне с первого запуска и без интернета
+    - assets/fonts/
+  # Текст песни на телефоне: Inter Display (OFL, rsms/inter v4.1)
+  fonts:
+    - family: Inter Display
+      fonts:
+        - asset: assets/fonts/inter/InterDisplay-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/InterDisplay-Bold.ttf
+          weight: 700
   shaders:
     - shaders/aura.frag
     - shaders/mesh.frag

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 
 import 'core/audio_cache.dart';
@@ -31,6 +32,8 @@ import 'mobile/mobile_youtube_service.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  // Шрифты лежат в assets/fonts: без сети и без подмены системным шрифтом, если загрузка не удалась
+  GoogleFonts.config.allowRuntimeFetching = false;
   // Во весь экран: прозрачные системные панели, светлые значки
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(

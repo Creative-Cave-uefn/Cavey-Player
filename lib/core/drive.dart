@@ -151,9 +151,12 @@ class DriveApi {
     Uri uri, {
     Map<String, String>? headers,
     List<int>? body,
+    bool quick = false,
   }) async {
     final reading = method == 'GET';
-    final maxAttempts = reading ? 5 : 3;
+    // [quick] — картинки для списков: не держим слот загрузки минутами при сбое сети,
+    // повторную попытку позже сделает сам сервис обложек
+    final maxAttempts = quick ? 2 : (reading ? 5 : 3);
     var refreshToken = false;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       final token = await accounts.token(email, force: refreshToken);
@@ -164,8 +167,8 @@ class DriveApi {
       final http.Response res;
       try {
         res = await http.Response.fromStream(
-          await _http.send(req).timeout(const Duration(seconds: 30)),
-        ).timeout(const Duration(seconds: 60));
+          await _http.send(req).timeout(Duration(seconds: quick ? 15 : 30)),
+        ).timeout(Duration(seconds: quick ? 20 : 60));
       } catch (e) {
         if (reading && isRetryableReadFailure(e) && attempt + 1 < maxAttempts) {
           await Future<void>.delayed(retryDelay(attempt));
@@ -303,8 +306,8 @@ class DriveApi {
     throw const FormatException('Drive changes: too many pages; full rescan required');
   }
 
-  Future<Uint8List> readRange(String email, String id, int start, int endInclusive) async {
-    final res = await send(email, 'GET', mediaUrl(id), headers: {'Range': 'bytes=$start-$endInclusive'});
+  Future<Uint8List> readRange(String email, String id, int start, int endInclusive, {bool quick = false}) async {
+    final res = await send(email, 'GET', mediaUrl(id), headers: {'Range': 'bytes=$start-$endInclusive'}, quick: quick);
     return res.bodyBytes;
   }
 
@@ -413,8 +416,8 @@ class DriveApi {
     throw DriveException(503, 'Не удалось докачать файл: $lastError');
   }
 
-  Future<Uint8List> download(String email, String id) async {
-    final res = await send(email, 'GET', mediaUrl(id));
+  Future<Uint8List> download(String email, String id, {bool quick = false}) async {
+    final res = await send(email, 'GET', mediaUrl(id), quick: quick);
     return res.bodyBytes;
   }
 

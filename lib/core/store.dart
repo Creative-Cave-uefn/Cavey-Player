@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -7,6 +9,9 @@ import 'package:path_provider/path_provider.dart';
 class AppStore {
   final Directory dir;
   AppStore._(this.dir);
+
+  /// Хранилище в заданной папке (для тестов)
+  AppStore.at(this.dir);
 
   static Future<AppStore> open() async {
     final base = await getApplicationSupportDirectory();
@@ -27,7 +32,10 @@ class AppStore {
     final f = file(name);
     try {
       if (!await f.exists()) return null;
-      return jsonDecode(await f.readAsString());
+      final bytes = await f.readAsBytes();
+      // Кэш библиотеки весит мегабайты: разбираем его в фоне, иначе запуск замирает на доли секунды
+      if (bytes.length > 200000) return await Isolate.run(() => jsonDecode(utf8.decode(bytes)));
+      return jsonDecode(utf8.decode(bytes));
     } catch (_) {
       // Г6: файл повреждён — берём прошлую удачную копию вместо тихого сброса всего
       try {
@@ -42,22 +50,33 @@ class AppStore {
   /// и спотыкались друг о друга («файл занят другим процессом»)
   final Map<String, Future<void>> _writes = {};
 
-  Future<void> writeJson(String name, Object value) {
-    final text = jsonEncode(value); // снимок на момент вызова, а не на момент записи
+  Future<void> writeJson(String name, Object value) =>
+      _enqueue(name, utf8.encode(jsonEncode(value))); // снимок на момент вызова, а не на момент записи
+
+  /// Уже готовый JSON из кусков (строк и байтов): большой файл, скачанный как есть, не кодируем заново
+  Future<void> writeJsonParts(String name, List<Object> parts) {
+    final b = BytesBuilder(copy: false);
+    for (final p in parts) {
+      b.add(p is String ? utf8.encode(p) : p as List<int>);
+    }
+    return _enqueue(name, b.takeBytes());
+  }
+
+  Future<void> _enqueue(String name, List<int> bytes) {
     final prev = _writes[name] ?? Future<void>.value();
-    final next = prev.catchError((Object _) {}).then((_) => _write(name, text));
+    final next = prev.catchError((Object _) {}).then((_) => _write(name, bytes));
     _writes[name] = next;
     return next.whenComplete(() {
       if (identical(_writes[name], next)) _writes.remove(name);
     });
   }
 
-  Future<void> _write(String name, String text) async {
+  Future<void> _write(String name, List<int> bytes) async {
     final f = file(name);
     final tmp = File('${f.path}.tmp');
     for (var attempt = 0;; attempt++) {
       try {
-        await tmp.writeAsString(text, flush: true);
+        await tmp.writeAsBytes(bytes, flush: true);
         try {
           // Г6: прошлая версия остаётся рядом как .bak (если она читается)
           if (await f.exists()) {
