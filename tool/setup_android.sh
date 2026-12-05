@@ -141,6 +141,7 @@ cp tool/android/CaveyAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/
 cp tool/android/CaveyRuntimeDiagnostics.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyRuntimeDiagnostics.kt
 mkdir -p android/app/src/main/assets/cavey_diagnostics
 cp tool/android/runtime_diagnostics.py test/fixtures/a.mp3 test/fixtures/c.flac android/app/src/main/assets/cavey_diagnostics/
+python3 tool/build_diagnostic_python.py android/app/src/main/assets/cavey_diagnostics/dependencies.zip
 # Виджеты, значки уведомления: разметка и картинки
 for d in drawable layout xml values values-v31; do
   mkdir -p "android/app/src/main/res/$d"

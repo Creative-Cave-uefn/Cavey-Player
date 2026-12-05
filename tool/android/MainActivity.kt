@@ -524,7 +524,7 @@ class MainActivity : AudioServiceActivity() {
         // Use the same serialized worker as the existing Python runtime.
         // Never start diagnostics while a download or metadata lookup is running.
         MethodChannel(messenger, "cavey/runtime_diagnostics").setMethodCallHandler { call, result ->
-            if (call.method != "run") {
+            if (call.method != "run" && call.method != "runBackground") {
                 result.notImplemented()
             } else if (youtubeBusy) {
                 result.error("busy", "Python runtime is busy", null)
@@ -532,7 +532,7 @@ class MainActivity : AudioServiceActivity() {
                 youtubeBusy = true
                 youtubeExecutor.execute {
                     try {
-                        val report = CaveyRuntimeDiagnostics.run(applicationContext)
+                        val report = CaveyRuntimeDiagnostics.run(applicationContext, call.method == "runBackground")
                         runOnUiThread { youtubeBusy = false; result.success(report) }
                     } catch (e: Exception) {
                         runOnUiThread { youtubeBusy = false; result.error("diagnostics_failed", e.javaClass.simpleName, null) }

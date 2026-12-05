@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1+. Local Android runner setup, no Bash or Python.
+﻿# Windows PowerShell 5.1+. Local Android runner setup. Python 3 + pip required for diagnostic wheels.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
@@ -154,6 +154,10 @@ Copy-Item 'tool/android/CaveyRuntimeDiagnostics.kt' (Join-Path $src 'CaveyRuntim
 $diagnosticAssets = 'android/app/src/main/assets/cavey_diagnostics'
 New-Item -ItemType Directory -Path $diagnosticAssets -Force | Out-Null
 Copy-Item 'tool/android/runtime_diagnostics.py', 'test/fixtures/a.mp3', 'test/fixtures/c.flac' -Destination $diagnosticAssets -Force
+$pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+if ($null -eq $pythonCommand) { throw 'Python 3 with pip is required for diagnostic wheel packaging.' }
+& $pythonCommand.Source 'tool/build_diagnostic_python.py' (Join-Path $diagnosticAssets 'dependencies.zip')
+if ($LASTEXITCODE -ne 0) { throw 'Diagnostic wheel packaging failed' }
 # Виджеты, значки уведомления: разметка и картинки
 foreach ($d in @('drawable', 'layout', 'xml')) {
     $dest = "android/app/src/main/res/$d"
