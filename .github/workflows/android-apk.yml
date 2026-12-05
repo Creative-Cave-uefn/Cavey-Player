@@ -63,6 +63,14 @@ jobs:
       - name: Тесты
         run: flutter test --no-pub test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart test/mobile_ambient_pixels_test.dart test/mobile_sleep_timer_test.dart test/wrapped_test.dart test/mobile_library_filter_test.dart test/deezer_catalog_link_test.dart test/mobile_youtube_url_test.dart test/mobile_download_job_test.dart
 
+      # Host-only tests of portable Python audio processing. No Deezer
+      # network access, credentials, or protected audio implementation.
+      - name: Совместимость Python-аудио (offline)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cavey-audio-compat"
+          "$RUNNER_TEMP/cavey-audio-compat/bin/python" -m pip install --disable-pip-version-check mutagen==1.47.0
+          "$RUNNER_TEMP/cavey-audio-compat/bin/python" tool/test_audio_compat.py
+
       - name: Проверить секреты
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
@@ -126,6 +134,9 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               print(f"APK: {os.path.getsize(path)/1024**2:.1f} MiB; Dart ABIs: {', '.join(abis)}", file=out)
           PY
+
+      - name: Инвентаризация встроенного Python в APK
+        run: python3 tool/inspect_android_python.py dist/CaveyPlayer.apk >> "$GITHUB_STEP_SUMMARY"
 
       - name: Подпись APK (SHA-1 для Google Cloud)
         run: |
