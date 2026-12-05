@@ -12,6 +12,7 @@ import '../core/web_info.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
+import 'mobile_kit.dart';
 
 // ───────────────────────────── общее ─────────────────────────────
 
@@ -675,57 +676,185 @@ class NewReleasesPage extends StatefulWidget {
 }
 
 class _NewReleasesPageState extends State<NewReleasesPage> {
+  String _kind = 'all';
+
   @override
   void initState() {
     super.initState();
     unawaited(widget.services.web.loadReleases());
   }
 
+  bool _fits(NewRelease r) => switch (_kind) {
+        'albums' => r.album.type == 'album' || r.album.type == 'compile',
+        'singles' => r.album.type == 'single' || r.album.type == 'ep',
+        _ => true,
+      };
+
+  void _open(NewRelease r) => Navigator.of(context).push(
+      zoomableRoute<void>(WebAlbumPage(services: widget.services, albumId: r.album.id, title: r.album.title)));
+
   @override
   Widget build(BuildContext context) {
     final web = widget.services.web;
-    return SubPage(
-      services: widget.services,
-      title: 'Новинки',
-      child: AnimatedBuilder(
-        animation: web,
-        builder: (_, __) {
-          final list = web.releases;
-          return RefreshIndicator(
-            color: C.accent,
-            onRefresh: () => web.loadReleases(force: true),
-            child: ListView(children: [
-              if (web.loadingReleases)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    LinearProgressIndicator(
-                      minHeight: 3,
-                      color: C.accent,
-                      value: web.releasesTotal > 0 ? web.releasesDone / web.releasesTotal : null,
-                    ),
-                    const SizedBox(height: 6),
-                    Text('Проверяем исполнителей вашей библиотеки: ${web.releasesDone} из ${web.releasesTotal}',
-                        style: const TextStyle(color: C.muted, fontSize: 12)),
-                  ]),
+    return AnimatedBuilder(
+      animation: web,
+      builder: (_, __) {
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final list = web.releases.where(_fits).toList();
+        // Вышедшие — по дням, новые сверху; будущие — отдельным разделом «Скоро», ближайшие сверху
+        final soon = <NewRelease>[];
+        final byDay = <DateTime, List<NewRelease>>{};
+        for (final r in list) {
+          final d = r.album.released;
+          if (d == null) continue;
+          final day = DateTime(d.year, d.month, d.day);
+          if (day.isAfter(today)) {
+            soon.add(r);
+          } else {
+            byDay.putIfAbsent(day, () => []).add(r);
+          }
+        }
+        soon.sort((a, b) => a.album.date.compareTo(b.album.date));
+        final days = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
+        final empty = list.isEmpty && !web.loadingReleases && web.releasesError == null;
+        return KitPage(
+          services: widget.services,
+          title: 'Новинки',
+          subtitle: 'Свежие релизы исполнителей из вашей медиатеки',
+          onRefresh: () => web.loadReleases(force: true),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: KitSegmented<String>(
+                  values: const ['all', 'albums', 'singles'],
+                  labels: const ['Все', 'Альбомы', 'Синглы и EP'],
+                  value: _kind,
+                  onChanged: (v) => setState(() => _kind = v),
                 ),
-              if (web.releasesError != null)
-                Padding(padding: const EdgeInsets.all(20), child: Text(web.releasesError!, style: const TextStyle(color: C.danger))),
-              if (list.isEmpty && !web.loadingReleases && web.releasesError == null)
-                const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('Новых релизов пока нет', style: TextStyle(color: C.muted)))),
-              for (final r in list)
-                ListTile(
-                  leading: NetImage(url: r.album.cover, size: 56, radius: 10),
-                  title: Text(r.album.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${r.album.artist} · ${r.album.typeLabel} · ${r.album.date}',
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13)),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => WebAlbumPage(services: widget.services, albumId: r.album.id, title: r.album.title))),
+              ),
+            ),
+            if (web.loadingReleases)
+              SliverToBoxAdapter(
+                child: KitProgress(
+                  text: 'Проверяем исполнителей: ${web.releasesDone} из ${web.releasesTotal}',
+                  value: web.releasesTotal > 0 ? web.releasesDone / web.releasesTotal : null,
                 ),
-              const SizedBox(height: 16),
+              ),
+            if (web.releasesError != null)
+              SliverToBoxAdapter(
+                child: KitEmpty(
+                  icon: Icons.cloud_off_rounded,
+                  title: 'Не удалось проверить новинки',
+                  text: web.releasesError,
+                  action: 'Повторить',
+                  onAction: () => web.loadReleases(force: true),
+                ),
+              ),
+            if (empty)
+              SliverToBoxAdapter(
+                child: KitEmpty(
+                  icon: Icons.new_releases_outlined,
+                  title: _kind == 'all' ? 'Новых релизов пока нет' : 'Таких релизов пока нет',
+                  text: 'Здесь появятся альбомы и синглы исполнителей, которые есть у вас в медиатеке',
+                ),
+              ),
+            if (soon.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: KitSection('Скоро')),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 214,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: soon.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (_, i) => _ReleaseCard(release: soon[i], onTap: () => _open(soon[i])),
+                  ),
+                ),
+              ),
+            ],
+            for (final day in days) ...[
+              SliverToBoxAdapter(child: KitSection(dayTitle(day))),
+              SliverList.builder(
+                itemCount: byDay[day]!.length,
+                itemBuilder: (_, i) => _ReleaseRow(release: byDay[day]![i], onTap: () => _open(byDay[day]![i])),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Релиз в списке дня: обложка, название, исполнитель и тип
+class _ReleaseRow extends StatelessWidget {
+  const _ReleaseRow({required this.release, required this.onTap});
+  final NewRelease release;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = release.album;
+    return KitPress(
+      onTap: onTap,
+      scale: 0.98,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 6, 16, 6),
+        child: Row(children: [
+          NetImage(url: a.cover, size: 64, radius: 8),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(a.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, color: C.accent)),
+              const SizedBox(height: 2),
+              Text(a.tracks > 1 ? '${a.typeLabel} · ${a.tracks} ${plural(a.tracks, 'трек', 'трека', 'треков')}' : a.typeLabel,
+                  style: const TextStyle(fontSize: 12.5, color: C.muted)),
             ]),
-          );
-        },
+          ),
+          const Icon(Icons.chevron_right_rounded, color: C.faint),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Будущий релиз: карточка с датой выхода
+class _ReleaseCard extends StatelessWidget {
+  const _ReleaseCard({required this.release, required this.onTap});
+  final NewRelease release;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = release.album;
+    final d = a.released;
+    return KitPress(
+      onTap: onTap,
+      child: SizedBox(
+        width: 148,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Stack(children: [
+            NetImage(url: a.cover, size: 148, radius: 10),
+            if (d != null)
+              Positioned(
+                left: 8,
+                top: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(color: const Color(0xE60D0D13), borderRadius: BorderRadius.circular(8)),
+                  child: Text('${d.day} ${kMonthsGenitive[d.month - 1]}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: C.accent)),
+                ),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+          Text(a.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted)),
+        ]),
       ),
     );
   }

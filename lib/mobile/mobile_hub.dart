@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
+import 'mobile_kit.dart';
 import 'mobile_pages.dart';
 import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
@@ -22,6 +23,304 @@ void openPage(BuildContext context, Widget page) => Navigator.of(context).push(z
 
 void openTracksPage(BuildContext context, MobileServices s, String title, List<Track> tracks, {Track? cover, String? coverFile}) =>
     openPage(context, CollectionPage(services: s, title: title, tracks: tracks, cover: cover, coverFile: coverFile));
+
+/// Страница плейлиста: живая (правки видны сразу), с мозаикой, «Изменить» и «Добавить треки»
+void openPlaylist(BuildContext context, MobileServices s, Playlist p) {
+  final tracks = s.library.playlistTracks(p.id);
+  final art = playlistArt(s.library, p, tracks);
+  openPage(context, CollectionPage(services: s, title: p.name, tracks: tracks, cover: art.track, coverFile: art.file, playlistId: p.id));
+}
+
+/// Правка плейлиста: название, порядок, удаление треков и самого плейлиста
+Future<void> showPlaylistEditor(BuildContext context, MobileServices s, String id) =>
+    Navigator.of(context).push(zoomableRoute<void>(PlaylistEditor(services: s, id: id), sheet: true));
+
+/// Добавление треков из медиатеки с поиском
+Future<void> showAddTracks(BuildContext context, MobileServices s, String id) =>
+    Navigator.of(context).push(zoomableRoute<void>(AddTracksSheet(services: s, id: id), sheet: true));
+
+/// Шапка листа: «Отмена» / заголовок / «Готово»
+class _SheetBar extends StatelessWidget {
+  const _SheetBar({required this.title, this.onDone, this.done = 'Готово'});
+  final String title;
+  final VoidCallback? onDone;
+  final String done;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 56,
+        child: Row(children: [
+          const SizedBox(width: 6),
+          TextButton(onPressed: () => Navigator.of(context).maybePop(), child: Text('Отмена', style: TextStyle(color: C.accent, fontSize: 16))),
+          Expanded(child: Center(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(17)))),
+          TextButton(
+            onPressed: onDone ?? () => Navigator.of(context).maybePop(),
+            child: Text(done, style: TextStyle(color: C.accent, fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 6),
+        ]),
+      );
+}
+
+class PlaylistEditor extends StatefulWidget {
+  const PlaylistEditor({super.key, required this.services, required this.id});
+  final MobileServices services;
+  final String id;
+  @override
+  State<PlaylistEditor> createState() => _PlaylistEditorState();
+}
+
+class _PlaylistEditorState extends State<PlaylistEditor> {
+  late final TextEditingController _name = TextEditingController(text: widget.services.library.playlist(widget.id)?.name ?? '');
+  // Порядок и удаления копим здесь и отдаём библиотеке по «Готово»: «Отмена» ничего не меняет
+  late List<Track> _items = widget.services.library.playlistTracks(widget.id);
+  final Set<String> _removed = {};
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final lib = widget.services.library;
+    final p = lib.playlist(widget.id);
+    if (p == null) return;
+    final name = _name.text.trim();
+    if (name.isNotEmpty && name != p.name) lib.renamePlaylist(p.id, name);
+    for (final r in _removed) {
+      lib.removeFromPlaylist(p.id, r);
+    }
+    // Перестановки: идём по новому порядку и ставим каждый трек за предыдущим, если он стоит не там
+    final before = [for (final t in lib.playlistTracks(p.id)) t.id];
+    final want = [for (final t in _items) t.id];
+    if (before.join('|') != want.join('|')) {
+      String? after;
+      for (final tid in want) {
+        lib.movePlaylistItem(p.id, tid, after);
+        after = tid;
+      }
+    }
+    HapticFeedback.lightImpact();
+    Navigator.of(context).maybePop();
+  }
+
+  Future<void> _delete() async {
+    final lib = widget.services.library;
+    final p = lib.playlist(widget.id);
+    if (p == null) return;
+    if (!await confirm(context, 'Удалить плейлист?', '«${p.name}» пропадёт у всех, кто его видит. Сами треки останутся в медиатеке.')) return;
+    lib.deletePlaylist(p.id);
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    nav.pop();
+    // Страница плейлиста под листом больше не нужна
+    if (nav.canPop()) nav.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.services;
+    final p = s.library.playlist(widget.id);
+    final mine = p != null && (p.by.isEmpty || p.by == s.library.me);
+    return Material(
+      color: C.panel,
+      child: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          _SheetBar(title: 'Плейлист', onDone: _save),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Row(children: [
+              if (p != null) PlaylistArt(services: s, playlist: p, size: 72, radius: 10, tracks: _items),
+              const SizedBox(width: 14),
+              Expanded(
+                child: TextField(
+                  controller: _name,
+                  maxLength: 60,
+                  style: display(20),
+                  decoration: const InputDecoration(hintText: 'Название', counterText: '', border: InputBorder.none),
+                ),
+              ),
+            ]),
+          ),
+          if (p != null)
+            KitGroup(children: [
+              KitToggleRow(
+                leading: const KitIconTile(Icons.public_rounded, color: Color(0xFF2E9E6A)),
+                title: 'Виден всем в библиотеке',
+                value: s.library.isPlaylistPublic(p.id),
+                onChanged: (on) => setState(() => s.library.setPlaylistPublic(p.id, on)),
+              ),
+            ]),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _items.isEmpty
+                ? const KitEmpty(icon: Icons.queue_music_rounded, title: 'Треков нет')
+                : ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    padding: const EdgeInsets.only(bottom: 20),
+                    itemCount: _items.length,
+                    onReorder: (from, to) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        final t = _items.removeAt(from);
+                        _items.insert(to > from ? to - 1 : to, t);
+                      });
+                    },
+                    proxyDecorator: (child, _, __) => Material(color: const Color(0xFF2A2A34), elevation: 8, child: child),
+                    footer: mine
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 20),
+                            child: KitGroup(children: [KitRow(title: 'Удалить плейлист', danger: true, onTap: _delete, chevron: false)]),
+                          )
+                        : null,
+                    itemBuilder: (_, i) {
+                      final t = _items[i];
+                      return Padding(
+                        key: ValueKey(t.id),
+                        padding: const EdgeInsets.fromLTRB(6, 2, 8, 2),
+                        child: Row(children: [
+                          IconButton(
+                            tooltip: 'Убрать',
+                            icon: const Icon(Icons.remove_circle_rounded, color: C.danger),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              setState(() {
+                                _removed.add(t.id);
+                                _items = [..._items]..removeAt(i);
+                              });
+                            },
+                          ),
+                          TrackCover(services: s, track: t, size: 42, radius: 6),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                              Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted)),
+                            ]),
+                          ),
+                          ReorderableDragStartListener(
+                            index: i,
+                            child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.drag_handle_rounded, color: C.faint)),
+                          ),
+                        ]),
+                      );
+                    },
+                  ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class AddTracksSheet extends StatefulWidget {
+  const AddTracksSheet({super.key, required this.services, required this.id});
+  final MobileServices services;
+  final String id;
+  @override
+  State<AddTracksSheet> createState() => _AddTracksSheetState();
+}
+
+class _AddTracksSheetState extends State<AddTracksSheet> {
+  final _q = TextEditingController();
+  final Set<String> _picked = {};
+  String _query = '';
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  void _done() {
+    if (_picked.isNotEmpty) {
+      widget.services.library.addToPlaylist(widget.id, _picked.toList());
+      HapticFeedback.lightImpact();
+    }
+    Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.services;
+    final lib = s.library;
+    final inList = {for (final t in lib.playlistTracks(widget.id)) t.id};
+    final q = _query.trim().toLowerCase();
+    final all = lib.allTracks;
+    final found = q.isEmpty
+        ? all
+        : all.where((t) => t.title.toLowerCase().contains(q) || t.displayArtist.toLowerCase().contains(q) || t.album.toLowerCase().contains(q)).toList();
+    return Material(
+      color: C.panel,
+      child: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          _SheetBar(title: 'Добавить треки', done: _picked.isEmpty ? 'Готово' : 'Добавить ${_picked.length}', onDone: _done),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: TextField(
+              controller: _q,
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: 'Название, исполнитель или альбом',
+                prefixIcon: const Icon(Icons.search_rounded, color: C.muted),
+                filled: true,
+                fillColor: const Color(0x3D767680),
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
+          Expanded(
+            child: found.isEmpty
+                ? const KitEmpty(icon: Icons.search_off_rounded, title: 'Ничего не нашлось')
+                : ListView.builder(
+                    cacheExtent: kCoverLookahead,
+                    itemCount: found.length,
+                    itemBuilder: (_, i) {
+                      final t = found[i];
+                      final already = inList.contains(t.id);
+                      final on = _picked.contains(t.id);
+                      return InkWell(
+                        onTap: already
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                setState(() => on ? _picked.remove(t.id) : _picked.add(t.id));
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+                          child: Row(children: [
+                            TrackCover(services: s, track: t, size: 44, radius: 6),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: already ? C.faint : C.text)),
+                                Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted)),
+                              ]),
+                            ),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 160),
+                              transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                              child: Icon(
+                                already ? Icons.check_rounded : (on ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded),
+                                key: ValueKey('$already$on'),
+                                color: already ? C.faint : (on ? C.accent : C.muted),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
 
 /// Альбомы, которые недавно слушал я: по дням, самые свежие первыми
 List<Album> recentlyPlayedAlbums(MobileServices s, {int limit = 12}) {
@@ -291,11 +590,11 @@ class HomeTab extends StatelessWidget {
         title: p.name,
         leading: art.track == null
             ? _iconSquare(Icons.queue_music_rounded, const Color(0x1FFFFFFF), C.muted)
-            : TrackCover(services: s, track: art.track!, file: art.file, size: 56, radius: 0),
+            : PlaylistArt(services: s, playlist: p, tracks: tracks, size: 56, radius: 0),
         coverTrack: art.track,
         coverFile: art.file,
         services: s,
-        onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track, coverFile: art.file),
+        onTap: () => openPlaylist(context, s, p),
         onLongPress: () => playTracks(context, s, tracks, 0),
       ));
     }
@@ -668,11 +967,11 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
               height: 52,
               decoration: BoxDecoration(color: const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(9)),
               child: const Icon(Icons.queue_music_rounded, color: Color(0x99FFFFFF)))
-          : TrackCover(services: s, track: art.track!, file: art.file, size: 52, radius: 9),
+          : PlaylistArt(services: s, playlist: p, tracks: tracks, size: 52, radius: 9),
       title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text('${_songs(tracks.length)} · $owner', style: const TextStyle(fontSize: 13, color: C.muted)),
       trailing: const Icon(Icons.chevron_right_rounded, color: Color(0x80FFFFFF)),
-      onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track, coverFile: art.file),
+      onTap: () => openPlaylist(context, s, p),
     );
   }
 }

@@ -21,6 +21,7 @@ import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_ambient.dart';
 import 'mobile_hub.dart';
+import 'mobile_kit.dart';
 import 'mobile_lyrics.dart';
 import 'mobile_media.dart';
 import 'mobile_pages.dart';
@@ -816,8 +817,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     final tracks = p.items.map((id) => lib.data.tracks[id]).whereType<Track>().toList();
     final owner = p.by == me ? 'мой' : lib.firstNameOf(p.by);
     final art = playlistArt(lib, p, tracks);
-    return InkWell(
-      onTap: () => openTracks(p.name, tracks, cover: art.track, coverFile: art.file),
+    return Builder(builder: (row) => InkWell(
+      onTapDown: (_) => markZoom(row, radius: 9, cover: 50, inset: const Offset(0, 6), track: art.track, file: art.file, services: s),
+      onTap: () => openPlaylist(context, s, p),
       child: Container(
         height: 62,
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x12FFFFFF)))),
@@ -828,7 +830,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
                   height: 50,
                   decoration: BoxDecoration(color: const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(9)),
                   child: const Icon(Icons.queue_music_rounded, color: Color(0x99FFFFFF)))
-              : TrackCover(services: s, track: tracks.first, size: 50, radius: 9),
+              : PlaylistArt(services: s, playlist: p, tracks: tracks, size: 50, radius: 9),
           const SizedBox(width: 12),
           Expanded(
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -840,7 +842,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
           const Icon(Icons.chevron_right_rounded, size: 22, color: Color(0x80FFFFFF)),
         ]),
       ),
-    );
+    ));
   }
 
   /// «Коллекции»: любимое, скачанное и плейлисты
@@ -1759,7 +1761,7 @@ class _TrackCoverState extends State<TrackCover> {
 
 /// Обложка на всю ширину: снизу растворяется в фон, как в Apple Music
 class FadeCover extends StatelessWidget {
-  const FadeCover({super.key, required this.services, required this.track, required this.width, required this.height, this.file, this.fade});
+  const FadeCover({super.key, required this.services, required this.track, required this.width, required this.height, this.file, this.fade, this.image});
   final MobileServices services;
   final Track track;
   final String? file;
@@ -1769,6 +1771,9 @@ class FadeCover extends StatelessWidget {
   /// Сила растворения низа (1 — полное). При закрытии страницы в плитку оно гаснет сразу,
   /// чтобы обложка садилась на место чистой, без куска градиента
   final Animation<double>? fade;
+
+  /// Своя картинка вместо обложки трека (мозаика плейлиста), размером side × side
+  final Widget? image;
 
   @override
   Widget build(BuildContext context) {
@@ -1780,7 +1785,7 @@ class FadeCover extends StatelessWidget {
         minHeight: 0,
         maxWidth: side,
         maxHeight: side,
-        child: TrackCover(services: services, track: track, file: file, size: side, radius: 0, fullscreen: true, animate: true),
+        child: image ?? TrackCover(services: services, track: track, file: file, size: side, radius: 0, fullscreen: true, animate: true),
       ),
     );
     Widget masked(double f) => f <= 0.001
@@ -1853,11 +1858,15 @@ class DownloadButton extends StatelessWidget {
 // ───────────────────────────── страница альбома / списка ─────────────────────────────
 
 class CollectionPage extends StatelessWidget {
-  const CollectionPage({super.key, required this.services, required this.title, required this.tracks, this.cover, this.coverFile});
+  const CollectionPage({super.key, required this.services, required this.title, required this.tracks, this.cover, this.coverFile, this.playlistId});
   final MobileServices services;
   final String title;
   final List<Track> tracks;
   final Track? cover;
+
+  /// Страница плейлиста: треки, название и обложка берутся из библиотеки и обновляются после правок,
+  /// обложка — мозаика, есть «Изменить» и «Добавить треки»
+  final String? playlistId;
 
   /// Своя картинка плейлиста (из папки covers на Диске) — вместо обложки первого трека
   final String? coverFile;
@@ -1888,8 +1897,27 @@ class CollectionPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final id = playlistId;
+    if (id == null) return _body(context, null);
+    final lib = services.library;
+    return AnimatedBuilder(
+      animation: lib,
+      builder: (context, _) {
+        final p = lib.playlist(id);
+        if (p == null) return _body(context, null);
+        final list = lib.playlistTracks(id);
+        final art = playlistArt(lib, p, list);
+        return CollectionPage(services: services, title: p.name, tracks: list, cover: art.track, coverFile: art.file, playlistId: id)._body(context, p);
+      },
+    );
+  }
+
+  Widget _body(BuildContext context, Playlist? pl) {
     final lib = services.library;
     final c = cover ?? (tracks.isEmpty ? null : tracks.first);
+    final canEdit = pl != null && (pl.by.isEmpty || pl.by == lib.me);
+    // Плейлист без своей картинки — мозаика, та же, что на плитке
+    final mosaic = pl != null && coverFile == null && PlaylistArt.mosaicOf(lib, tracks).isNotEmpty;
     final width = MediaQuery.sizeOf(context).width;
     final top = MediaQuery.paddingOf(context).top;
     // Во всю ширину: обложка 1,13 ширины, нижняя часть растворяется, название лежит на переходе.
@@ -1931,7 +1959,7 @@ class CollectionPage extends StatelessWidget {
           builder: (context, _) {
             final al = _album;
             final ar = _artist;
-            final fav = al != null ? lib.isFavAlbum(al) : (ar != null ? lib.isFavArtist(ar.key) : false);
+            final fav = pl != null ? lib.isFavPlaylist(pl.id) : (al != null ? lib.isFavAlbum(al) : (ar != null ? lib.isFavArtist(ar.key) : false));
             return CustomScrollView(cacheExtent: kCoverLookahead, slivers: [
               SliverToBoxAdapter(
                 // Шапка идёт столбцом: длинное название в две строки сдвигает кнопки вниз, а не наезжает на них
@@ -1940,7 +1968,7 @@ class CollectionPage extends StatelessWidget {
                   height: titleTop,
                   child: Stack(clipBehavior: Clip.none, children: [
                     if (c != null && spot.wide)
-                      Positioned(top: 0, left: 0, right: 0, height: coverH, child: FadeCover(services: services, track: c, file: coverFile, width: width, height: coverH, fade: fadeIn)),
+                      Positioned(top: 0, left: 0, right: 0, height: coverH, child: FadeCover(services: services, track: c, file: coverFile, width: width, height: coverH, fade: fadeIn, image: mosaic ? PlaylistArt(services: services, playlist: pl!, tracks: tracks, size: coverH, radius: 0) : null)),
                     if (c != null && !spot.wide)
                       Positioned.fromRect(
                         rect: spot.rect,
@@ -1949,7 +1977,9 @@ class CollectionPage extends StatelessWidget {
                             borderRadius: BorderRadius.circular(spot.radius),
                             boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 40, offset: Offset(0, 18))],
                           ),
-                          child: TrackCover(services: services, track: c, file: coverFile, size: spot.rect.width, radius: spot.radius, fullscreen: true, animate: true),
+                          child: mosaic
+                              ? PlaylistArt(services: services, playlist: pl!, tracks: tracks, size: spot.rect.width, radius: spot.radius)
+                              : TrackCover(services: services, track: c, file: coverFile, size: spot.rect.width, radius: spot.radius, fullscreen: true, animate: true),
                         ),
                       ),
                     Positioned(
@@ -2025,19 +2055,21 @@ class CollectionPage extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: Row(children: [
-                            Expanded(child: _PillAction(icon: Icons.play_arrow_rounded, label: 'Слушать', onTap: tracks.isEmpty ? null : () => play(context))),
+                            Expanded(child: KitPillButton(icon: Icons.play_arrow_rounded, label: 'Слушать', onTap: tracks.isEmpty ? null : () => play(context))),
                             const SizedBox(width: 10),
-                            Expanded(child: _PillAction(icon: Icons.shuffle_rounded, label: 'Перемешать', onTap: tracks.isEmpty ? null : () => play(context, shuffle: true))),
+                            Expanded(child: KitPillButton(icon: Icons.shuffle_rounded, label: 'Перемешать', onTap: tracks.isEmpty ? null : () => play(context, shuffle: true))),
                             const SizedBox(width: 10),
                             _CircleBtn(
                               tooltip: 'В любимое',
                               icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                               color: fav ? C.accent : C.text,
-                              onTap: al == null && ar == null
+                              onTap: al == null && ar == null && pl == null
                                   ? null
                                   : () {
                                       HapticFeedback.lightImpact();
-                                      if (al != null) {
+                                      if (pl != null) {
+                                        lib.toggleFavPlaylist(pl.id);
+                                      } else if (al != null) {
                                         lib.toggleFavAlbum(al);
                                       } else {
                                         lib.toggleFavArtist(ar!.key);
@@ -2047,9 +2079,31 @@ class CollectionPage extends StatelessWidget {
                           ]),
                         ),
                       ),
+                    if (canEdit)
+                      FadeTransition(
+                        opacity: chrome,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                          child: Row(children: [
+                            Expanded(child: KitPillButton(icon: Icons.edit_rounded, label: 'Изменить', height: 40, onTap: () => showPlaylistEditor(context, services, pl!.id))),
+                            const SizedBox(width: 10),
+                            Expanded(child: KitPillButton(icon: Icons.add_rounded, label: 'Добавить треки', height: 40, onTap: () => showAddTracks(context, services, pl!.id))),
+                          ]),
+                        ),
+                      ),
                     const SizedBox(height: 12),
                   ]),
               ),
+              if (pl != null && tracks.isEmpty)
+                SliverToBoxAdapter(
+                  child: KitEmpty(
+                    icon: Icons.queue_music_rounded,
+                    title: 'В плейлисте пока пусто',
+                    text: 'Добавьте треки из медиатеки',
+                    action: canEdit ? 'Добавить треки' : null,
+                    onAction: canEdit ? () => showAddTracks(context, services, pl.id) : null,
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: Container(margin: const EdgeInsets.symmetric(horizontal: 18), height: 1, color: const Color(0x1AFFFFFF)),
               ),
@@ -2110,32 +2164,6 @@ class CollectionPage extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Кнопка-пилюля альбома: серая подложка, жёлтые значок и текст
-class _PillAction extends StatelessWidget {
-  const _PillAction({required this.icon, required this.label, required this.onTap});
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => Material(
-        color: const Color(0x3D767680),
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: SizedBox(
-            height: 48,
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(icon, size: 22, color: onTap == null ? C.faint : C.accent),
-              const SizedBox(width: 8),
-              Text(label, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: onTap == null ? C.faint : C.accent)),
-            ]),
-          ),
-        ),
-      );
 }
 
 class _CircleBtn extends StatelessWidget {

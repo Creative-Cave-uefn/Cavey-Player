@@ -13,6 +13,7 @@ import '../core/social.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
+import 'mobile_kit.dart';
 import 'mobile_pages.dart';
 import 'mobile_system.dart';
 
@@ -396,7 +397,7 @@ class FeedRow extends StatelessWidget {
               builder: (_) {
                 final tr = lib.playlistTracks(p.id);
                 final art = playlistArt(lib, p, tr);
-                return CollectionPage(services: services, title: p.name, tracks: tr, cover: art.track, coverFile: art.file);
+                return CollectionPage(services: services, title: p.name, tracks: tr, cover: art.track, coverFile: art.file, playlistId: p.id);
               }));
         }
       case 'like':
@@ -463,8 +464,8 @@ class UserPage extends StatelessWidget {
   final String email;
   final VoidCallback? onSettings;
 
-  void openList(BuildContext context, String title, List<Track> tracks, {Track? cover, String? coverFile}) =>
-      Navigator.of(context).push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover, coverFile: coverFile)));
+  void openList(BuildContext context, String title, List<Track> tracks, {Track? cover, String? coverFile, String? playlistId}) => Navigator.of(context)
+      .push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover, coverFile: coverFile, playlistId: playlistId)));
 
   Future<void> editNick(BuildContext context) async {
     final lib = services.library;
@@ -561,6 +562,7 @@ class UserPage extends StatelessWidget {
               ]),
             ),
             if (hasStats) ListenStats(services: s, email: email),
+            if (mine) PrivacyGroup(services: s),
             if (nothing)
               const Padding(
                 padding: EdgeInsets.fromLTRB(24, 30, 24, 10),
@@ -593,7 +595,8 @@ class UserPage extends StatelessWidget {
                       file: art.file,
                       title: p.name,
                       subtitle: countTracks(p.items.length),
-                      onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file),
+                      playlist: p,
+                      onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file, playlistId: p.id),
                     );
                   },
                 ),
@@ -616,7 +619,8 @@ class UserPage extends StatelessWidget {
                           file: art.file,
                           title: p.name,
                           subtitle: 'Плейлист · ${lib.firstNameOf(p.by)}',
-                          onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file));
+                          playlist: p,
+                          onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file, playlistId: p.id));
                     }(),
                   for (final a in favs.artists)
                     _Tile(services: s, cover: a.coverTrack, title: a.name, subtitle: 'Исполнитель', round: true, onTap: () => openList(context, a.name, a.tracks)),
@@ -637,9 +641,12 @@ class UserPage extends StatelessWidget {
 
 class _Tile extends StatelessWidget {
   const _Tile(
-      {required this.services, required this.cover, required this.title, required this.subtitle, required this.onTap, this.round = false, this.file});
+      {required this.services, required this.cover, required this.title, required this.subtitle, required this.onTap, this.round = false, this.file, this.playlist});
   final MobileServices services;
   final Track? cover;
+
+  /// Плитка плейлиста: та же обложка, что на его странице (мозаика)
+  final Playlist? playlist;
   final String? file;
   final String title;
   final String subtitle;
@@ -662,7 +669,9 @@ class _Tile extends StatelessWidget {
                       height: 130,
                       decoration: BoxDecoration(color: C.raised, borderRadius: BorderRadius.circular(round ? 65 : 14)),
                       child: const Icon(Icons.queue_music_rounded, color: C.faint, size: 38))
-                  : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14, animate: true),
+                  : playlist != null
+                      ? PlaylistArt(services: services, playlist: playlist!, size: 130, radius: 14)
+                      : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14, animate: true),
               const SizedBox(height: 8),
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
@@ -787,86 +796,97 @@ class _BannerState extends State<_Banner> {
 }
 
 /// Статистика прослушивания: плашки и столбики по дням за 30 дней
-class ListenStats extends StatelessWidget {
+/// Статистика прослушиваний v2: неделя или месяц, три цифры и столбики по дням
+class ListenStats extends StatefulWidget {
   const ListenStats({super.key, required this.services, required this.email});
   final MobileServices services;
   final String email;
 
   @override
+  State<ListenStats> createState() => _ListenStatsState();
+}
+
+class _ListenStatsState extends State<ListenStats> {
+  int _days = 7;
+
+  @override
   Widget build(BuildContext context) {
-    final s = services.social;
+    final s = widget.services.social;
+    final email = widget.email;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final total = s.listened(email);
-    final week = s.listened(email, since: today.subtract(const Duration(days: 6)));
-    final month = s.listened(email, since: today.subtract(const Duration(days: 29)));
-    final days = s.listenedByDay(email);
-    final top = s.topArtist(email);
-    final peak = days.fold<int>(0, (a, d) => math.max(a, d.$2.inMinutes));
-
-    Widget tile(String label, String value) => Glass(
-          radius: 14,
-          color: C.surface,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(20)),
-              const SizedBox(height: 2),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-            ]),
-          ),
-        );
-
+    final since = today.subtract(Duration(days: _days - 1));
+    final time = s.listened(email, since: since);
+    final days = s.listenedByDay(email, days: _days);
+    final top = s.topArtist(email, days: _days);
+    // Сколько разных треков звучало за период
+    final from = since.toIso8601String().substring(0, 10);
+    final ids = <String>{};
+    s.members[email]?.time.forEach((day, tracks) {
+      if (day.compareTo(from) >= 0) ids.addAll(tracks.keys);
+    });
+    final week = _days == 7;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const SectionTitle('Статистика'),
+      const KitSection('Статистика'),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Column(children: [
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          KitSegmented<int>(values: const [7, 30], labels: const ['Неделя', 'Месяц'], value: _days, onChanged: (v) => setState(() => _days = v)),
+          const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: tile('наслушано всего', formatListened(total))),
+            Expanded(child: KitStat(value: formatListened(time), label: week ? 'за 7 дней' : 'за 30 дней', accent: true)),
             const SizedBox(width: 10),
-            Expanded(child: tile('за неделю', formatListened(week))),
+            Expanded(child: KitStat(value: '${ids.length}', label: plural(ids.length, 'трек', 'трека', 'треков'))),
           ]),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(child: tile('за месяц', formatListened(month))),
-            const SizedBox(width: 10),
-            Expanded(child: tile('любимый исполнитель месяца', top ?? '—')),
-          ]),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 96,
-            child: LayoutBuilder(builder: (context, box) {
-              final room = math.max(0.0, box.maxHeight - 3);
-              return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                for (final (day, d) in days)
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            duration: const Duration(seconds: 1),
-                            content: Text('${day.day.toString().padLeft(2, '0')}.${day.month.toString().padLeft(2, '0')}: ${formatListened(d)}')));
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 1.2),
-                        child: Container(
-                          height: peak == 0 ? 3 : (3 + room * d.inMinutes / peak),
-                          decoration: BoxDecoration(color: d.inMinutes == 0 ? C.line : C.accent.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(3)),
-                        ),
-                      ),
-                    ),
-                  ),
-              ]);
-            }),
+          KitStat(value: top ?? '—', label: week ? 'исполнитель недели' : 'исполнитель месяца'),
+          const SizedBox(height: 16),
+          KitBars(
+            values: [for (final (_, d) in days) d.inSeconds.toDouble()],
+            labels: week ? [for (final (day, _) in days) kWeekdaysShort[day.weekday - 1]] : const [],
+            highlight: days.length - 1,
+            height: week ? 120 : 96,
+            onTap: (i) {
+              HapticFeedback.selectionClick();
+              final (day, d) = days[i];
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('${dayTitle(day)}: ${formatListened(d)}')));
+            },
           ),
-          const SizedBox(height: 6),
-          const Row(children: [
-            Text('30 дней назад', style: TextStyle(color: C.faint, fontSize: 11)),
-            Spacer(),
-            Text('сегодня', style: TextStyle(color: C.faint, fontSize: 11)),
-          ]),
+          if (!week) ...[
+            const SizedBox(height: 6),
+            const Row(children: [
+              Text('30 дней назад', style: TextStyle(color: C.faint, fontSize: 11)),
+              Spacer(),
+              Text('сегодня', style: TextStyle(color: C.faint, fontSize: 11)),
+            ]),
+          ],
         ]),
+      ),
+    ]);
+  }
+}
+
+/// Приватность на своей странице: что видят друзья
+class PrivacyGroup extends StatelessWidget {
+  const PrivacyGroup({super.key, required this.services});
+  final MobileServices services;
+
+  @override
+  Widget build(BuildContext context) {
+    final social = services.social;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const KitSection('Приватность'),
+      KitGroup(
+        footer: 'Статистика прослушиваний считается в любом случае: её видите вы и друзья в вашей библиотеке.',
+        children: [
+          KitToggleRow(
+            leading: const KitIconTile(Icons.graphic_eq_rounded, color: Color(0xFF3A6FF7)),
+            title: 'Показывать, что я слушаю',
+            subtitle: 'Друзья видят трек, который играет сейчас',
+            value: !social.hideNow,
+            onChanged: (on) => social.setHideNow(!on),
+          ),
+        ],
       ),
     ]);
   }
