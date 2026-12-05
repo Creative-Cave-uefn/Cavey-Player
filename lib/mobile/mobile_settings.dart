@@ -378,15 +378,36 @@ class _AccountSettings extends StatelessWidget {
   }
 }
 
-class _UpdateSettings extends StatelessWidget {
+class _UpdateSettings extends StatefulWidget {
   const _UpdateSettings({required this.services});
   final MobileServices services;
 
   @override
+  State<_UpdateSettings> createState() => _UpdateSettingsState();
+}
+
+class _UpdateSettingsState extends State<_UpdateSettings> {
+  final _gate = MobileSecretTapGate();
+  final _clock = Stopwatch()..start();
+  bool _opening = false;
+
+  Future<void> _versionTap() async {
+    if (_opening || !_gate.tap(_clock.elapsed)) return;
+    _opening = true;
+    try {
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => _SecretSettings(services: widget.services),
+      ));
+    } finally {
+      _opening = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final u = services.updater;
+    final u = widget.services.updater;
     return _SettingsScaffold(
-      services: services,
+      services: widget.services,
       title: 'Обновления и версия',
       children: [AnimatedBuilder(
         animation: u,
@@ -397,7 +418,8 @@ class _UpdateSettings extends StatelessWidget {
             KitGroup(glass: true, margin: EdgeInsets.zero, children: [
               KitRow(title: 'Cavey Player', subtitle: 'Установленная версия',
                   value: kAppVersion.isEmpty ? 'dev' : kAppVersion,
-                  leading: const _SettingsIcon(Icons.music_note_rounded), chevron: false),
+                  leading: const _SettingsIcon(Icons.music_note_rounded), chevron: false,
+                  onTap: _versionTap),
             ]),
             const SizedBox(height: 16),
             if (b != null) ...[

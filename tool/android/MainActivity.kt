@@ -521,6 +521,27 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         }
+        // Use the same serialized worker as the existing Python runtime.
+        // Never start diagnostics while a download or metadata lookup is running.
+        MethodChannel(messenger, "cavey/runtime_diagnostics").setMethodCallHandler { call, result ->
+            if (call.method != "run") {
+                result.notImplemented()
+            } else if (youtubeBusy) {
+                result.error("busy", "Python runtime is busy", null)
+            } else {
+                youtubeBusy = true
+                youtubeExecutor.execute {
+                    try {
+                        val report = CaveyRuntimeDiagnostics.run(applicationContext)
+                        runOnUiThread { youtubeBusy = false; result.success(report) }
+                    } catch (e: Exception) {
+                        runOnUiThread { youtubeBusy = false; result.error("diagnostics_failed", e.javaClass.simpleName, null) }
+                    } catch (e: LinkageError) {
+                        runOnUiThread { youtubeBusy = false; result.error("runtime_linkage", e.javaClass.simpleName, null) }
+                    }
+                }
+            }
+        }
         val youtubeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cavey/youtube")
         youtubeChannel.setMethodCallHandler { call, result ->
             when (call.method) {

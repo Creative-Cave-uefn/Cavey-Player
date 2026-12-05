@@ -150,6 +150,10 @@ Copy-Item 'tool/android/CaveyWidgets.kt' (Join-Path $src 'CaveyWidgets.kt') -For
 Copy-Item 'tool/android/CaveyAmbient.kt' (Join-Path $src 'CaveyAmbient.kt') -Force
 Copy-Item 'tool/android/CaveyNet.kt' (Join-Path $src 'CaveyNet.kt') -Force
 Copy-Item 'tool/android/CaveyAudio.kt' (Join-Path $src 'CaveyAudio.kt') -Force
+Copy-Item 'tool/android/CaveyRuntimeDiagnostics.kt' (Join-Path $src 'CaveyRuntimeDiagnostics.kt') -Force
+$diagnosticAssets = 'android/app/src/main/assets/cavey_diagnostics'
+New-Item -ItemType Directory -Path $diagnosticAssets -Force | Out-Null
+Copy-Item 'tool/android/runtime_diagnostics.py', 'test/fixtures/a.mp3', 'test/fixtures/c.flac' -Destination $diagnosticAssets -Force
 # Виджеты, значки уведомления: разметка и картинки
 foreach ($d in @('drawable', 'layout', 'xml')) {
     $dest = "android/app/src/main/res/$d"

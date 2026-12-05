@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -28,12 +29,14 @@ import 'mobile_media.dart';
 import 'mobile_pages.dart';
 import 'mobile_social.dart';
 import 'mobile_system.dart';
+import 'mobile_secret_gate.dart';
 import 'mobile_updater.dart';
 import 'mobile_youtube_page.dart';
 
 part 'mobile_motion.dart';
 part 'mobile_player.dart';
 part 'mobile_settings.dart';
+part 'mobile_diagnostics.dart';
 part 'mobile_extras.dart';
 
 /// Android-версия в том же «стеклянном» стиле, что и Windows: тёмная основа, под всем —
