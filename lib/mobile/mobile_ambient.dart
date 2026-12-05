@@ -11,12 +11,40 @@ import '../core/models.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 
+/// Источник открытой страницы. Отдельно от рендерера: профиль выбирает
+/// баннер → аватар → цвет; коллекция — свою обложку → мозаику/обложку трека.
+class MobileAmbientSource {
+  const MobileAmbientSource({required this.key, this.files = const [], this.track, this.mosaic = const [], this.color});
+  final String key;
+  final List<String> files;
+  final Track? track;
+  final List<Track> mosaic;
+  final Color? color;
+
+  factory MobileAmbientSource.profile(String email, {String? banner, String? avatar, required Color color}) {
+    final files = <String>{
+      if (banner != null && banner.isNotEmpty) banner,
+      if (avatar != null && avatar.isNotEmpty) avatar,
+    }.toList(growable: false);
+    return MobileAmbientSource(key: 'profile:$email:$banner:$avatar', files: files, color: color);
+  }
+}
+
+/// Самый верхний контекстный фон важнее всех обычных фонов текущего трека.
+/// Порядок открытия, а не время последней загрузки картинки, определяет владельца.
+T? selectMobileAmbientOwner<T>(List<T> stack, bool Function(T) contextual) {
+  for (final item in stack.reversed) {
+    if (contextual(item)) return item;
+  }
+  return stack.isEmpty ? null : stack.last;
+}
+
 /// Фон, как на ПК: обложка текущего трека один раз размывается в маленькую картинку,
 /// дальше несколько её копий плавно вращаются и плывут (большой слой + три «пятна»).
 /// На каждом кадре ничего не размывается, поэтому прокрутка не тормозит. Фон замирает,
 /// когда приложение свёрнуто, и замедляется на паузе.
 class MobileAmbient extends StatefulWidget {
-  const MobileAmbient({super.key, required this.services, this.track, this.overlay = false});
+  const MobileAmbient({super.key, required this.services, this.track, this.source, this.overlay = false});
   final MobileServices services;
 
   /// Фон открытого поверх всего плеера: пока он есть, нижний фон стоит (его всё равно не видно)
@@ -44,11 +72,12 @@ class MobileAmbient extends StatefulWidget {
   static final ValueNotifier<String> mode = ValueNotifier('live')..addListener(_modeChanged);
   static void _modeChanged() {
     _MobileAmbientState._sentPlaying = null;
-    if (_MobileAmbientState._stack.isNotEmpty) _MobileAmbientState._stack.last._sendPlaying();
+    if (native) _MobileAmbientState._owner?._sendPlaying();
   }
 
   /// Чей цвет брать для фона. Если не задан — играющий сейчас трек (страница альбома задаёт обложку альбома)
   final Track? track;
+  final MobileAmbientSource? source;
 
   /// Фон рисует Android под прозрачным Flutter (CaveyAmbient.kt): слои двигает система, а Flutter не
   /// перерисовывает весь экран на каждом кадре фона. Здесь только готовятся картинки
@@ -91,7 +120,11 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   bool _settled = false;
 
   String? _key;
+  String? _imageKey;
+  bool _ready = false;
+  bool _reduceMotion = false;
   ui.Image? _image;
+  ui.Image? _paintedImage;
   int _seq = 0;
   Timer? _retry;
   int _attempts = 0;
@@ -99,61 +132,105 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   /// Открытые фоны по порядку: виден последний (страница поверх страницы)
   static final List<_MobileAmbientState> _stack = [];
   static final Expando<List<Uint8List>> _png = Expando();
+  static final Expando<Future<List<Uint8List>?>> _pngPending = Expando();
   static Object? _shown = const Object();
   static bool? _sentPlaying;
+  static String? _shownKey;
+  static int _pushSeq = 0;
+  static final ValueNotifier<int> _sourceRevision = ValueNotifier(0);
+  static bool _refreshQueued = false;
+
+  bool get _contextual => widget.source != null || widget.track != null;
+  static _MobileAmbientState? get _owner => selectMobileAmbientOwner(_stack, (s) => s._contextual);
+
+  // The fallback still draws only its top visible layer. Notify it after
+  // build/dispose, so changing route ownership never calls setState mid-build.
+  static void _refreshOwners() {
+    if (MobileAmbient.native) {
+      final owner = _owner;
+      owner?._sendPlaying();
+      owner?._push();
+      return;
+    }
+    if (_refreshQueued) return;
+    _refreshQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshQueued = false;
+      _sourceRevision.value++;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  ui.Image? get _visibleImage {
+    if (!widget.overlay || _contextual) return _image;
+    final owner = _owner;
+    return owner != null && !identical(owner, this) ? owner._image : _image;
+  }
+
+  void _ownershipChanged() {
+    if (!mounted) return;
+    _updateTicker();
+    if (!identical(_paintedImage, _visibleImage)) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
     widget.services.player.addListener(_changed);
+    _stack.add(this);
     if (MobileAmbient.native) {
-      _stack.add(this);
-      _sendPlaying();
       _sync();
-      _push();
+      _refreshOwners();
       return;
     }
     WidgetsBinding.instance.addObserver(this);
     MobileAmbient._opaqueSettings.addListener(_updateTicker);
     MobileAmbient.mode.addListener(_updateTicker);
-    if (widget.overlay) {
-      MobileAmbient.overlays.value++;
-    } else {
-      MobileAmbient.overlays.addListener(_updateTicker);
-    }
+    _sourceRevision.addListener(_ownershipChanged);
+    if (widget.overlay) MobileAmbient.overlays.value++;
     _updateTicker();
     _sync();
+    _refreshOwners();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduceMotion == reduce) return;
+    _reduceMotion = reduce;
+    if (MobileAmbient.native) {
+      _owner?._sendPlaying();
+    } else {
+      _updateTicker();
+    }
   }
 
   @override
   void didUpdateWidget(MobileAmbient old) {
     super.didUpdateWidget(old);
-    if (old.track?.id != widget.track?.id) _sync();
+    if (old.track?.id != widget.track?.id || old.source?.key != widget.source?.key) {
+      _sync();
+      _refreshOwners();
+    }
   }
 
   @override
   void dispose() {
     widget.services.player.removeListener(_changed);
-    if (MobileAmbient.native) {
-      final top = _stack.isNotEmpty && identical(_stack.last, this);
-      _stack.remove(this);
-      _retry?.cancel();
-      _clock.dispose();
-      super.dispose();
-      if (top && _stack.isNotEmpty) _stack.last._push();
-      return;
-    }
-    WidgetsBinding.instance.removeObserver(this);
-    MobileAmbient._opaqueSettings.removeListener(_updateTicker);
-    MobileAmbient.mode.removeListener(_updateTicker);
-    if (widget.overlay) {
-      MobileAmbient.overlays.value--;
-    } else {
-      MobileAmbient.overlays.removeListener(_updateTicker);
-    }
+    _stack.remove(this);
+    _seq++;
     _retry?.cancel();
     _timer?.cancel();
+    if (!MobileAmbient.native) {
+      WidgetsBinding.instance.removeObserver(this);
+      MobileAmbient._opaqueSettings.removeListener(_updateTicker);
+      MobileAmbient.mode.removeListener(_updateTicker);
+      _sourceRevision.removeListener(_ownershipChanged);
+      if (widget.overlay) MobileAmbient.overlays.value--;
+    }
     _clock.dispose();
+    _refreshOwners();
     super.dispose();
   }
 
@@ -164,51 +241,59 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   }
 
   void _changed() {
-    _sync();
+    // A profile/collection source changes only with its metadata, not on
+    // position notifications or when the playing track changes.
+    if (!_contextual) _sync();
     if (MobileAmbient.native) {
-      _sendPlaying();
+      _owner?._sendPlaying();
     } else {
       _updateTicker();
     }
   }
 
   void _sendPlaying() {
+    if (!MobileAmbient.native) return;
     // Спокойный фон: для системы музыка «на паузе», пятна стоят
-    final on = widget.services.player.playing && MobileAmbient.mode.value == 'live' && !MobileAmbient._opaqueSettings.value;
+    final on = widget.services.player.playing && MobileAmbient.mode.value == 'live' && !MobileAmbient._opaqueSettings.value && !_reduceMotion;
     if (_sentPlaying == on) return;
     _sentPlaying = on;
     MobileAmbient._channel.invokeMethod('playing', on).catchError((_) => null);
   }
 
-  void _setImage(ui.Image? img) {
-    setState(() => _image = img);
-    _push();
+  void _setImage(ui.Image? img, {String? imageKey}) {
+    if (!mounted) return;
+    final nextKey = imageKey ?? _key;
+    if (!_ready || !identical(img, _image) || nextKey != _imageKey) {
+      setState(() {
+        _image = img;
+        _imageKey = nextKey;
+        _ready = true;
+      });
+      if (MobileAmbient.native) {
+        if (identical(_owner, this)) _push();
+      } else {
+        _refreshOwners();
+      }
+    }
   }
 
   /// Отдать свою картинку нативному фону, если этот фон сейчас сверху
   Future<void> _push() async {
-    if (!MobileAmbient.native || !mounted || _stack.isEmpty || !identical(_stack.last, this)) return;
+    if (!MobileAmbient.native || !mounted || !identical(_owner, this) || !_ready) return;
     final img = _image;
-    final key = img == null ? null : _key;
-    if (identical(_shown, img) && img != null) return;
+    final key = img == null ? null : _imageKey;
+    // Invalidate pending pushes even if this source is already displayed.
+    final push = ++_pushSeq;
+    if (identical(_shown, img) && _shownKey == key) return;
     List<Uint8List>? images;
     if (img != null) {
-      images = _png[img];
-      if (images == null) {
-        final layers = [img, ...?_blobs[img]];
-        final out = <Uint8List>[];
-        for (final l in layers) {
-          final b = await l.toByteData(format: ui.ImageByteFormat.png);
-          if (b == null) return;
-          out.add(b.buffer.asUint8List());
-        }
-        images = _png[img] = out;
-      }
-      if (!mounted || !identical(_image, img) || !identical(_stack.last, this)) return;
-    } else if (_image == null && _key != null) {
-      return; // обложка ещё грузится: пусть пока виден прежний фон
+      images = await _encodeLayers(img);
+      if (images == null) return;
+      if (!mounted || push != _pushSeq || !identical(_image, img) || !identical(_owner, this)) return;
     }
+    if (push != _pushSeq || !identical(_owner, this)) return;
     _shown = img;
+    _shownKey = key;
     MobileAmbient._channel.invokeMethod('show', {'key': key, 'images': images}).catchError((_) => null);
   }
 
@@ -217,8 +302,8 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     final moving = widget.services.player.playing && MobileAmbient.mode.value == 'live';
     final paused = !moving && _settled;
     if (moving) _settled = false;
-    final covered = !widget.overlay && MobileAmbient.overlays.value > 0;
-    final mute = _hidden || paused || covered || MobileAmbient._opaqueSettings.value;
+    final covered = _stack.isNotEmpty && !identical(_stack.last, this);
+    final mute = _hidden || paused || covered || MobileAmbient._opaqueSettings.value || _reduceMotion;
     if (_running == !mute) return;
     _running = !mute;
     _timer?.cancel();
@@ -249,86 +334,283 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     }
   }
 
-  Future<void> _sync() async {
-    final Track? t = widget.track ?? widget.services.player.current;
-    final key = t?.id;
-    if (key == _key) return;
+  static void _remember(String key, ui.Image img) {
+    if (_cache.containsKey(key)) return;
+    _cache[key] = img;
+    _order.add(key);
+    if (_order.length > 16) _cache.remove(_order.removeAt(0));
+  }
+
+  // Deduplicate expensive decode/blur work across the track cache, profiles
+  // and a collection opening while its cover is already being prepared.
+  static final Map<String, Future<ui.Image?>> _pending = {};
+  static Future<ui.Image?> _cached(String key, Future<ui.Image?> Function() load) {
+    final hit = _cache[key];
+    if (hit != null) return Future.value(hit);
+    return _pending.putIfAbsent(key, () async {
+      try {
+        final image = await load();
+        if (image != null) _remember(key, image);
+        return image;
+      } catch (_) {
+        return null;
+      } finally {
+        _pending.remove(key);
+      }
+    });
+  }
+
+  static Future<ui.Image?> _trackImage(MobileServices services, Track t) {
+    final covers = services.covers;
+    return _cached(covers.keyOf(t), () async {
+      final bytes = covers.peek(t, px: 160) ?? await covers.forTrack(t, px: 160);
+      return bytes == null ? null : await _blurred(await _decode(bytes));
+    });
+  }
+
+  static String _fileKey(String id) => 'ambient-file:$id';
+  static String _colorKey(Color color) => 'ambient-color:${color.value}';
+  static String _mosaicKey(MobileServices services, List<Track> tracks) =>
+      'ambient-mosaic:${tracks.map(services.covers.keyOf).join("|")}';
+
+  static Future<ui.Image?> _fileImage(MobileServices services, String id, {int px = 160}) {
+    final covers = services.covers;
+    return _cached(_fileKey(id), () async {
+      // Reuse the banner/cover cache used by the page. Decode only frame one.
+      final bytes = covers.peekFile(id, px: 640) ?? covers.peekFile(id, px: 160) ??
+          await covers.forFile(id, px: px);
+      return bytes == null ? null : await _blurred(await _decode(bytes));
+    });
+  }
+
+  static Future<ui.Image?> _colorImage(Color color) => _cached(_colorKey(color), () async {
+    // Generate a small source texture, not an additional renderer.
+    const rect = Rect.fromLTWH(0, 0, 96, 96);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawRect(rect, Paint()..shader = RadialGradient(
+      center: const Alignment(-0.45, -0.5),
+      radius: 1.3,
+      colors: [color, Color.lerp(color, C.bg, 0.5)!, C.bg],
+    ).createShader(rect));
+    final picture = recorder.endRecording();
+    try {
+      return _blurred(await picture.toImage(96, 96));
+    } finally {
+      picture.dispose();
+    }
+  });
+
+  static Future<ui.Image?> _mosaicImage(MobileServices services, List<Track> tracks) {
+    final covers = services.covers;
+    final key = _mosaicKey(services, tracks);
+    return _cached(key, () async {
+      if (tracks.length != 4) return null;
+      final decoded = <ui.Image>[];
+      try {
+        for (final track in tracks) {
+          final bytes = covers.peek(track, px: 160) ?? await covers.forTrack(track, px: 160);
+          if (bytes == null) return null;
+          final image = await _decode(bytes);
+          if (image == null) return null;
+          decoded.add(image);
+        }
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        for (var i = 0; i < decoded.length; i++) {
+          final img = decoded[i];
+          final side = math.min(img.width, img.height).toDouble();
+          canvas.drawImageRect(img,
+            Rect.fromCenter(center: Offset(img.width / 2, img.height / 2), width: side, height: side),
+            Rect.fromLTWH((i % 2) * 48.0, (i ~/ 2) * 48.0, 48, 48),
+            Paint()..filterQuality = FilterQuality.low);
+        }
+        final picture = recorder.endRecording();
+        try {
+          return _blurred(await picture.toImage(96, 96));
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        for (final image in decoded) {
+          image.dispose();
+        }
+      }
+    });
+  }
+
+  void _retrySource(String key, int seq) {
+    if (!mounted || seq != _seq || _attempts >= 4) return;
+    _attempts++;
+    _retry = Timer(Duration(seconds: 3 * _attempts), () {
+      if (!mounted || seq != _seq || _key != key) return;
+      _sync(retry: true);
+    });
+  }
+
+  Future<void> _sync({bool retry = false}) async {
+    final source = widget.source;
+    final services = widget.services;
+    final t = source == null ? (widget.track ?? services.player.current) : source.track;
+    final key = source?.key ?? (t == null ? null : services.covers.keyOf(t));
+    if (!retry && key == _key && (_ready || _seq > 0)) return;
+    if (key != _key) {
+      _attempts = 0;
+      _ready = false;
+    }
     _key = key;
     final seq = ++_seq;
     _retry?.cancel();
-    if (t == null) {
-      if (mounted) _setImage(null);
+    bool valid() => mounted && seq == _seq;
+
+    if (source == null) {
+      if (t == null) {
+        _setImage(null);
+        return;
+      }
+      final image = await _trackImage(services, t);
+      if (!valid()) return;
+      _setImage(image);
+      if (image == null && key != null) {
+        _retrySource(key, seq);
+      } else {
+        _attempts = 0;
+      }
       return;
     }
-    final hit = _cache[t.id];
-    if (hit != null) {
-      _setImage(hit);
+
+    // Prefer already prepared textures. Never flash the fallback color when
+    // returning to a cached profile or opening a prefetched album.
+    if (!retry) {
+      final candidates = [
+        for (final file in source.files) _fileKey(file),
+        if (source.mosaic.isNotEmpty) _mosaicKey(services, source.mosaic),
+        if (t != null) services.covers.keyOf(t),
+        if (source.color != null) _colorKey(source.color!),
+      ];
+      for (final candidate in candidates) {
+        final image = _cache[candidate];
+        if (image == null) continue;
+        _setImage(image, imageKey: candidate);
+        break;
+      }
+    }
+
+    // If the initial image is not in the prepared cache, allow the profile
+    // color to appear while Drive is loading. Do not generate color layers
+    // for a warm source or for every album/playlist.
+    if (!retry && !_ready && source.color != null && source.key.startsWith('profile:') && source.files.isNotEmpty) {
+      final color = source.color!;
+      unawaited(_colorImage(color).then((image) {
+        if (valid() && !_ready && image != null) {
+          _setImage(image, imageKey: _colorKey(color));
+        }
+      }));
+    }
+
+    var missed = false;
+    for (final file in source.files) {
+      final px = source.key.startsWith('profile:') ? 640 : 160;
+      final image = await _fileImage(services, file, px: px);
+      if (!valid()) return;
+      if (image == null) {
+        missed = true;
+        continue;
+      }
+      _setImage(image, imageKey: _fileKey(file));
+      if (missed) {
+        _retrySource(key!, seq);
+      } else {
+        _attempts = 0;
+      }
       return;
     }
-    ui.Image? img;
+    if (source.mosaic.isNotEmpty) {
+      final image = await _mosaicImage(services, source.mosaic);
+      if (!valid()) return;
+      if (image != null) {
+        _setImage(image, imageKey: _mosaicKey(services, source.mosaic));
+        if (missed) {
+          _retrySource(key!, seq);
+        } else {
+          _attempts = 0;
+        }
+        return;
+      }
+      missed = true;
+    }
+    if (t != null) {
+      final image = await _trackImage(services, t);
+      if (!valid()) return;
+      if (image != null) {
+        _setImage(image, imageKey: services.covers.keyOf(t));
+        if (missed) {
+          _retrySource(key!, seq);
+        } else {
+          _attempts = 0;
+        }
+        return;
+      }
+      missed = true;
+    }
+    if (source.color != null) {
+      final image = await _colorImage(source.color!);
+      if (!valid()) return;
+      _setImage(image, imageKey: _colorKey(source.color!));
+    } else {
+      _setImage(null);
+    }
+    if (missed) _retrySource(key!, seq);
+  }
+
+  static Future<List<Uint8List>?> _encodeLayers(ui.Image img) async {
+    final cached = _png[img];
+    if (cached != null) return cached;
+    final pending = _pngPending[img];
+    if (pending != null) return pending;
+    final future = () async {
+      try {
+        final out = <Uint8List>[];
+        for (final layer in [img, ...?_blobs[img]]) {
+          final bytes = await layer.toByteData(format: ui.ImageByteFormat.png);
+          if (bytes == null) return null;
+          out.add(bytes.buffer.asUint8List());
+        }
+        return _png[img] = out;
+      } catch (_) {
+        return null;
+      }
+    }();
+    _pngPending[img] = future;
     try {
-      final covers = widget.services.covers;
-      final Uint8List? bytes = covers.peek(t, px: 160) ?? await covers.forTrack(t, px: 160);
-      if (bytes != null) img = await _blurred(await _decode(bytes));
-    } catch (_) {}
-    if (img != null && !_cache.containsKey(t.id)) {
-      _cache[t.id] = img;
-      _order.add(t.id);
-      if (_order.length > 16) _cache.remove(_order.removeAt(0));
-    }
-    if (!mounted || seq != _seq) return;
-    _setImage(img);
-    if (img == null && _attempts < 4) {
-      // Обложка могла ещё не загрузиться: пробуем позже
-      _attempts++;
-      _retry = Timer(Duration(seconds: 3 * _attempts), () {
-        if (!mounted) return;
-        _key = null;
-        _sync();
-      });
-    } else if (img != null) {
-      _attempts = 0;
+      return await future;
+    } finally {
+      _pngPending[img] = null;
     }
   }
 
   static final Set<String> _preparing = {};
   static Future<void> _prepare(MobileServices services, Track t) async {
-    if (_preparing.contains(t.id)) return;
-    _preparing.add(t.id);
+    final key = services.covers.keyOf(t);
+    if (!_preparing.add(key)) return;
     try {
-      var img = _cache[t.id];
-      if (img == null) {
-        final bytes = services.covers.peek(t, px: 160) ?? await services.covers.forTrack(t, px: 160);
-        if (bytes == null) return;
-        img = await _blurred(await _decode(bytes));
-        if (img == null) return;
-        if (!_cache.containsKey(t.id)) {
-          _cache[t.id] = img;
-          _order.add(t.id);
-          if (_order.length > 16) _cache.remove(_order.removeAt(0));
-        }
-        img = _cache[t.id]!;
-      }
-      if (MobileAmbient.native && _png[img] == null) {
-        final out = <Uint8List>[];
-        for (final l in [img, ...?_blobs[img]]) {
-          final b = await l.toByteData(format: ui.ImageByteFormat.png);
-          if (b == null) return;
-          out.add(b.buffer.asUint8List());
-        }
-        _png[img] = out;
-      }
+      final img = await _trackImage(services, t);
+      if (img == null) return;
+      if (MobileAmbient.native) await _encodeLayers(img);
     } catch (_) {
     } finally {
-      _preparing.remove(t.id);
+      _preparing.remove(key);
     }
   }
 
   static Future<ui.Image?> _decode(Uint8List bytes) async {
     final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96);
-    final frame = await codec.getNextFrame();
-    codec.dispose();
-    return frame.image;
+    try {
+      final frame = await codec.getNextFrame();
+      return frame.image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   /// Насыщенность и контраст: после сильного размытия цвета сходятся к серому, здесь их возвращаем
@@ -369,7 +651,12 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
           ..shader = RadialGradient(colors: _fadeColors(Colors.white), stops: _fadeStops()).createShader(r),
       );
     }
-    return rec.endRecording().toImage(size.toInt(), size.toInt());
+    final picture = rec.endRecording();
+    try {
+      return await picture.toImage(size.toInt(), size.toInt());
+    } finally {
+      picture.dispose();
+    }
   }
 
   /// Основа — вся обложка; пятна — разные её углы, у каждого свой цвет. Раньше все слои были одной и той же
@@ -407,7 +694,8 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       // Страница поверх другой стирает всё под собой до нативного фона — так нижние страницы не просвечивают
       return widget.overlay ? const CustomPaint(painter: _Hole(), child: SizedBox.expand()) : const SizedBox.expand();
     }
-    final img = _image;
+    final img = _visibleImage;
+    _paintedImage = img;
     return RepaintBoundary(
       child: Stack(fit: StackFit.expand, children: [
         const ColoredBox(color: C.bg),

@@ -182,6 +182,18 @@ class _MobileSettingsPageState extends State<_MobileSettingsPage> {
           onTap: () => _open(_DownloadSettings(services: s)),
         ),
       ]),
+      const KitSection('Приватность'),
+      KitGroup(glass: true, children: [
+        AnimatedBuilder(
+          animation: s.social,
+          builder: (_, __) => KitRow(
+            title: 'Видимость прослушивания',
+            leading: const _SettingsIcon(Icons.privacy_tip_outlined),
+            value: s.social.hideNow ? 'Скрыто' : 'Видно',
+            onTap: () => _open(_PrivacySettings(services: s)),
+          ),
+        ),
+      ]),
       const KitSection('Приложение'),
       KitGroup(glass: true, children: [
         KitRow(
@@ -269,6 +281,36 @@ class _DownloadSettingsState extends State<_DownloadSettings> {
         ),
         if (_saving) const LinearProgressIndicator(),
       ]),
+    ],
+  );
+}
+
+// Перенесён исходный блок приватности из профиля без изменения настроек
+// social.hideNow, сохранения и обновления сетевого статуса.
+class _PrivacySettings extends StatelessWidget {
+  const _PrivacySettings({required this.services});
+  final MobileServices services;
+
+  @override
+  Widget build(BuildContext context) => _SettingsScaffold(
+    services: services,
+    title: 'Приватность',
+    children: [
+      AnimatedBuilder(
+        animation: services.social,
+        builder: (_, __) => KitGroup(
+          footer: 'Статистика прослушиваний считается в любом случае: её видите вы и друзья в вашей библиотеке.',
+          children: [
+            KitToggleRow(
+              leading: const KitIconTile(Icons.graphic_eq_rounded, color: Color(0xFF3A6FF7)),
+              title: 'Показывать, что я слушаю',
+              subtitle: 'Друзья видят трек, который играет сейчас',
+              value: !services.social.hideNow,
+              onChanged: (on) => services.social.setHideNow(!on),
+            ),
+          ],
+        ),
+      ),
     ],
   );
 }

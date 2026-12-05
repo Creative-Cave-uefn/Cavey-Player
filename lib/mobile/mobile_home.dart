@@ -118,15 +118,16 @@ class CaveyAndroid extends StatelessWidget {
 // ───────────────────────────── фон и стекло ─────────────────────────────
 
 class Backdrop extends StatelessWidget {
-  const Backdrop({super.key, required this.services, required this.child, this.track, this.overlay = false});
+  const Backdrop({super.key, required this.services, required this.child, this.track, this.source, this.overlay = false});
   final MobileServices services;
   final Widget child;
   final Track? track;
+  final MobileAmbientSource? source;
   final bool overlay;
 
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-        MobileAmbient(services: services, track: track, overlay: overlay),
+        MobileAmbient(services: services, track: track, source: source, overlay: overlay),
         child,
       ]);
 }
@@ -1897,7 +1898,8 @@ class CollectionPage extends StatelessWidget {
     final c = cover ?? (tracks.isEmpty ? null : tracks.first);
     final canEdit = pl != null && (pl.by.isEmpty || pl.by == lib.me);
     // Плейлист без своей картинки — мозаика, та же, что на плитке
-    final mosaic = pl != null && coverFile == null && PlaylistArt.mosaicOf(lib, tracks).isNotEmpty;
+    final mosaicTracks = pl != null && coverFile == null ? PlaylistArt.mosaicOf(lib, tracks) : const <Track>[];
+    final mosaic = mosaicTracks.isNotEmpty;
     final width = MediaQuery.sizeOf(context).width;
     final top = MediaQuery.paddingOf(context).top;
     // Во всю ширину: обложка 1,13 ширины, нижняя часть растворяется, название лежит на переходе.
@@ -1928,9 +1930,16 @@ class CollectionPage extends StatelessWidget {
       '${tracks.length} ${QueueSheet._tracksWord(tracks.length)}',
       if (totalMs > 0) QueueSheet.span(totalMs),
     ].join(' · ');
+    final ambient = MobileAmbientSource(
+      key: 'collection:${pl?.id ?? title}:$coverFile:${c == null ? '' : services.covers.keyOf(c)}:${mosaicTracks.map(services.covers.keyOf).join("|")}',
+      files: [if (coverFile != null && coverFile!.isNotEmpty) coverFile!],
+      track: c,
+      mosaic: mosaicTracks,
+      color: pl == null ? C.bg : friendColor(pl.by),
+    );
     return Backdrop(
       services: services,
-      track: c,
+      source: ambient,
       overlay: true,
       child: Scaffold(
         backgroundColor: Colors.transparent,

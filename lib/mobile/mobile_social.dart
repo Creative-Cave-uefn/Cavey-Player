@@ -13,6 +13,7 @@ import '../core/social.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
+import 'mobile_ambient.dart';
 import 'mobile_kit.dart';
 import 'mobile_pages.dart';
 import 'mobile_system.dart';
@@ -496,7 +497,18 @@ class UserPage extends StatelessWidget {
     final lib = s.library;
     final social = s.social;
     final mine = email == lib.me;
-    return Scaffold(
+    return AnimatedBuilder(
+      animation: lib,
+      builder: (_, child) => Backdrop(
+        services: s,
+        overlay: true,
+        source: MobileAmbientSource.profile(
+          email, banner: lib.profileBanner(email), avatar: lib.profileAvatar(email),
+          color: friendColor(email),
+        ),
+        child: child!,
+      ),
+      child: Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -562,7 +574,6 @@ class UserPage extends StatelessWidget {
               ]),
             ),
             if (hasStats) ListenStats(services: s, email: email),
-            if (mine) PrivacyGroup(services: s),
             if (nothing)
               const Padding(
                 padding: EdgeInsets.fromLTRB(24, 30, 24, 10),
@@ -634,6 +645,7 @@ class UserPage extends StatelessWidget {
       bottomNavigationBar: AnimatedBuilder(
         animation: services.player,
         builder: (_, __) => services.player.current == null ? const SizedBox.shrink() : MiniPlayer(services: services, onOpen: () => showPlayer(context, services)),
+      ),
       ),
     );
   }
@@ -748,26 +760,33 @@ class _BannerState extends State<_Banner> {
 
   @override
   Widget build(BuildContext context) {
-    final color = friendColor(widget.email);
     final top = MediaQuery.paddingOf(context).top;
     final b = bytes;
     return SizedBox(
       height: 250 + top,
       child: Stack(fit: StackFit.expand, children: [
         if (b != null)
-          // Баннер — живой GIF; его кадры перерисовывают только его, а не страницу
-          RepaintBoundary(child: Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()))
-        else
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(center: const Alignment(-0.3, -0.8), radius: 1.4, colors: [color.withValues(alpha: 0.8), color.withValues(alpha: 0.25), Colors.transparent]),
+          // The same bottom dissolve as the album cover. Only the GIF/banner
+          // is masked; the existing native ambient is not blurred per frame.
+          RepaintBoundary(
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                colors: [Colors.black, Colors.black, Colors.transparent],
+                stops: [0, 0.58, 1],
+              ).createShader(r),
+              child: Stack(fit: StackFit.expand, children: [
+                Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                const DecoratedBox(decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                    colors: [Color(0x66000000), Colors.transparent, Color(0x55000000)],
+                    stops: [0, 0.4, 1]),
+                )),
+              ]),
             ),
           ),
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x66000000), Color(0x00000000), Color(0xB3000000)], stops: [0, 0.4, 1]),
-          ),
-        ),
         Positioned(
           left: 20,
           right: 20,
@@ -867,31 +886,6 @@ class _ListenStatsState extends State<ListenStats> {
 }
 
 /// Приватность на своей странице: что видят друзья
-class PrivacyGroup extends StatelessWidget {
-  const PrivacyGroup({super.key, required this.services});
-  final MobileServices services;
-
-  @override
-  Widget build(BuildContext context) {
-    final social = services.social;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const KitSection('Приватность'),
-      KitGroup(
-        footer: 'Статистика прослушиваний считается в любом случае: её видите вы и друзья в вашей библиотеке.',
-        children: [
-          KitToggleRow(
-            leading: const KitIconTile(Icons.graphic_eq_rounded, color: Color(0xFF3A6FF7)),
-            title: 'Показывать, что я слушаю',
-            subtitle: 'Друзья видят трек, который играет сейчас',
-            value: !social.hideNow,
-            onChanged: (on) => social.setHideNow(!on),
-          ),
-        ],
-      ),
-    ]);
-  }
-}
-
 /// Нужен там, где человека показываем кружком и именем в одну строку
 Widget personChip(MobileServices s, String email) => Row(mainAxisSize: MainAxisSize.min, children: [
       MobileAvatar(services: s, email: email, size: 22),
