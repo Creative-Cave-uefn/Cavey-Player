@@ -92,7 +92,8 @@ for action, kind in (("android.intent.action.SEND", "text/plain"), ("android.int
     ET.SubElement(f, "category", {f"{{{ANDROID}}}name": "android.intent.category.DEFAULT"})
     ET.SubElement(f, "data", {f"{{{ANDROID}}}mimeType": kind})
 # Виджеты рабочего стола
-for cls, label, info in ((".NowPlayingWidget", "Cavey: сейчас играет", "cavey_widget_now_info"),
+for cls, label, info in ((".PlateWidget", "Cavey: плашка", "cavey_widget_plate_info"),
+                         (".NowPlayingWidget", "Cavey: сейчас играет", "cavey_widget_now_info"),
                          (".CoverWidget", "Cavey: обложка", "cavey_widget_cover_info"),
                          (".WaveWidget", "Cavey: Моя волна", "cavey_widget_wave_info")):
     if any(r.get(f"{{{ANDROID}}}name") == cls for r in application.findall("receiver")):
@@ -135,7 +136,7 @@ mkdir -p android/app/src/main/kotlin/app/cavey/cave_player
 cp tool/android/MainActivity.kt android/app/src/main/kotlin/app/cavey/cave_player/MainActivity.kt
 cp tool/android/CaveyWidgets.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyWidgets.kt
 # Виджеты, значки уведомления: разметка и картинки
-for d in drawable layout xml values-v31; do
+for d in drawable layout xml values values-v31; do
   mkdir -p "android/app/src/main/res/$d"
   cp tool/android/res/$d/*.xml "android/app/src/main/res/$d/"
 done

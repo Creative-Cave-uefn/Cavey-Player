@@ -120,7 +120,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
     final t = player.current;
     final liked = t != null && library.isLiked(t.id);
     if (t != null) {
-      PhoneBridge.updateWidgets(title: t.title, artist: t.displayArtist, playing: player.playing, cover: _coverFile?.path);
+      _widgets(t);
     }
     playbackState.add(PlaybackState(
       controls: [
@@ -139,6 +139,34 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
       bufferedPosition: pos,
       speed: 1.0,
     ));
+  }
+
+  /// Виджеты: трек, пауза и полоска прогресса. Пока играет, полоска обновляется раз в 10 секунд —
+  /// чаще не нужно, а батарея дороже
+  Timer? _widgetTick;
+  void _widgets(Track t) {
+    final d = player.duration.inMilliseconds;
+    final pos = player.position.value;
+    final s = pos.inSeconds;
+    PhoneBridge.updateWidgets(
+      title: t.title,
+      artist: t.displayArtist,
+      playing: player.playing,
+      cover: _coverFile?.path,
+      progress: d <= 0 ? 0 : (pos.inMilliseconds * 1000 ~/ d).clamp(0, 1000),
+      pos: '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}',
+    );
+    if (player.playing) {
+      _widgetTick ??= Timer.periodic(const Duration(seconds: 10), (_) {
+        final c = player.current;
+        if (c != null && player.playing) {
+          _widgets(c);
+        } else {
+          _widgetTick?.cancel();
+          _widgetTick = null;
+        }
+      });
+    }
   }
 
   /// Позиция идёт сама (Android считает её по скорости), поэтому сообщаем только о скачках: перемотке
@@ -164,7 +192,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       final m = mediaItem.value;
       if (m != null && m.id == t.id && _trackId == t.id) mediaItem.add(m.copyWith(artUri: Uri.file(f.path)));
-      PhoneBridge.updateWidgets(title: t.title, artist: t.displayArtist, playing: player.playing, cover: f.path);
+      _widgets(t);
     } catch (_) {}
   }
 }

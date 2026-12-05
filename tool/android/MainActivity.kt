@@ -234,6 +234,20 @@ class MainActivity : AudioServiceActivity() {
                             result.error("pick", e.toString(), null)
                         }
                     }
+                    "pickImage" -> {
+                        // Картинка или GIF для аватара и баннера: одна, копия во временной папке
+                        pickResult?.success(emptyList<String>())
+                        pickResult = result
+                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("image/*")
+                        try {
+                            startActivityForResult(i, pickCode)
+                        } catch (e: Exception) {
+                            pickResult = null
+                            result.error("pick", e.toString(), null)
+                        }
+                    }
                     "cleanup" -> {
                         ioExecutor.execute { File(cacheDir, "incoming").deleteRecursively() }
                         result.success(null)
@@ -266,7 +280,9 @@ class MainActivity : AudioServiceActivity() {
                             call.argument<String>("title") ?: "",
                             call.argument<String>("artist") ?: "",
                             call.argument<Boolean>("playing") ?: false,
-                            call.argument<String>("cover")
+                            call.argument<String>("cover"),
+                            call.argument<Int>("progress") ?: 0,
+                            call.argument<String>("pos") ?: ""
                         )
                         CaveyWidgetData.refreshAll(applicationContext)
                         result.success(null)

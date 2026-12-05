@@ -1,15 +1,19 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/image_tools.dart';
 import '../core/models.dart';
 import '../core/social.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
 import 'mobile_pages.dart';
+import 'mobile_system.dart';
 
 String plural(int n, String one, String few, String many) {
   final m10 = n % 10, m100 = n % 100;
@@ -457,7 +461,15 @@ class UserPage extends StatelessWidget {
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         actions: [
-          if (mine) IconButton(tooltip: 'Изменить ник', onPressed: () => editNick(context), icon: const Icon(Icons.edit_rounded)),
+          if (mine)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: TextButton(
+                onPressed: () => showProfileEditor(context, services),
+                style: TextButton.styleFrom(backgroundColor: const Color(0x59000000), foregroundColor: Colors.white, shape: const StadiumBorder()),
+                child: const Text('Изменить', style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ),
           if (mine && onSettings != null) IconButton(tooltip: 'Настройки', onPressed: onSettings, icon: const Icon(Icons.settings_rounded)),
         ],
       ),
@@ -791,3 +803,261 @@ Widget personChip(MobileServices s, String email) => Row(mainAxisSize: MainAxisS
       const SizedBox(width: 8),
       Text(s.library.firstNameOf(email)),
     ]);
+
+
+// ───────────────────────────── правка профиля ─────────────────────────────
+
+/// Свой профиль: имя, аватар и баннер. Аватар и баннер — картинка или GIF (анимация сохраняется)
+Future<void> showProfileEditor(BuildContext context, MobileServices services) => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: const Color(0xFF1C1C1E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (_) => FractionallySizedBox(heightFactor: 0.94, child: _ProfileEditor(services: services)),
+    );
+
+class _ProfileEditor extends StatefulWidget {
+  const _ProfileEditor({required this.services});
+  final MobileServices services;
+
+  @override
+  State<_ProfileEditor> createState() => _ProfileEditorState();
+}
+
+class _ProfileEditorState extends State<_ProfileEditor> {
+  late final TextEditingController nick = TextEditingController(text: widget.services.library.profileNick(me) ?? '');
+  // null — не трогали, пустой массив — убрать, иначе новая картинка
+  Uint8List? avatar, banner;
+  bool avatarCleared = false, bannerCleared = false;
+  Uint8List? oldBanner;
+  bool saving = false;
+  String? error;
+
+  String get me => widget.services.library.me ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.services.library.profileBanner(me);
+    if (id != null && id.isNotEmpty) {
+      final c = widget.services.covers;
+      oldBanner = c.peekFile(id, px: 640);
+      if (oldBanner == null) {
+        c.forFile(id, px: 640).then((b) {
+          if (mounted && b != null) setState(() => oldBanner = b);
+        }).catchError((_) {});
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    nick.dispose();
+    super.dispose();
+  }
+
+  /// Картинка из телефона: GIF берём целиком (до 10 МБ), остальное ужимаем
+  Future<Uint8List?> _pick(int maxSide) async {
+    final path = await PhoneBridge.pickImage();
+    if (path == null) return null;
+    final raw = await File(path).readAsBytes();
+    if (isGifBytes(raw)) {
+      if (raw.length > maxGifBytes) {
+        setState(() => error = 'GIF больше 10 МБ. Возьми покороче или поменьше.');
+        return null;
+      }
+      return raw;
+    }
+    return compressImage(raw, maxSide: maxSide);
+  }
+
+  Future<void> _menu({required bool isAvatar}) async {
+    final has = isAvatar
+        ? (avatar != null || (!avatarCleared && (widget.services.library.profileAvatar(me) ?? '').isNotEmpty))
+        : (banner != null || (!bannerCleared && (widget.services.library.profileBanner(me) ?? '').isNotEmpty));
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF2C2C2E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Фото или GIF'), onTap: () => Navigator.pop(c, 'pick')),
+          if (has) ListTile(leading: const Icon(Icons.delete_outline_rounded, color: C.danger), title: const Text('Убрать', style: TextStyle(color: C.danger)), onTap: () => Navigator.pop(c, 'clear')),
+        ]),
+      ),
+    );
+    if (choice == 'pick') {
+      final b = await _pick(isAvatar ? 512 : 1600);
+      if (b != null && mounted) {
+        setState(() {
+          error = null;
+          if (isAvatar) {
+            avatar = b;
+            avatarCleared = false;
+          } else {
+            banner = b;
+            bannerCleared = false;
+          }
+        });
+      }
+    } else if (choice == 'clear' && mounted) {
+      setState(() {
+        if (isAvatar) {
+          avatar = null;
+          avatarCleared = true;
+        } else {
+          banner = null;
+          bannerCleared = true;
+        }
+      });
+    }
+  }
+
+  Future<String> _upload(Uint8List b) async {
+    final lib = widget.services.library;
+    final id = await lib.uploadCover(b, isGifBytes(b) ? 'gif' : 'jpg');
+    await widget.services.covers.seed(id, b);
+    return id;
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final lib = widget.services.library;
+      final av = avatar != null ? await _upload(avatar!) : (avatarCleared ? '' : null);
+      final bn = banner != null ? await _upload(banner!) : (bannerCleared ? '' : null);
+      final n = nick.text.trim();
+      lib.setProfile(nick: n == (lib.profileNick(me) ?? '') ? null : n, avatar: av, banner: bn);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) setState(() => error = 'Не получилось сохранить: $e');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.services;
+    final bannerBytes = banner ?? (bannerCleared ? null : oldBanner);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+        child: Row(children: [
+          TextButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('Отменить', style: TextStyle(fontSize: 16))),
+          const Expanded(child: Center(child: Text('Профиль', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)))),
+          TextButton(
+            onPressed: saving ? null : _save,
+            child: saving
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text('Готово', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: C.accent)),
+          ),
+        ]),
+      ),
+      Expanded(
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          // Баннер с кнопкой поверх, аватар наполовину на нём
+          SizedBox(
+            height: 200,
+            child: Stack(clipBehavior: Clip.none, children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 150,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: GestureDetector(
+                    onTap: () => _menu(isAvatar: false),
+                    child: bannerBytes != null
+                        ? Image.memory(bannerBytes, fit: BoxFit.cover, gaplessPlayback: true)
+                        : ColoredBox(color: friendColor(me).withValues(alpha: 0.5)),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 10,
+                top: 10,
+                child: Material(
+                  color: const Color(0x8C000000),
+                  shape: const StadiumBorder(),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: () => _menu(isAvatar: false),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.image_outlined, size: 16, color: Colors.white),
+                        SizedBox(width: 6),
+                        Text('Сменить баннер', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 98,
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () => _menu(isAvatar: true),
+                    child: Stack(clipBehavior: Clip.none, children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(color: Color(0xFF1C1C1E), shape: BoxShape.circle),
+                        child: avatar != null
+                            ? ClipOval(child: Image.memory(avatar!, width: 96, height: 96, fit: BoxFit.cover, gaplessPlayback: true))
+                            : avatarCleared
+                                ? ClipOval(child: SizedBox(width: 96, height: 96, child: ColoredBox(color: friendColor(me))))
+                                : MobileAvatar(services: s, email: me, size: 96),
+                      ),
+                      Positioned(
+                        right: 2,
+                        bottom: 2,
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(color: C.accent, shape: BoxShape.circle, border: Border.all(color: const Color(0xFF1C1C1E), width: 3)),
+                          child: Icon(Icons.photo_camera_outlined, size: 16, color: C.accentInk),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(color: const Color(0xFF2C2C2E), borderRadius: BorderRadius.circular(14)),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(
+              controller: nick,
+              maxLength: 24,
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                counterText: '',
+                labelText: 'Имя',
+                hintText: s.library.nameOf(me),
+              ),
+            ),
+          ),
+          if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: const TextStyle(color: C.danger, fontSize: 14))),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text('Аватар и баннер — картинка или GIF до 10 МБ. GIF играет в профиле, в Компании и в джеме. Пустое имя — имя из Google.',
+                style: TextStyle(fontSize: 13, height: 1.45, color: Color(0x99EBEBF5))),
+          ),
+        ]),
+      ),
+    ]);
+  }
+}
