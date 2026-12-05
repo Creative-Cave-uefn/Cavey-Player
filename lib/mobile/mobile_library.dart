@@ -99,14 +99,20 @@ class _SongsPageState extends State<SongsPage> {
     }
   }
 
+  Future<T?> _dialog<T>(WidgetBuilder builder) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<T>(context: context, builder: builder);
+    final value = await navigator.push(route);
+    await route.completed;
+    return value;
+  }
+
   Future<void> _filters() async {
     final artist = TextEditingController(text: _artist);
     final year = TextEditingController(text: _year);
     var liked = _liked;
     try {
-      final result = await showDialog<(String, String, bool)>(
-        context: context,
-        builder: (d) => StatefulBuilder(builder: (_, update) => AlertDialog(
+      final result = await _dialog<(String, String, bool)>( (d) => StatefulBuilder(builder: (_, update) => AlertDialog(
           backgroundColor: C.panel,
           title: const Text('Фильтры'),
           content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -137,9 +143,7 @@ class _SongsPageState extends State<SongsPage> {
 
   Future<void> _chooseTag() async {
     final tags = s.library.myTags.all;
-    final tag = await showDialog<String>(
-      context: context,
-      builder: (d) => SimpleDialog(
+    final tag = await _dialog<String>( (d) => SimpleDialog(
         backgroundColor: C.panel,
         title: const Text('Мои теги'),
         children: [
@@ -165,7 +169,7 @@ class _SongsPageState extends State<SongsPage> {
     final editable = lib.visiblePlaylists.where((p) => p.by.isEmpty || p.by == lib.me).toList();
     final name = TextEditingController();
     try {
-      final choice = await showDialog<String>(context: context, builder: (d) => SimpleDialog(
+      final choice = await _dialog<String>( (d) => SimpleDialog(
         backgroundColor: C.panel,
         title: const Text('Добавить в плейлист'),
         children: [
@@ -202,7 +206,7 @@ class _SongsPageState extends State<SongsPage> {
     final input = TextEditingController();
     var remove = false;
     try {
-      final result = await showDialog<(String, bool)>(context: context, builder: (d) =>
+      final result = await _dialog<(String, bool)>( (d) =>
         StatefulBuilder(builder: (_, update) => AlertDialog(
           backgroundColor: C.panel,
           title: const Text('Теги выбранных треков'),
@@ -240,7 +244,7 @@ class _SongsPageState extends State<SongsPage> {
     const labels = {'t': 'Название', 'a': 'Исполнитель', 'al': 'Альбом', 'aa': 'Исполнитель альбома', 'y': 'Год'};
     final checked = <String>{};
     try {
-      final fields = await showDialog<Map<String, String>>(context: context, builder: (d) =>
+      final fields = await _dialog<Map<String, String>>( (d) =>
         StatefulBuilder(builder: (_, update) => AlertDialog(
           backgroundColor: C.panel,
           title: const Text('Изменить метаданные'),

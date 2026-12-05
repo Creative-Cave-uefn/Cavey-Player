@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/library.dart';
+import '../core/deezer_catalog_link.dart';
 import '../core/models.dart';
 import '../core/track_tags.dart';
 import '../mobile_main.dart';
@@ -17,6 +18,7 @@ import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
 import 'mobile_youtube_service.dart';
 import 'mobile_library_filter.dart';
+import 'mobile_deezer.dart';
 
 part 'mobile_library.dart';
 
@@ -1158,8 +1160,19 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
 
   Future<void> _download() async {
     final url = firstLink(_link.text.trim()) ?? _link.text.trim();
+    final deezer = DeezerCatalogLink.parse(url);
+    if (deezer != null) {
+      final nav = Navigator.of(context);
+      final route = ModalRoute.of(context);
+      nav.pop();
+      if (route != null) await route.completed;
+      if (nav.mounted) await nav.push(MaterialPageRoute<void>(
+        builder: (_) => MobileDeezerPage(services: s, link: deezer),
+      ));
+      return;
+    }
     if (!MobileYoutubeService.isYoutubeUrl(url)) {
-      setState(() => _error = 'Пока поддерживаются ссылки на YouTube и YouTube Music. Spotify и Яндекс качает программа на ПК.');
+      setState(() => _error = 'Нужна ссылка YouTube или полная ссылка Deezer на трек, альбом или плейлист. Короткую ссылку Deezer сначала откройте в браузере.');
       return;
     }
     setState(() => _error = null);
@@ -1210,7 +1223,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('Скачать по ссылке', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                         SizedBox(height: 2),
-                        Text('YouTube и YouTube Music', style: TextStyle(fontSize: 13, color: C.muted)),
+                        Text('YouTube · каталог Deezer', style: TextStyle(fontSize: 13, color: C.muted)),
                       ]),
                     ),
                   ]),
@@ -1245,7 +1258,13 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                     FilledButton(
                       onPressed: yt.busy ? null : _download,
                       style: FilledButton.styleFrom(backgroundColor: C.accent, foregroundColor: C.accentInk, minimumSize: const Size(0, 48)),
-                      child: const Text('Скачать', style: TextStyle(fontWeight: FontWeight.w700)),
+                      child: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _link,
+                        builder: (_, value, __) => Text(
+                          DeezerCatalogLink.parse(firstLink(value.text) ?? value.text) == null ? 'Скачать' : 'Открыть',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     ),
                   ]),
                 ]),

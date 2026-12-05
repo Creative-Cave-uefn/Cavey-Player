@@ -515,6 +515,34 @@ class WebInfoService extends ChangeNotifier {
     return (album, tracks);
   }
 
+  Future<WebTrack> catalogTrackById(int id) async =>
+      WebTrack.fromDeezer(await _deezer('/track/$id'));
+
+  /// Public playlists only; each page uses the existing API rate limiter.
+  Future<({String title, List<WebTrack> tracks, bool truncated})> catalogPlaylistById(int id) async {
+    final info = await _deezer('/playlist/$id');
+    final tracks = <WebTrack>[];
+    final seen = <int>{};
+    var offset = 0;
+    var truncated = false;
+    final total = (info['nb_tracks'] as num?)?.toInt();
+    for (var page = 0; page < 20; page++) {
+      final result = await _deezer('/playlist/$id/tracks', {'limit': '100', 'index': '$offset'});
+      final rows = result['data'] as List? ?? const [];
+      if (rows.isEmpty) break;
+      for (final row in rows) {
+        if (row is! Map || row['id'] is! num) continue;
+        final item = WebTrack.fromDeezer(row);
+        if (seen.add(item.id)) tracks.add(item);
+      }
+      offset += rows.length;
+      final count = (result['total'] as num?)?.toInt() ?? total;
+      if ((count != null && offset >= count) || (count == null && rows.length < 100)) break;
+      if (page == 19) truncated = true;
+    }
+    return (title: '${info['title'] ?? 'Deezer'}', tracks: tracks, truncated: truncated);
+  }
+
   // Short-lived cache: returning to search does not fetch the same preview
   // links, album covers and artist records again.
   final Map<String, (DateTime, WebSearchResults)> _searchCache = {};

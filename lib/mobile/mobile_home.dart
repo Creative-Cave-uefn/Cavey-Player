@@ -2156,9 +2156,12 @@ class CollectionPage extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.checklist_rounded),
             title: const Text('Выбрать треки'),
-            onTap: () {
+            onTap: () async {
+              final nav = Navigator.of(context);
+              final route = ModalRoute.of(sheet);
               Navigator.pop(sheet);
-              Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SongsPage(
+              if (route != null) await route.completed;
+              if (nav.mounted) await nav.push(MaterialPageRoute<void>(builder: (_) => SongsPage(
                 services: services, title: title, trackIds: tracks.map((t) => t.id).toSet(), initialSelection: true,
               )));
             },
