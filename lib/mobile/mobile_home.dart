@@ -312,6 +312,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
 
   /// Подсветка на нижней панели едет к вкладке пружиной (значение — позиция на панели)
   late final AnimationController pill = AnimationController.unbounded(vsync: this);
+
+  /// Нижняя панель: 0 — развёрнута, 1 — свёрнута в ряд
+  late final AnimationController dockC = AnimationController.unbounded(vsync: this);
   bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   /// Нижняя панель свёрнута: при прокрутке вниз остаются кнопка активной вкладки, плеер и поиск
@@ -374,6 +377,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     PhoneBridge.onWidgetAction = null;
     tabT.dispose();
     pill.dispose();
+    dockC.dispose();
     searchCtl.dispose();
     super.dispose();
   }
@@ -479,9 +483,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       prevTab = tab;
       tabDir = (to < 0 || from < 0) ? 1 : (to > from ? 1 : -1);
       tab = i;
-      dockCollapsed = false;
       visited.add(i);
     });
+    setDockCollapsed(false);
     tabT.value = 0;
     springTo(tabT, 1, response: 0.3, reduce: reduceMotion);
     if (to >= 0) springTo(pill, to.toDouble(), response: 0.38, damping: 0.8, reduce: reduceMotion);
@@ -566,9 +570,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
                     if (n is ScrollUpdateNotification) {
                       final dy = n.scrollDelta ?? 0;
                       if (!dockCollapsed && n.metrics.pixels > 60 && dy > 2) {
-                        setState(() => dockCollapsed = true);
+                        setDockCollapsed(true);
                       } else if (dockCollapsed && n.metrics.pixels <= 4) {
-                        setState(() => dockCollapsed = false);
+                        setDockCollapsed(false);
                       }
                     }
                     return false;
@@ -596,69 +600,37 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       );
 
   /// Плавающая нижняя панель как в Apple Music: вкладки и поиск, над ними плеер.
-  /// При прокрутке сворачивается: слева кнопка активной вкладки, справа поиск, между ними плеер.
+  /// При прокрутке она не подменяется другой, а перетекает: вкладки сжимаются в круглую кнопку текущей
+  /// вкладки, мини-плеер укорачивается и опускается в ряд между ней и поиском. Одна пружина, на каждом
+  /// кадре только двигаются и меняют размер готовые куски
   Widget dock() {
     final hasMini = s.player.current != null;
-    final Widget body;
-    if (dockCollapsed) {
-      final shown = tabMeta[tab] ?? tabMeta[hotbar.first]!;
-      body = Row(key: const ValueKey('collapsed'), children: [
-        roundButton(Icon(shown.$3, size: 25, color: C.accent), () => setState(() => dockCollapsed = false)),
-        const SizedBox(width: 8),
-        Expanded(
-          child: hasMini
-              ? MiniPlayer(services: s, compact: true, margin: EdgeInsets.zero, onOpen: () => showPlayer(context, s))
-              : const SizedBox(height: 56),
-        ),
-        const SizedBox(width: 8),
-        roundButton(Icon(Icons.search_rounded, size: 26, color: tab == 2 ? C.accent : const Color(0xD1FFFFFF)), () => selectTab(2), on: tab == 2),
-      ]);
-    } else {
-      body = Column(key: const ValueKey('expanded'), mainAxisSize: MainAxisSize.min, children: [
-        if (hasMini) ...[
-          MiniPlayer(services: s, margin: EdgeInsets.zero, onOpen: () => showPlayer(context, s)),
-          const SizedBox(height: 10),
-        ],
-        Row(children: [
-          Expanded(
-            child: Glass(
-              blur: true,
-              radius: 32,
-              color: const Color(0x9E1A1A24),
-              child: SizedBox(
-                height: 64,
-                child: Padding(
-                  padding: const EdgeInsets.all(5),
-                  child: LayoutBuilder(builder: (context, c) {
-                    final cell = c.maxWidth / math.max(1, hotbar.length);
-                    final at = hotbar.indexOf(tab);
-                    return Stack(children: [
-                      // Перерисовывается только подсветка, а не вся панель и не страницы
-                      AnimatedBuilder(
-                        animation: pill,
-                        child: AnimatedOpacity(
-                          opacity: at >= 0 ? 1 : 0,
-                          duration: const Duration(milliseconds: 160),
-                          child: const DecoratedBox(decoration: BoxDecoration(color: Color(0x2EFFFFFF), borderRadius: BorderRadius.all(Radius.circular(27)))),
-                        ),
-                        builder: (_, child) {
-                          // На ходу подсветка чуть растягивается: чем быстрее едет, тем шире
-                          final stretch = math.min(22.0, pill.velocity.abs() * 5);
-                          return Positioned(left: pill.value * cell - stretch / 2, top: 0, bottom: 0, width: cell + stretch, child: child!);
-                        },
-                      ),
-                      Row(children: [for (final i in hotbar) navItem(i)]),
-                    ]);
-                  }),
-                ),
-              ),
+    final shown = tabMeta[tab] ?? tabMeta[hotbar.first]!;
+    final searchIcon = Icon(Icons.search_rounded, size: 26, color: tab == 2 ? C.accent : const Color(0xD1FFFFFF));
+    final tabs = Padding(
+      padding: const EdgeInsets.all(5),
+      child: LayoutBuilder(builder: (context, c) {
+        final cell = c.maxWidth / math.max(1, hotbar.length);
+        final at = hotbar.indexOf(tab);
+        return Stack(children: [
+          // Перерисовывается только подсветка, а не вся панель и не страницы
+          AnimatedBuilder(
+            animation: pill,
+            child: AnimatedOpacity(
+              opacity: at >= 0 ? 1 : 0,
+              duration: const Duration(milliseconds: 160),
+              child: const DecoratedBox(decoration: BoxDecoration(color: Color(0x2EFFFFFF), borderRadius: BorderRadius.all(Radius.circular(27)))),
             ),
+            builder: (_, child) {
+              // На ходу подсветка чуть растягивается: чем быстрее едет, тем шире
+              final stretch = math.min(22.0, pill.velocity.abs() * 5);
+              return Positioned(left: pill.value * cell - stretch / 2, top: 0, bottom: 0, width: cell + stretch, child: child!);
+            },
           ),
-          const SizedBox(width: 8),
-          roundButton(Icon(Icons.search_rounded, size: 27, color: tab == 2 ? C.accent : const Color(0xD1FFFFFF)), () => selectTab(2), size: 64, on: tab == 2),
-        ]),
-      ]);
-    }
+          Row(children: [for (final i in hotbar) navItem(i)]),
+        ]);
+      }),
+    );
     return DecoratedBox(
       decoration: const BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x000E1122), Color(0xEB0E1122)], stops: [0, 0.7]),
@@ -667,15 +639,87 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
-          child: AnimatedSize(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.bottomCenter,
-            child: AnimatedSwitcher(duration: const Duration(milliseconds: 200), child: body),
-          ),
+          child: LayoutBuilder(builder: (context, box) {
+            final w = box.maxWidth;
+            final tabsFullW = w - 72;
+            return AnimatedBuilder(
+              animation: dockC,
+              builder: (context, _) {
+                final c = dockC.value.clamp(0.0, 1.0);
+                double L(double a, double b) => a + (b - a) * c;
+                final miniH = hasMini ? 70.0 : 0.0; // бар 60 + зазор 10
+                final height = L(miniH + 64, 56);
+                final rowTop = L(miniH, 0);
+                final navW = L(tabsFullW, 56), navH = L(64, 56);
+                final searchS = L(64, 56);
+                return SizedBox(
+                  height: height,
+                  child: Stack(clipBehavior: Clip.none, children: [
+                    // Вкладки ↔ круглая кнопка текущей вкладки
+                    Positioned(
+                      left: 0,
+                      top: rowTop,
+                      width: navW,
+                      height: navH,
+                      child: Glass(
+                        blur: true,
+                        radius: navH / 2,
+                        color: const Color(0x9E1A1A24),
+                        child: Stack(children: [
+                          if (c < 0.5)
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              width: tabsFullW,
+                              height: 64,
+                              child: Opacity(opacity: (1 - c * 2).clamp(0.0, 1.0), child: tabs),
+                            ),
+                          if (c > 0.5)
+                            Positioned.fill(
+                              child: Opacity(
+                                opacity: ((c - 0.5) * 2).clamp(0.0, 1.0),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () => setDockCollapsed(false),
+                                  child: Center(child: Icon(shown.$3, size: 25, color: C.accent)),
+                                ),
+                              ),
+                            ),
+                        ]),
+                      ),
+                    ),
+                    // Мини-плеер: над вкладками во всю ширину ↔ в ряду между кнопками
+                    if (hasMini)
+                      Positioned(
+                        left: L(0, 64),
+                        top: 0,
+                        width: L(w, w - 128),
+                        height: L(60, 56),
+                        // Тот же мини-плеер (не пересоздаётся): во второй половине пути прячет «следующий»
+                        child: RepaintBoundary(child: MiniPlayer(services: s, compact: c > 0.5, margin: EdgeInsets.zero, onOpen: () => showPlayer(context, s))),
+                      ),
+                    Positioned(
+                      right: 0,
+                      top: rowTop,
+                      width: searchS,
+                      height: searchS,
+                      child: roundButton(searchIcon, () => selectTab(2), size: searchS, on: tab == 2),
+                    ),
+                  ]),
+                );
+              },
+            );
+          }),
         ),
       ),
     );
+  }
+
+  /// Свернуть или развернуть нижнюю панель пружиной (без пересборки страниц)
+  void setDockCollapsed(bool v) {
+    if (dockCollapsed == v) return;
+    dockCollapsed = v;
+    springTo(dockC, v ? 1 : 0, response: 0.4, reduce: reduceMotion);
   }
 
   Widget navItem(int i) {
