@@ -525,6 +525,34 @@ class UserPage extends StatelessWidget {
               ),
             ),
           if (mine && onSettings != null) IconButton(tooltip: 'Настройки', onPressed: onSettings, icon: const Icon(Icons.settings_rounded)),
+          PopupMenuButton<String>(
+            tooltip: 'Фон профиля',
+            onSelected: (action) async {
+              final message = action == 'refresh'
+                  ? await MobileAmbient.refreshProfile(email)
+                  : await MobileAmbient.profileDiagnostics(email);
+              if (!context.mounted) return;
+              await showDialog<void>(
+                context: context,
+                builder: (d) => AlertDialog(
+                  backgroundColor: C.panel,
+                  title: const Text('Диагностика фона'),
+                  content: SelectableText(message),
+                  actions: [
+                    TextButton(onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: message));
+                      if (d.mounted) Navigator.pop(d);
+                    }, child: const Text('Копировать')),
+                    TextButton(onPressed: () => Navigator.pop(d), child: const Text('Закрыть')),
+                  ],
+                ),
+              );
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'refresh', child: Text('Обновить фон')),
+              PopupMenuItem(value: 'diagnostics', child: Text('Диагностика фона')),
+            ],
+          ),
         ],
       ),
       body: AnimatedBuilder(
@@ -752,9 +780,14 @@ class _BannerState extends State<_Banner> {
     loaded = id;
     final c = widget.services.covers;
     bytes = c.peekFile(id, px: 640);
-    if (bytes == null) {
+    if (bytes != null) {
+      MobileAmbient.offerProfileBanner(widget.email, id, bytes!);
+    } else {
       c.forFile(id, px: 640).then((b) {
-        if (mounted && loaded == id && b != null) setState(() => bytes = b);
+        if (mounted && loaded == id && b != null) {
+          setState(() => bytes = b);
+          MobileAmbient.offerProfileBanner(widget.email, id, b);
+        }
       }).catchError((_) {});
     }
   }

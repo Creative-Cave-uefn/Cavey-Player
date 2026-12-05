@@ -394,6 +394,7 @@ class MainActivity : AudioServiceActivity() {
                     ambient.setPlaying(call.arguments as? Boolean ?: false)
                     result.success(true)
                 }
+                "status" -> result.success(ambient.status())
                 "ping" -> result.success(true)
                 else -> result.notImplemented()
             }

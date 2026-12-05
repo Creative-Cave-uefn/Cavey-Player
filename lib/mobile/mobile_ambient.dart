@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 
 import '../core/models.dart';
+import 'mobile_ambient_pixels.dart';
 import '../core/log.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
@@ -116,6 +117,23 @@ class MobileAmbient extends StatefulWidget {
   /// начинает открываться: фон альбома меняется во время перехода, а не после него
   static Future<void> prepare(MobileServices services, Track t) => _MobileAmbientState._prepare(services, t);
 
+  static void offerProfileBanner(String email, String file, Uint8List bytes) {
+    final state = _MobileAmbientState._profile(email);
+    final files = state?.widget.source?.files;
+    if (state == null || files == null || files.isEmpty || files.first != file) return;
+    state._acceptBanner(file, bytes);
+  }
+
+  static Future<String> refreshProfile(String email) async {
+    final state = _MobileAmbientState._profile(email);
+    return state == null ? 'Фон профиля не активен.' : state._refreshProfile();
+  }
+
+  static Future<String> profileDiagnostics(String email) async {
+    final state = _MobileAmbientState._profile(email);
+    return state == null ? 'Фон профиля не активен.' : state._diagnostics();
+  }
+
   @override
   State<MobileAmbient> createState() => _MobileAmbientState();
 }
@@ -149,6 +167,12 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   int _attempts = 0;
   bool _syncingFiles = false;
   bool _fileRefreshQueued = false;
+  Uint8List? _bannerBytes;
+  String? _bannerFile;
+  VoidCallback? _bannerWake;
+  bool _manualRefresh = false;
+  String _profileStage = 'Ожидание изображения';
+  late final ValueNotifier<bool> _profileWaiting = ValueNotifier(_isProfile && (widget.source?.files.isNotEmpty ?? false));
   final Map<String, int?> _failedFiles = {};
 
   /// Открытые фоны по порядку: виден последний (страница поверх страницы)
@@ -164,6 +188,14 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   static bool _refreshQueued = false;
 
   bool get _contextual => widget.source != null || widget.track != null;
+  bool get _isProfile => widget.source?.key.startsWith('profile:') ?? false;
+  static _MobileAmbientState? _profile(String email) {
+    for (final s in _stack.reversed) {
+      if (s.mounted && (s.widget.source?.key.startsWith('profile:$email:') ?? false)) return s;
+    }
+    return null;
+  }
+  static final Expando<({String sourceColor, String textureColor})> _profileColors = Expando();
   static _MobileAmbientState? get _owner => selectMobileAmbientOwner(_stack, (s) => s._contextual);
 
   // The fallback still draws only its top visible layer. Notify it after
@@ -251,6 +283,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     if (widget.source?.files.isNotEmpty ?? false) widget.services.covers.removeListener(_coversChanged);
     _stack.remove(this);
     _seq++;
+    _bannerWake?.call();
     _retry?.cancel();
     _timer?.cancel();
     if (!MobileAmbient.native) {
@@ -261,6 +294,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       if (widget.overlay) MobileAmbient.overlays.value--;
     }
     _clock.dispose();
+    _profileWaiting.dispose();
     _refreshOwners();
     super.dispose();
   }
@@ -271,7 +305,69 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     _updateTicker();
   }
 
+  void _acceptBanner(String file, Uint8List bytes) {
+    _bannerFile = file;
+    _bannerBytes = bytes;
+    _bannerWake?.call();
+    scheduleMicrotask(() {
+      if (mounted && _isProfile) _coversChanged();
+    });
+  }
+
+  Future<String> _refreshProfile() async {
+    if (_manualRefresh) return 'Обновление фона уже выполняется.';
+    _manualRefresh = true;
+    try {
+      final source = widget.source;
+      if (source == null) return 'Нет источника фона.';
+      for (final file in source.files) {
+        final key = 'profile-art:$file';
+        _cache.remove(key);
+        _order.remove(key);
+      }
+      _attempts = 0;
+      _failedFiles.clear();
+      _ready = false;
+      _profileStage = 'Повторная подготовка';
+      _profileWaiting.value = true;
+      await _sync(retry: true);
+      if (mounted && identical(_owner, this) && MobileAmbient.native) await _push();
+      if (!mounted) return 'Профиль закрыт.';
+      return _diagnostics();
+    } finally {
+      _manualRefresh = false;
+    }
+  }
+
+  Future<String> _diagnostics() async {
+    final files = widget.source?.files ?? const <String>[];
+    final index = files.indexWhere((id) => _imageKey == _fileKey(id));
+    final label = index == 0 ? 'Основное изображение профиля' :
+        index > 0 ? 'Запасное изображение профиля' : 'Запасной цвет / нет изображения';
+    final image = _image;
+    final colors = image == null ? null : _profileColors[image];
+    String nativeStatus = MobileAmbient.native ? 'Нет подтверждения' : 'Flutter fallback';
+    if (MobileAmbient.native) {
+      try {
+        final status = await MobileAmbient._channel.invokeMapMethod<String, dynamic>('status');
+        final expected = _nativeKey(image, _imageKey);
+        nativeStatus = status != null && status['rendered'] == expected ? 'Текстура отрисована' :
+            status != null && status['requested'] == expected ? 'Текстура ожидает GL' : 'Выбран другой источник';
+      } catch (_) {
+        nativeStatus = 'Статус GL недоступен';
+      }
+    }
+    return [
+      'Источник: $label',
+      'Состояние: $_profileStage',
+      'Исходный RGB: ${colors?.sourceColor ?? '—'}',
+      'RGB основной текстуры: ${colors?.textureColor ?? '—'}',
+      'OpenGL: $nativeStatus',
+    ].join('\n');
+  }
+
   Uint8List? _fileBytes(MobileAmbientSource source, String id) {
+    if (_isProfile && id == _bannerFile && _bannerBytes != null) return _bannerBytes;
     final covers = widget.services.covers;
     return covers.peekFile(id, px: source.filePx);
   }
@@ -338,8 +434,32 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       if (MobileAmbient.native) {
         if (identical(_owner, this)) _push();
       } else {
+        if (_isProfile) _profileWaiting.value = false;
         _refreshOwners();
       }
+    }
+  }
+
+  static String? _nativeKey(ui.Image? img, String? key) =>
+      img == null ? null : '$key@${identityHashCode(img)}';
+
+  Future<void> _confirmProfileRender(String? expected, int push) async {
+    if (!_isProfile || !_profileWaiting.value) return;
+    for (var i = 0; i < 30; i++) {
+      if (!mounted || push != _pushSeq || !identical(_owner, this)) return;
+      try {
+        final status = await MobileAmbient._channel.invokeMapMethod<String, dynamic>('status');
+        if (!mounted || push != _pushSeq || !identical(_owner, this)) return;
+        if (status != null && status['rendered'] == expected && status['requested'] == expected) {
+          _profileWaiting.value = false;
+          return;
+        }
+      } catch (_) { break; }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (mounted && push == _pushSeq && identical(_owner, this)) {
+      _profileStage = 'OpenGL не подтвердил готовность. Обновите фон.';
+      _profileWaiting.value = false;
     }
   }
 
@@ -350,11 +470,21 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     final key = img == null ? null : _imageKey;
     // Invalidate pending pushes even if this source is already displayed.
     final push = ++_pushSeq;
-    if (identical(_shown, img) && _shownKey == key) return;
+    final nativeKey = _nativeKey(img, key);
+    if (identical(_shown, img) && _shownKey == key) {
+      await _confirmProfileRender(nativeKey, push);
+      return;
+    }
     List<Uint8List>? images;
     if (img != null) {
       images = await _encodeLayers(img);
-      if (images == null) return;
+      if (images == null) {
+        if (mounted && _isProfile && push == _pushSeq) {
+          _profileStage = 'Не удалось подготовить PNG текстуры';
+          _profileWaiting.value = false;
+        }
+        return;
+      }
       if (!mounted || push != _pushSeq || !identical(_image, img) || !identical(_owner, this)) return;
     }
     if (push != _pushSeq || !identical(_owner, this)) return;
@@ -364,12 +494,17 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     _shown = img;
     _shownKey = key;
     try {
-      final ok = await MobileAmbient._channel.invokeMethod<bool>('show', {'key': key, 'images': images});
+      final ok = await MobileAmbient._channel.invokeMethod<bool>('show', {'key': nativeKey, 'images': images});
       if (ok != true) throw StateError('Native ambient rejected texture');
+      await _confirmProfileRender(nativeKey, push);
     } catch (e) {
       if (sent == _sendSeq) {
         _shown = const Object();
         _shownKey = null;
+      }
+      if (mounted && _isProfile && push == _pushSeq) {
+        _profileStage = 'Ошибка передачи текстур OpenGL';
+        _profileWaiting.value = false;
       }
       AppLog.warn('Ambient: native texture update failed', e);
     }
@@ -468,6 +603,63 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     });
   }
 
+  Future<Uint8List?> _waitProfileBytes(MobileAmbientSource source, String id, {required bool wait}) async {
+    final covers = widget.services.covers;
+    Uint8List? peek() => _fileBytes(source, id) ?? covers.peekFile(id);
+    final hit = peek();
+    if (hit != null) return hit;
+    if (!wait) return covers.forFile(id, px: source.filePx, fullscreen: true);
+    final done = Completer<Uint8List?>();
+    void check() {
+      if (!mounted) { if (!done.isCompleted) done.complete(null); return; }
+      final bytes = peek();
+      if (bytes != null && !done.isCompleted) done.complete(bytes);
+    }
+    covers.addListener(check);
+    _bannerWake = check;
+    try {
+      unawaited(covers.forFile(id, px: source.filePx, fullscreen: true).then<void>((bytes) {
+        if (bytes != null && !done.isCompleted) done.complete(bytes);
+      }, onError: (Object _) {}));
+      check();
+      return await done.future.timeout(const Duration(seconds: 30), onTimeout: () => null);
+    } finally {
+      covers.removeListener(check);
+      if (identical(_bannerWake, check)) _bannerWake = null;
+    }
+  }
+
+  Future<ui.Image?> _profileFileImage(MobileAmbientSource source, String file, {required bool wait}) =>
+      _cached('profile-art:$file', () async {
+        final bytes = await _waitProfileBytes(source, file, wait: wait);
+        if (bytes == null) return null;
+        final original = await _decode(bytes);
+        if (original == null) return null;
+        final decoded = <ui.Image>[];
+        try {
+          final raw = await original.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+          if (raw == null) return null;
+          final layers = await compute(prepareProfileTextures, (
+            bytes: raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
+            width: original.width, height: original.height,
+          ));
+          for (final png in layers.pngs) {
+            final image = await _decode(png);
+            if (image == null) return null;
+            decoded.add(image);
+          }
+          final base = decoded.first;
+          _blobs[base] = decoded.skip(1).toList(growable: false);
+          _png[base] = layers.pngs;
+          _profileColors[base] = (sourceColor: layers.sourceColor, textureColor: layers.textureColor);
+          decoded.clear();
+          return base;
+        } finally {
+          original.dispose();
+          for (final image in decoded) image.dispose();
+        }
+      });
+
   static Future<ui.Image?> _colorImage(Color color) => _cached(_colorKey(color), () async {
     // Generate a small source texture, not an additional renderer.
     const rect = Rect.fromLTWH(0, 0, 96, 96);
@@ -543,6 +735,10 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       _attempts = 0;
       _failedFiles.clear();
       _ready = false;
+      if (_isProfile) {
+        _profileStage = 'Ожидание изображения';
+        _profileWaiting.value = source?.files.isNotEmpty ?? false;
+      }
     }
     _key = key;
     final seq = ++_seq;
@@ -569,7 +765,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
 
       // Prefer already prepared textures. Never flash the fallback color when
       // returning to a cached profile or opening a prefetched album.
-      if (!retry) {
+      if (!retry && !_isProfile) {
         final candidates = [
           for (final file in source.files) _fileKey(file),
           if (source.mosaic.isNotEmpty) _mosaicKey(services, source.mosaic),
@@ -584,29 +780,22 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
         }
       }
 
-      // If the initial image is not in the prepared cache, allow the profile
-      // color to appear while Drive is loading. Do not generate color layers
-      // for a warm source or for every album/playlist.
-      if (!retry && !_ready && source.color != null && source.key.startsWith('profile:') && source.files.isNotEmpty && _fileBytes(source, source.files.first) == null) {
-        final color = source.color!;
-        unawaited(_colorImage(color).then((image) {
-          if (valid() && !_ready && image != null) {
-            _setImage(image, imageKey: _colorKey(color));
-          }
-        }));
-      }
-
       var missed = false;
       for (final file in source.files) {
         final before = _fileBytes(source, file);
-        final image = await _fileImage(services, file, px: source.filePx);
+        if (_isProfile) _profileStage = 'Подготовка текстур изображения';
+        final image = _isProfile
+            ? await _profileFileImage(source, file, wait: (!retry || _manualRefresh) && !missed)
+            : await _fileImage(services, file, px: source.filePx);
         if (!valid()) return;
         if (image == null) {
-          _failedFiles[file] = before == null ? null : identityHashCode(before);
+          final attempted = before ?? _fileBytes(source, file);
+          _failedFiles[file] = attempted == null ? null : identityHashCode(attempted);
           missed = true;
           continue;
         }
         _failedFiles.remove(file);
+        if (_isProfile) _profileStage = missed ? 'Подготовлено запасное изображение' : 'Текстуры изображения готовы';
         _setImage(image, imageKey: _fileKey(file));
         if (missed) {
           _retrySource(key!, seq);
@@ -646,6 +835,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       if (source.color != null) {
         final image = await _colorImage(source.color!);
         if (!valid()) return;
+        if (_isProfile) _profileStage = 'Основное изображение недоступно; запасной цвет';
         _setImage(image, imageKey: _colorKey(source.color!));
       } else {
         _setImage(null);
@@ -702,7 +892,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   }
 
   static Future<ui.Image?> _decode(Uint8List bytes) async {
-    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96);
+    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96, allowUpscaling: false);
     try {
       final frame = await codec.getNextFrame();
       return frame.image;
@@ -790,7 +980,21 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     if (MobileAmbient.native) {
       // Страница поверх другой стирает всё под собой до нативного фона — так нижние страницы не просвечивают
-      return widget.overlay ? const CustomPaint(painter: _Hole(), child: SizedBox.expand()) : const SizedBox.expand();
+      final hole = widget.overlay ? const CustomPaint(painter: _Hole(), child: SizedBox.expand()) : const SizedBox.expand();
+      if (!_isProfile) return hole;
+      return Stack(fit: StackFit.expand, children: [
+        hole,
+        ValueListenableBuilder<bool>(
+          valueListenable: _profileWaiting,
+          builder: (_, waiting, __) => IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: waiting ? 1 : 0,
+              duration: _reduceMotion ? Duration.zero : const Duration(milliseconds: 240),
+              child: const ColoredBox(color: C.bg),
+            ),
+          ),
+        ),
+      ]);
     }
     final img = _visibleImage;
     _paintedImage = img;
