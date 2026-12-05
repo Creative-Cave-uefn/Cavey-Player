@@ -120,16 +120,17 @@ class CaveyAndroid extends StatelessWidget {
 // ───────────────────────────── фон и стекло ─────────────────────────────
 
 class Backdrop extends StatelessWidget {
-  const Backdrop({super.key, required this.services, required this.child, this.track, this.source, this.overlay = false});
+  const Backdrop({super.key, required this.services, required this.child, this.track, this.source, this.overlay = false, this.preferTrack = false});
   final MobileServices services;
   final Widget child;
   final Track? track;
   final MobileAmbientSource? source;
   final bool overlay;
+  final bool preferTrack;
 
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-        MobileAmbient(services: services, track: track, source: source, overlay: overlay),
+        MobileAmbient(services: services, track: track, source: source, overlay: overlay, preferTrack: preferTrack),
         child,
       ]);
 }

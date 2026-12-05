@@ -424,7 +424,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final stripW = compact ? 88.0 : 108.0;
     final wide = playerCoverMode.value == 'full';
     final controlsBottom = bottom + 18;
-    final bgLayer = RepaintBoundary(child: Backdrop(services: s, overlay: true, child: const SizedBox.expand()));
+    final bgLayer = RepaintBoundary(child: Backdrop(services: s, overlay: true, preferTrack: true, child: const SizedBox.expand()));
     final coverImg = RepaintBoundary(
       child: SizedBox.expand(
         child: FittedBox(

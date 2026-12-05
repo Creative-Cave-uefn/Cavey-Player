@@ -35,9 +35,9 @@ class MobileAmbientSource {
 
 /// Самый верхний контекстный фон важнее всех обычных фонов текущего трека.
 /// Порядок открытия, а не время последней загрузки картинки, определяет владельца.
-T? selectMobileAmbientOwner<T>(List<T> stack, bool Function(T) contextual) {
+T? selectMobileAmbientOwner<T>(List<T> stack, bool Function(T) contextual, {bool Function(T)? preferTrack}) {
   for (final item in stack.reversed) {
-    if (contextual(item)) return item;
+    if ((preferTrack?.call(item) ?? false) || contextual(item)) return item;
   }
   return stack.isEmpty ? null : stack.last;
 }
@@ -64,11 +64,16 @@ bool shouldRefreshAmbientFile({
 /// На каждом кадре ничего не размывается, поэтому прокрутка не тормозит. Фон замирает,
 /// когда приложение свёрнуто, и замедляется на паузе.
 class MobileAmbient extends StatefulWidget {
-  const MobileAmbient({super.key, required this.services, this.track, this.source, this.overlay = false});
+  const MobileAmbient({super.key, required this.services, this.track, this.source, this.overlay = false, this.preferTrack = false, this.compactTint = false});
   final MobileServices services;
 
   /// Фон открытого поверх всего плеера: пока он есть, нижний фон стоит (его всё равно не видно)
   final bool overlay;
+  /// An explicit playback surface uses the live track, even above a profile.
+  final bool preferTrack;
+  /// Small modal surfaces reuse the prepared base texture as a static tint.
+  /// This avoids clearing through the modal's Material or starting another shader.
+  final bool compactTint;
 
   /// Сколько сейчас открыто фонов-накладок
   static final ValueNotifier<int> overlays = ValueNotifier(0);
@@ -197,7 +202,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     return null;
   }
   static final Expando<({String sourceColor, String textureColor})> _profileColors = Expando();
-  static _MobileAmbientState? get _owner => selectMobileAmbientOwner(_stack, (s) => s._contextual);
+  static _MobileAmbientState? get _owner => selectMobileAmbientOwner(_stack, (s) => s._contextual, preferTrack: (s) => s.widget.preferTrack);
 
   // The fallback still draws only its top visible layer. Notify it after
   // build/dispose, so changing route ownership never calls setState mid-build.
@@ -219,7 +224,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   }
 
   ui.Image? get _visibleImage {
-    if (!widget.overlay || _contextual) return _image;
+    if (!widget.overlay || _contextual || widget.preferTrack) return _image;
     final owner = _owner;
     return owner != null && !identical(owner, this) ? owner._image : _image;
   }
@@ -272,7 +277,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     final watchedNow = widget.source?.files.isNotEmpty ?? false;
     if (watchedBefore && !watchedNow) old.services.covers.removeListener(_coversChanged);
     if (!watchedBefore && watchedNow) widget.services.covers.addListener(_coversChanged);
-    if (old.track?.id != widget.track?.id || old.source?.key != widget.source?.key) {
+    if (old.track?.id != widget.track?.id || old.source?.key != widget.source?.key || old.preferTrack != widget.preferTrack) {
       _sync();
       _refreshOwners();
     }
@@ -428,7 +433,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
         _imageKey = nextKey;
         _ready = true;
       }
-      if (MobileAmbient.native) {
+      if (MobileAmbient.native && !widget.compactTint) {
         update();
       } else {
         setState(update);
@@ -518,7 +523,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     final paused = !moving && _settled;
     if (moving) _settled = false;
     final covered = _stack.isNotEmpty && !identical(_stack.last, this);
-    final mute = _hidden || paused || covered || MobileAmbient._opaqueSettings.value || _reduceMotion;
+    final mute = widget.compactTint || _hidden || paused || covered || MobileAmbient._opaqueSettings.value || _reduceMotion;
     if (_running == !mute) return;
     _running = !mute;
     _timer?.cancel();
@@ -993,6 +998,11 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    if (widget.compactTint) {
+      return ColoredBox(color: C.bg, child: _image == null
+          ? const SizedBox.expand()
+          : RawImage(image: _image, fit: BoxFit.cover, filterQuality: FilterQuality.low));
+    }
     if (MobileAmbient.native) {
       // Страница поверх другой стирает всё под собой до нативного фона — так нижние страницы не просвечивают
       final hole = widget.overlay ? const CustomPaint(painter: _Hole(), child: SizedBox.expand()) : const SizedBox.expand();

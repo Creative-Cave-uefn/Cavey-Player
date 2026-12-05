@@ -16,6 +16,19 @@ void main() {
     expect(owner(['track']), 'track');
   });
 
+  test('Explicit playback sheet follows the song and restores context when closed', () {
+    String? owner(List<String> stack) => selectMobileAmbientOwner(
+      stack, (item) => item == 'profile' || item == 'album' || item == 'playlist',
+      preferTrack: (item) => item == 'player' || item == 'account',
+    );
+    expect(owner(['track', 'profile', 'player']), 'player');
+    expect(owner(['track', 'album', 'account']), 'account');
+    expect(owner(['track', 'playlist', 'player', 'profile']), 'profile');
+    expect(owner(['track', 'album']), 'album');
+    expect(owner(['track']), 'track');
+    expect(owner([]), isNull);
+  });
+
   test('A delayed banner replaces avatar or color after cached bytes arrive', () {
     bool refresh(String? shown, Map<String, int?> failed, Map<String, int> available) =>
         shouldRefreshAmbientFile(
