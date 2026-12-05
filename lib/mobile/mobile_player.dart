@@ -744,9 +744,9 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
             ),
             // Время и полоска меняются несколько раз в секунду: перерисовываются только они
             RepaintBoundary(
-              child: ValueListenableBuilder<Duration>(
-              valueListenable: pl.position,
-              builder: (_, position, __) {
+              child: _EverySecond(
+              player: pl,
+              builder: (position) {
                 final max = pl.duration.inMilliseconds.toDouble();
                 final value = max <= 0 ? 0.0 : (position.inMilliseconds / max).clamp(0.0, 1.0).toDouble();
                 return _ElasticSeek(
@@ -1317,4 +1317,40 @@ class _LaunchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LaunchPainter old) => old.t != t || old.fade != fade || old.target != target;
+}
+
+
+/// Перестраивается раз в секунду (когда меняется время на экране) или после перемотки,
+/// а не на каждое событие позиции: так время и полоска не будят перерисовку без нужды
+class _EverySecond extends StatefulWidget {
+  const _EverySecond({required this.player, required this.builder});
+  final PlayerController player;
+  final Widget Function(Duration position) builder;
+
+  @override
+  State<_EverySecond> createState() => _EverySecondState();
+}
+
+class _EverySecondState extends State<_EverySecond> {
+  int _sec = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.player.position.addListener(_moved);
+  }
+
+  @override
+  void dispose() {
+    widget.player.position.removeListener(_moved);
+    super.dispose();
+  }
+
+  void _moved() {
+    final sec = widget.player.position.value.inSeconds;
+    if (sec != _sec) setState(() => _sec = sec);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(widget.player.position.value);
 }
