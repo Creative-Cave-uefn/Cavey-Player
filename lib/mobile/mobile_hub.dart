@@ -17,6 +17,7 @@ import 'mobile_pages.dart';
 import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
 import 'mobile_youtube_service.dart';
+import 'mobile_youtube_page.dart';
 import 'mobile_library_filter.dart';
 import 'mobile_deezer.dart';
 
@@ -957,6 +958,7 @@ class DownloadedPage extends StatelessWidget {
     return SubPage(
       services: s,
       title: 'Скачано',
+      actions: [IconButton(tooltip: 'Загрузки музыки', icon: const Icon(Icons.add_link_rounded), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(services: s))))],
       child: AnimatedBuilder(
         animation: Listenable.merge([s.cache, s.library]),
         builder: (context, _) {
@@ -1172,12 +1174,24 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
       return;
     }
     if (!MobileYoutubeService.isYoutubeUrl(url)) {
-      setState(() => _error = 'Нужна ссылка YouTube или полная ссылка Deezer на трек, альбом или плейлист. Короткую ссылку Deezer сначала откройте в браузере.');
+      if (url.isEmpty) { setState(() => _error = 'Введите ссылку или название'); return; }
+      final nav = Navigator.of(context);
+      final route = ModalRoute.of(context);
+      final services = s;
+      final folder = _folder;
+      nav.pop();
+      if (route != null) await route.completed;
+      if (nav.mounted) await nav.push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(
+        services: services, initialInput: url, initialFolder: folder,
+      )));
       return;
     }
     setState(() => _error = null);
     HapticFeedback.selectionClick();
-    await s.youtube.download(url, uploadFolderId: _folder);
+    try {
+      await s.youtube.download(url, uploadFolderId: _folder);
+      if (mounted) toast(context, 'Добавлено в очередь');
+    } catch (e) { if (mounted) setState(() => _error = '$e'); }
   }
 
   @override
@@ -1223,7 +1237,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('Скачать по ссылке', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                         SizedBox(height: 2),
-                        Text('YouTube · каталог Deezer', style: TextStyle(fontSize: 13, color: C.muted)),
+                        Text('YouTube · каталог Deezer · поиск', style: TextStyle(fontSize: 13, color: C.muted)),
                       ]),
                     ),
                   ]),
@@ -1235,9 +1249,9 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                         keyboardType: TextInputType.url,
                         autocorrect: false,
                         textInputAction: TextInputAction.go,
-                        onSubmitted: (_) => yt.busy ? null : _download(),
+                        onSubmitted: (_) => _download(),
                         decoration: InputDecoration(
-                          hintText: 'Вставьте ссылку',
+                          hintText: 'Ссылка или название',
                           isDense: true,
                           filled: true,
                           fillColor: const Color(0x40000000),
@@ -1256,7 +1270,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
-                      onPressed: yt.busy ? null : _download,
+                      onPressed: _download,
                       style: FilledButton.styleFrom(backgroundColor: C.accent, foregroundColor: C.accentInk, minimumSize: const Size(0, 48)),
                       child: ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _link,
@@ -1292,6 +1306,16 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                     },
                   ),
               ]),
+              TextButton.icon(icon: const Icon(Icons.list_alt_rounded), label: const Text('Очередь и поиск музыки'), onPressed: () async {
+                final nav = Navigator.of(context);
+                final route = ModalRoute.of(context);
+                final services = s;
+                final folder = _folder;
+                final initial = _link.text;
+                nav.pop();
+                if (route != null) await route.completed;
+                if (nav.mounted) await nav.push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(services: services, initialInput: initial, initialFolder: folder)));
+              }),
               if (_error != null)
                 Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: C.danger, fontSize: 14, height: 1.35))),
               if (up.running || yt.busy || yt.status.isNotEmpty) ...[

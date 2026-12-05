@@ -523,7 +523,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       default:
         return Column(children: [
           pageTitle('Скачано', '', trailing: IconButton(
-            tooltip: 'Скачать аудио с YouTube',
+            tooltip: 'Загрузки музыки',
             icon: Icon(Icons.add_link_rounded, color: C.accent),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => MobileYoutubePage(services: s),

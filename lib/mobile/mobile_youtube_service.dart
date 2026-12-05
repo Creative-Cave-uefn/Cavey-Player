@@ -45,7 +45,7 @@ class MobileYoutubeService extends ChangeNotifier {
         if (job != null && isYoutubeUrl(job.url)) _jobs.add(job);
       }
     }
-    await _save();
+    try { await _save(); } catch (_) { _queueError = 'Не удалось сохранить очередь на диск'; }
   }
 
   Future<void> _save() => library.store.writeJson('mobile_download_jobs.json',
@@ -183,9 +183,11 @@ class MobileYoutubeService extends ChangeNotifier {
           await _changed();
           await _run(job);
         } catch (e) {
-          job.state = _cancelRequested ? MobileDownloadState.cancelled : MobileDownloadState.failed;
-          job.status = _cancelRequested ? 'Отменено' :
-              (e is PlatformException ? e.message ?? e.code : e.toString());
+          if (!job.terminal) {
+            job.state = _cancelRequested ? MobileDownloadState.cancelled : MobileDownloadState.failed;
+            job.status = _cancelRequested ? 'Отменено' :
+                (e is PlatformException ? e.message ?? e.code : e.toString());
+          }
         } finally {
           _active = null;
           _uploading = false;

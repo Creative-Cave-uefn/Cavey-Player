@@ -10,6 +10,8 @@ import '../ui/theme.dart';
 import 'mobile_home.dart';
 import 'mobile_kit.dart';
 import 'mobile_pages.dart';
+import 'mobile_youtube_page.dart';
+import 'mobile_hub.dart' show showAddMusic;
 
 typedef _Catalog = ({String title, List<WebTrack> tracks, bool truncated});
 
@@ -124,6 +126,12 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                         }
                       }),
                 ],
+                OutlinedButton.icon(onPressed: () => showAddMusic(context, s), icon: const Icon(Icons.upload_file_rounded), label: const Text('Импортировать свой аудиофайл')),
+                if (catalog.tracks.length == 1) TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(
+                    services: s, initialInput: '${catalog.tracks.first.artist} ${catalog.tracks.first.title}',
+                  ))),
+                  icon: const Icon(Icons.search_rounded), label: const Text('Отдельно поискать на YouTube')),
                 const SizedBox(height: 8),
                 const Text('Каталог предоставляет метаданные и доступные отрывки. Полные записи доступны здесь только из вашей медиатеки; офлайн-загрузка каталога Deezer выполняется в официальном приложении.',
                   style: TextStyle(color: C.muted, fontSize: 13, height: 1.4)),
