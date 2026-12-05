@@ -203,6 +203,7 @@ class MobileServices {
     final wave = await WaveService.open(store, library, player, social, web, downloads);
     wave.discover = false;
     final youtube = MobileYoutubeService(library);
+    await youtube.load();
     return MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
         lyrics, social, web, preview, wave, youtube, jam);

@@ -186,10 +186,11 @@ class MainActivity : AudioServiceActivity() {
 
     private val youtubeExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var youtubeBusy = false
+    @Volatile private var youtubeCancelled = false
 
     private fun validYoutubeUrl(url: String): Boolean {
         val uri = Uri.parse(url)
-        if (uri.scheme != "https" || uri.userInfo != null) return false
+        if (uri.scheme != "https" || uri.userInfo != null || (uri.port != -1 && uri.port != 443)) return false
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         if (host == "youtu.be" || host == "www.youtu.be") return uri.pathSegments.isNotEmpty()
         if (host !in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")) return false
@@ -294,6 +295,41 @@ class MainActivity : AudioServiceActivity() {
         android.util.Log.i("CaveyYoutube", "yt-dlp $version")
     }
 
+    private fun resolveYoutube(input: String, playlist: Boolean, result: MethodChannel.Result) {
+        val uri = Uri.parse(input)
+        val valid = if (playlist) {
+            uri.scheme == "https" && uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
+            uri.host?.lowercase(Locale.ROOT) in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com") &&
+            uri.path == "/playlist" && (uri.getQueryParameter("list") ?: "").matches(Regex("[A-Za-z0-9_-]{1,150}"))
+        } else input.isNotBlank() && input.length <= 200 && uri.scheme == null && !input.contains("://")
+        if (!valid) { result.error("invalid_query", "Неверная ссылка или запрос", null); return }
+        if (youtubeBusy) { result.error("busy", "Другая загрузка уже выполняется", null); return }
+        youtubeBusy = true
+        youtubeExecutor.execute {
+            try {
+                YtDlp.init(applicationContext)
+                try { refreshYtDlp(24L * 3600 * 1000, false) } catch (_: Exception) {}
+                activateYtDlp()
+                val py = com.chaquo.python.Python.getInstance()
+                val scope = py.getBuiltins().callAttr("dict")
+                py.getBuiltins().callAttr("exec", YT_RUNNER, scope)
+                val qjs = File(applicationInfo.nativeLibraryDir, "libqjs.so")
+                val json = scope.callAttr("get", "resolve").call(input, playlist, if (qjs.canExecute()) qjs.absolutePath else "").toString()
+                val arr = org.json.JSONArray(json)
+                val rows = (0 until arr.length()).map { i ->
+                    val row = arr.getJSONObject(i)
+                    mapOf("id" to row.getString("id"), "title" to row.optString("title"),
+                        "channel" to row.optString("channel"), "seconds" to row.optInt("seconds"))
+                }
+                youtubeBusy = false
+                runOnUiThread { result.success(rows) }
+            } catch (e: Exception) {
+                youtubeBusy = false
+                runOnUiThread { result.error("resolve_failed", e.message ?: "Не удалось получить список YouTube", null) }
+            }
+        }
+    }
+
     private fun startYoutubeDownload(url: String, channel: MethodChannel, result: MethodChannel.Result) {
         if (!validYoutubeUrl(url)) {
             result.error("invalid_url", "Нужна HTTPS-ссылка на одно видео YouTube", null)
@@ -304,6 +340,7 @@ class MainActivity : AudioServiceActivity() {
             return
         }
         youtubeBusy = true
+        youtubeCancelled = false
         youtubeExecutor.execute {
             var taskDir: File? = null
             try {
@@ -342,11 +379,16 @@ class MainActivity : AudioServiceActivity() {
                     else android.util.Log.w("CaveyYoutube", "QuickJS нет в сборке — YouTube может отказать")
                     args += url
                     try {
-                        runYtDlp(args) { percent, line -> progress(percent, line) }
+                        check(!youtubeCancelled) { "Отменено" }
+                        runYtDlp(args) { percent, line ->
+                            check(!youtubeCancelled) { "Отменено" }
+                            progress(percent, line)
+                        }
+                        check(!youtubeCancelled) { "Отменено" }
                         break
                     } catch (error: Exception) {
                         val refused = (error.message ?: "").let { it.contains("403") || it.contains("Forbidden") }
-                        if (!refused || retried) throw error
+                        if (youtubeCancelled || !refused || retried) throw error
                         retried = true
                         progress(0.0, "YouTube отказал — проверяю обновление загрузчика…")
                         val updated = try { refreshYtDlp(0, true) } catch (e: Exception) {
@@ -363,16 +405,17 @@ class MainActivity : AudioServiceActivity() {
                     ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) == "m4a" && it.length() > 0L }
                     ?.maxByOrNull { it.lastModified() }
                     ?: throw IllegalStateException("Загрузчик не создал M4A файл")
+                youtubeBusy = false
                 runOnUiThread {
                     result.success(mapOf("path" to file.absolutePath, "size" to file.length()))
                 }
             } catch (error: Exception) {
                 taskDir?.deleteRecursively() // недокачанное не оставляем
-                runOnUiThread {
-                    result.error("download_failed", error.message ?: "Не удалось скачать аудио", null)
-                }
-            } finally {
+                val cancelled = youtubeCancelled
                 youtubeBusy = false
+                runOnUiThread {
+                    result.error(if (cancelled) "download_cancelled" else "download_failed", error.message ?: "Не удалось скачать аудио", null)
+                }
             }
         }
     }
@@ -484,6 +527,8 @@ class MainActivity : AudioServiceActivity() {
                 "download" -> startYoutubeDownload(
                     call.argument<String>("url") ?: "", youtubeChannel, result
                 )
+                "resolve" -> resolveYoutube(call.argument<String>("input") ?: "", call.argument<Boolean>("playlist") == true, result)
+                "cancel" -> { youtubeCancelled = true; result.success(null) }
                 else -> result.notImplemented()
             }
         }
@@ -545,6 +590,29 @@ def run(argv, cb):
     opts['progress_hooks'] = [hook]
     with yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.download(urls)
+
+def resolve(value, playlist, qjs):
+    import json, re
+    # Public metadata only; no cookies, downloads or arbitrary extractor URLs.
+    opts = {'quiet': True, 'skip_download': True, 'extract_flat': 'in_playlist',
+            'playlistend': 100 if playlist else 15, 'socket_timeout': 20}
+    if qjs:
+        opts['js_runtimes'] = {'quickjs': {'path': qjs}}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(value if playlist else 'ytsearch15:' + value, download=False)
+        out = []
+        seen = set()
+        for row in (info or {}).get('entries') or []:
+            if not row:
+                continue
+            id = str(row.get('id') or '')
+            if id in seen or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', id):
+                continue
+            seen.add(id)
+            out.append({'id': id, 'title': row.get('title') or id,
+                        'channel': row.get('channel') or row.get('uploader') or '',
+                        'seconds': int(row.get('duration') or 0)})
+        return json.dumps(out)
 """
     }
 }

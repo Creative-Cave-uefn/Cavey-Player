@@ -135,7 +135,9 @@ class _SongsPageState extends State<SongsPage> {
         )),
       );
       if (mounted && result != null) setState(() {
-        (_artist, _year, _liked) = result;
+        _artist = result.$1;
+        _year = result.$2;
+        _liked = result.$3;
         _selected.clear();
       });
     } finally { artist.dispose(); year.dispose(); }
