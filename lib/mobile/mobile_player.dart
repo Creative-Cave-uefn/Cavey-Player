@@ -44,11 +44,52 @@ class MiniBarSpot {
 /// Плеер — обычная страница поверх приложения (как раньше), без своего навигатора: так у него есть
 /// Material, кнопка «Назад» и меню трека работают как везде. Прозрачная: под ней видно приложение,
 /// а сам бар растёт в плеер уже внутри неё
-void showPlayer(BuildContext context, MobileServices services) {
+void showPlayer(BuildContext context, MobileServices services, {bool follow = false}) {
   if (services.player.current == null || playerShown.value) return;
   HapticFeedback.selectionClick();
   playerShown.value = true;
+  PlayerFollow._following = follow;
+  PlayerFollow._pending = 0;
   Navigator.of(context, rootNavigator: true).push(_PlayerRoute(services));
+}
+
+/// Плеер, который тянут вверх за мини-бар: он идёт за пальцем, а не открывается сам.
+/// Пока страница плеера строится, смещение копится и применяется на первом кадре
+class PlayerFollow {
+  static bool _following = false;
+  static double _pending = 0;
+  static _PlayerSheetState? _live;
+
+  /// Путь бара до верха экрана: на него приходится раскрытие от 0 до 1
+  static double get _travel => math.max(200.0, MiniBarSpot.rect?.top ?? 600);
+
+  static void update(double dy) {
+    if (!_following) return;
+    final d = -dy / _travel;
+    final s = _live;
+    if (s == null || !s.mounted) {
+      _pending = (_pending + d).clamp(0.0, 1.0);
+      return;
+    }
+    s.p.value = (s.p.value + d).clamp(0.0, 1.05);
+  }
+
+  static void end(double velocity) {
+    if (!_following) return;
+    _following = false;
+    final s = _live;
+    if (s == null || !s.mounted) {
+      // Страница ещё не успела появиться: решаем по скорости, она откроется сама
+      if (velocity > 200 && _pending < 0.3) s?.collapse();
+      return;
+    }
+    final v = -velocity / _travel;
+    if (s.p.value + v * 0.2 > 0.3) {
+      springTo(s.p, 1, response: 0.36, damping: 0.86, velocity: v, reduce: s.reduce);
+    } else {
+      s.collapse(v);
+    }
+  }
 }
 
 class _PlayerRoute extends PageRoute<void> {
@@ -183,9 +224,15 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     p.addListener(_tick);
     off.addListener(_tick);
     s.player.addListener(_playerChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) springTo(p, 1, response: 0.34, reduce: reduce);
-    });
+    PlayerFollow._live = this;
+    if (PlayerFollow._following) {
+      // Тянут пальцем: стоим там, куда его довели, дальше ведёт PlayerFollow
+      p.value = PlayerFollow._pending;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) springTo(p, 1, response: 0.34, reduce: reduce);
+      });
+    }
     // Состояние паузы запоминаем сразу: иначе плеер, открытый на паузе, после пуска оставлял обложку
     // уменьшенной (как на паузе) — и это было видно, например, при выходе из текста
     _wasPlaying = s.player.playing;
@@ -194,6 +241,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
 
   @override
   void dispose() {
+    if (PlayerFollow._live == this) PlayerFollow._live = null;
     s.player.removeListener(_playerChanged);
     for (final c in [p, off, ly, art, swipe]) {
       c.dispose();

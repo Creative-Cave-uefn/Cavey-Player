@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -707,39 +708,145 @@ class DownloadedPage extends StatelessWidget {
     final s = services;
     return SubPage(
       services: s,
-      title: 'Скачано на телефон',
+      title: 'Скачано',
       child: AnimatedBuilder(
-        animation: Listenable.merge([s.cache, s.library, s.player]),
+        animation: Listenable.merge([s.cache, s.library]),
         builder: (context, _) {
           final cache = s.cache;
           final ids = s.settings.offlineTracks;
           final tracks = s.library.allTracks.where((t) => ids.contains(t.id)).toList();
           final ready = tracks.where((t) => cache.has(t.id)).length;
-          return Column(children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
-              child: Row(children: [
-                Expanded(
-                  child: Text(
-                    tracks.isEmpty
-                        ? 'Нажмите «Скачать» у альбома, плейлиста или трека, и он будет играть без интернета'
-                        : '$ready из ${tracks.length} · ${formatBytes(cache.offlineBytes)}${cache.pending > 0 ? ' · качается ${cache.pending}' : ''}',
-                    style: const TextStyle(color: C.muted, fontSize: 14, height: 1.35),
-                  ),
-                ),
-                if (tracks.isNotEmpty)
-                  TextButton(
-                    onPressed: () async {
-                      final ok = await confirm(context, 'Убрать все загрузки?', 'Треки останутся в общей библиотеке и в кэше, пока хватает места.');
-                      if (ok) await cache.setTracksOffline(List.of(ids), false);
-                    },
-                    child: Text('Убрать все', style: TextStyle(color: C.accent)),
-                  ),
-              ]),
+          final auto = s.settings.viewOf('mobile.autoLiked', '0') == '1';
+          return CustomScrollView(slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: _StorageBar(services: s, ready: ready, total: tracks.length),
+              ),
             ),
-            Expanded(child: TrackList(services: s, tracks: tracks, onPlay: (t, i) => playTracks(context, s, t, i), onToast: (m) => toast(context, m))),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Glass(
+                  radius: 16,
+                  color: C.surface,
+                  child: Column(children: [
+                    SwitchListTile(
+                      value: auto,
+                      activeColor: C.accentInk,
+                      activeTrackColor: C.accent,
+                      title: const Text('Скачивать любимое', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: const Text('Песни с сердечком сразу сохраняются на телефон', style: TextStyle(color: C.muted, fontSize: 13)),
+                      onChanged: (on) async {
+                        HapticFeedback.selectionClick();
+                        s.settings.view['mobile.autoLiked'] = on ? '1' : '0';
+                        await s.library.saveSettings();
+                        if (on) {
+                          final missing = [for (final t in s.library.liked) if (!cache.isTrackOffline(t.id)) t.id];
+                          if (missing.isNotEmpty) await cache.setTracksOffline(missing, true);
+                        }
+                      },
+                    ),
+                    if (tracks.isNotEmpty) ...[
+                      const Divider(height: 1, indent: 16, color: Color(0x14FFFFFF)),
+                      ListTile(
+                        title: Text('Убрать все загрузки', style: TextStyle(color: C.danger, fontWeight: FontWeight.w600)),
+                        onTap: () async {
+                          final ok = await confirm(context, 'Убрать все загрузки?', 'Треки останутся в общей библиотеке и в кэше, пока хватает места.');
+                          if (ok) await cache.setTracksOffline(List.of(ids), false);
+                        },
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
+            ),
+            if (tracks.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(32, 24, 32, 120),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(Icons.download_rounded, size: 44, color: C.faint),
+                    SizedBox(height: 12),
+                    Text('Пока ничего не скачано', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                    SizedBox(height: 6),
+                    Text('Нажмите «Скачать» у альбома, плейлиста или трека — он будет играть без интернета',
+                        textAlign: TextAlign.center, style: TextStyle(color: C.muted, height: 1.35)),
+                  ]),
+                ),
+              )
+            else
+              SliverList.builder(
+                itemCount: tracks.length,
+                itemBuilder: (_, i) => TrackTile(
+                  services: s,
+                  track: tracks[i],
+                  onTap: () => playTracks(context, s, tracks, i),
+                  onToast: (m) => toast(context, m),
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 140)),
           ]);
         },
+      ),
+    );
+  }
+}
+
+/// Полоса памяти: скачанное вручную, кэш прослушанного и сколько ещё можно занять кэшем
+class _StorageBar extends StatelessWidget {
+  const _StorageBar({required this.services, required this.ready, required this.total});
+  final MobileServices services;
+  final int ready;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final cache = services.cache;
+    final manual = cache.offlineBytes;
+    final auto = math.max(0, cache.sizeBytes - manual);
+    final room = math.max(0, cache.limitBytes - auto);
+    final all = math.max(1, manual + auto + room);
+    Widget seg(int bytes, Color c) => bytes <= 0 ? const SizedBox.shrink() : Expanded(flex: math.max(1, (bytes * 1000 / all).round()), child: ColoredBox(color: c));
+    Widget key(Color c, String label, int bytes) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 6),
+          Text('$label ${formatBytes(bytes)}', style: const TextStyle(color: C.muted, fontSize: 13)),
+        ]);
+    const cacheColor = Color(0xFF5FD3B4);
+    return Glass(
+      radius: 16,
+      color: C.surface,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            total == 0 ? 'На телефоне' : '$ready из $total ${plural(total, 'песни', 'песен', 'песен')} на телефоне',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          if (cache.pending > 0) ...[
+            const SizedBox(height: 2),
+            Text('Качается ещё ${cache.pending}', style: TextStyle(color: C.accent, fontSize: 13)),
+          ],
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: SizedBox(
+              height: 10,
+              child: ColoredBox(
+                color: const Color(0x1AFFFFFF),
+                child: Row(children: [seg(manual, C.accent), seg(auto, cacheColor), seg(room, Colors.transparent)]),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(spacing: 14, runSpacing: 6, children: [
+            key(C.accent, 'Скачано', manual),
+            key(cacheColor, 'Кэш', auto),
+            key(const Color(0x33FFFFFF), 'Свободно в кэше', room),
+          ]),
+        ]),
       ),
     );
   }

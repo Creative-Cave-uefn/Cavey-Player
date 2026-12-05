@@ -353,6 +353,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     super.initState();
     loadPlayerLook(s);
     _loadHotbar();
+    // «Скачивать любимое»: новые лайки сразу ставятся в загрузки
+    s.library.addListener(_autoLiked);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _autoLiked());
     // Сообщения библиотеки (загрузка, ошибки сохранения) — внизу экрана
     _messages = s.library.messages.stream.listen(toast);
     // «Поделиться» из других приложений, виджеты рабочего стола и кнопка «Моя волна» в уведомлении
@@ -369,6 +372,16 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     WidgetsBinding.instance.addPostFrameCallback((_) => PhoneBridge.listen());
   }
 
+  int _likedSeen = -1;
+  void _autoLiked() {
+    if (s.settings.viewOf('mobile.autoLiked', '0') != '1') return;
+    final liked = s.library.liked;
+    if (liked.length == _likedSeen) return;
+    _likedSeen = liked.length;
+    final missing = [for (final t in liked) if (!s.cache.isTrackOffline(t.id)) t.id];
+    if (missing.isNotEmpty) unawaited(s.cache.setTracksOffline(missing, true));
+  }
+
   @override
   void dispose() {
     _messages?.cancel();
@@ -379,6 +392,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     pill.dispose();
     dockC.dispose();
     searchCtl.dispose();
+    s.library.removeListener(_autoLiked);
     super.dispose();
   }
 
@@ -2575,6 +2589,9 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
   double _dx = 0;
   double _from = 0;
   double _w = 300;
+  // Перетаскивание вверх: сколько уже протянули и открыт ли плеер
+  double? _lift;
+  bool _lifted = false;
 
   MobileServices get services => widget.services;
   VoidCallback get onOpen => widget.onOpen;
@@ -2639,11 +2656,33 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
           },
           onHorizontalDragUpdate: (d) => setState(() => _dx += d.delta.dx),
           onHorizontalDragEnd: (d) => _end(d.primaryVelocity ?? 0),
-          onVerticalDragEnd: (d) {
-            if ((d.primaryVelocity ?? 0) < -300) {
-              _report();
-              onOpen();
+          // Вверх — плеер идёт за пальцем: открывается, как только палец сдвинулся, и следует за ним
+          onVerticalDragStart: (_) => _lift = 0,
+          onVerticalDragUpdate: (d) {
+            if (_lift == null) return;
+            if (!_lifted) {
+              _lift = _lift! + d.delta.dy;
+              if (_lift! < -6) {
+                _lifted = true;
+                _report();
+                showPlayer(context, services, follow: true);
+                PlayerFollow.update(_lift!);
+              } else if (_lift! > 20) {
+                _lift = null;
+              }
+              return;
             }
+            PlayerFollow.update(d.delta.dy);
+          },
+          onVerticalDragEnd: (d) {
+            if (_lifted) PlayerFollow.end(d.primaryVelocity ?? 0);
+            _lift = null;
+            _lifted = false;
+          },
+          onVerticalDragCancel: () {
+            if (_lifted) PlayerFollow.end(0);
+            _lift = null;
+            _lifted = false;
           },
           child: Transform.translate(
             offset: Offset(_dx, 0),
