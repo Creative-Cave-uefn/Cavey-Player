@@ -1990,36 +1990,35 @@ class CollectionPage extends StatelessWidget {
                       left: 0,
                       right: 0,
                       top: titleTop + 94,
-                      child: FadeTransition(opacity: chrome, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        _CircleBtn(onTap: tracks.isEmpty ? null : () => play(context, shuffle: true), icon: Icons.shuffle_rounded, tooltip: 'Перемешать'),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 200,
-                          height: 50,
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(shape: const StadiumBorder(), textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                            onPressed: tracks.isEmpty ? null : () => play(context),
-                            icon: const Icon(Icons.play_arrow_rounded, size: 26),
-                            label: const Text('Воспроизвести'),
-                          ),
+                      child: FadeTransition(
+                        opacity: chrome,
+                        // Как в Apple Music: две равные кнопки «Слушать» и «Перемешать», серые с жёлтым текстом,
+                        // сердечко рядом
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Row(children: [
+                            Expanded(child: _PillAction(icon: Icons.play_arrow_rounded, label: 'Слушать', onTap: tracks.isEmpty ? null : () => play(context))),
+                            const SizedBox(width: 10),
+                            Expanded(child: _PillAction(icon: Icons.shuffle_rounded, label: 'Перемешать', onTap: tracks.isEmpty ? null : () => play(context, shuffle: true))),
+                            const SizedBox(width: 10),
+                            _CircleBtn(
+                              tooltip: 'В любимое',
+                              icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                              color: fav ? C.accent : C.text,
+                              onTap: al == null && ar == null
+                                  ? null
+                                  : () {
+                                      HapticFeedback.lightImpact();
+                                      if (al != null) {
+                                        lib.toggleFavAlbum(al);
+                                      } else {
+                                        lib.toggleFavArtist(ar!.key);
+                                      }
+                                    },
+                            ),
+                          ]),
                         ),
-                        const SizedBox(width: 12),
-                        _CircleBtn(
-                          tooltip: 'В любимое',
-                          icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                          color: fav ? C.accent : C.text,
-                          onTap: al == null && ar == null
-                              ? null
-                              : () {
-                                  HapticFeedback.lightImpact();
-                                  if (al != null) {
-                                    lib.toggleFavAlbum(al);
-                                  } else {
-                                    lib.toggleFavArtist(ar!.key);
-                                  }
-                                },
-                        ),
-                      ])),
+                      ),
                     ),
                   ]),
                 ),
@@ -2084,6 +2083,32 @@ class CollectionPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Кнопка-пилюля альбома: серая подложка, жёлтые значок и текст
+class _PillAction extends StatelessWidget {
+  const _PillAction({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: const Color(0x3D767680),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: SizedBox(
+            height: 48,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(icon, size: 22, color: onTap == null ? C.faint : C.accent),
+              const SizedBox(width: 8),
+              Text(label, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: onTap == null ? C.faint : C.accent)),
+            ]),
+          ),
+        ),
+      );
 }
 
 class _CircleBtn extends StatelessWidget {
@@ -2805,14 +2830,43 @@ class _OutputPillState extends State<_OutputPill> {
 /// Меню трека как в макете: размытый фон, строка с треком, быстрые действия и список
 Future<void> showTrackMenu(BuildContext context, MobileServices services, Track track, {void Function(String)? onToast}) {
   final nav = Navigator.of(context, rootNavigator: true);
+  // Меню растёт из строки, на которую нажали (как в Apple Music): точка роста — центр этой строки
+  var origin = Alignment.center;
+  final box = context.findRenderObject();
+  final screen = MediaQuery.sizeOf(context);
+  if (box is RenderBox && box.hasSize && screen.width > 0) {
+    final c = box.localToGlobal(box.size.center(Offset.zero));
+    origin = Alignment((c.dx / screen.width) * 2 - 1, ((c.dy / screen.height) * 2 - 1).clamp(-1.0, 1.0));
+  }
+  HapticFeedback.mediumImpact();
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Закрыть',
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 180),
+    transitionDuration: const Duration(milliseconds: 320),
     pageBuilder: (ctx, _, __) => _TrackMenu(services: services, track: track, onToast: onToast, nav: nav),
-    transitionBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+    transitionBuilder: (_, a, __, child) {
+      final grow = CurvedAnimation(parent: a, curve: const Cubic(0.34, 1.3, 0.64, 1), reverseCurve: Curves.easeInCubic);
+      return Stack(children: [
+        // Затемнение без живого размытия: оно дорогое и давало подтормаживания
+        Positioned.fill(
+          child: IgnorePointer(
+            child: FadeTransition(opacity: a, child: const ColoredBox(color: Color(0xC70A0A12))),
+          ),
+        ),
+        Positioned.fill(
+          child: FadeTransition(
+            opacity: CurvedAnimation(parent: a, curve: const Interval(0, 0.5), reverseCurve: const Interval(0.3, 1)),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.6, end: 1).animate(grow),
+              alignment: origin,
+              child: RepaintBoundary(child: child),
+            ),
+          ),
+        ),
+      ]);
+    },
   );
 }
 
@@ -2831,7 +2885,7 @@ class _TrackMenu extends StatelessWidget {
     Future<void> openCollection(String title, List<Track> tracks, Track? cover) async {
       close();
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      nav.push(MaterialPageRoute<void>(builder: (_) => CollectionPage(services: services, title: title, tracks: tracks, cover: cover)));
+      nav.push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover)));
     }
 
     Widget item(IconData icon, String text, VoidCallback onTap, {Color color = C.text}) => InkWell(
@@ -2876,22 +2930,21 @@ class _TrackMenu extends StatelessWidget {
         Positioned.fill(
           child: GestureDetector(
             onTap: close,
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
-              child: const ColoredBox(color: Color(0x800A0A18)),
-            ),
+            child: const ColoredBox(color: Colors.transparent),
           ),
         ),
         SafeArea(
           child: Center(
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Container(
+                Transform.scale(
+                  scale: 1.02,
+                  child: Container(
                   height: 58,
                   margin: const EdgeInsets.symmetric(horizontal: 16),
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0x29FFFFFF),
+                    color: const Color(0xFF26262F),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: const Color(0x42FFFFFF)),
                     boxShadow: const [BoxShadow(color: Color(0x73000000), blurRadius: 34, offset: Offset(0, 14))],
@@ -2909,17 +2962,17 @@ class _TrackMenu extends StatelessWidget {
                     if ((track.durationMs ?? 0) > 0)
                       Text(_PlayerSheetState.time(Duration(milliseconds: track.durationMs!)), style: const TextStyle(fontSize: 14, color: Color(0xB8FFFFFF))),
                   ]),
+                  ),
                 ),
                 const SizedBox(height: 14),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(26),
-                  child: BackdropFilter(
-                    filter: ui.ImageFilter.blur(sigmaX: 34, sigmaY: 34),
-                    child: Container(
+                  child: Builder(
+                    builder: (_) => Container(
                       width: 318,
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: const Color(0xB31E1E28),
+                        color: const Color(0xF51E1E28),
                         borderRadius: BorderRadius.circular(26),
                         border: Border.all(color: const Color(0x33FFFFFF)),
                       ),
