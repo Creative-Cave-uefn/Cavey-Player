@@ -59,7 +59,7 @@ ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required Wi
     builder: builder,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     modalBarrierColor: const Color(0x73000000),
-    backgroundColor: const Color(0xFF1C1C24),
+    backgroundColor: C.panel,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     clipBehavior: Clip.antiAlias,
     constraints: const BoxConstraints(maxWidth: 560),

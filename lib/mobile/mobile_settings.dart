@@ -40,33 +40,33 @@ class _AccountSheet extends StatelessWidget {
                 KitRoundButton(icon: Icons.close_rounded, tooltip: 'Закрыть', onTap: () => Navigator.of(context).pop()),
               ]),
             ),
-            KitGroup(children: [
-              KitRow(title: 'Моя страница', leading: const KitIconTile(Icons.person_rounded),
+            KitGroup(glass: true, children: [
+              KitRow(title: 'Моя страница', leading: const _SettingsIcon(Icons.person_rounded),
                   onTap: () => choose(_AccountDestination.profile)),
               AnimatedBuilder(
                 animation: s.updater,
                 builder: (_, __) => KitRow(
                   title: 'Настройки',
-                  leading: const KitIconTile(Icons.settings_rounded),
+                  leading: const _SettingsIcon(Icons.settings_rounded, accent: true),
                   subtitle: s.updater.available == null ? null : 'Доступно обновление',
                   onTap: () => choose(_AccountDestination.settings),
                 ),
               ),
             ]),
             const KitSection('Быстрый доступ'),
-            KitGroup(children: [
-              KitRow(title: 'Новинки', leading: const KitIconTile(Icons.new_releases_outlined),
+            KitGroup(glass: true, children: [
+              KitRow(title: 'Новинки', leading: const _SettingsIcon(Icons.new_releases_outlined),
                   onTap: () => choose(_AccountDestination.releases)),
               AnimatedBuilder(
                 animation: s.social,
                 builder: (_, __) => KitRow(
                   title: 'Компания',
-                  leading: const KitIconTile(Icons.groups_rounded),
+                  leading: const _SettingsIcon(Icons.groups_rounded),
                   value: s.social.notices.isEmpty ? null : '${s.social.notices.length}',
                   onTap: () => choose(_AccountDestination.company),
                 ),
               ),
-              KitRow(title: 'Скачано', leading: const KitIconTile(Icons.download_done_rounded),
+              KitRow(title: 'Скачано', leading: const _SettingsIcon(Icons.download_done_rounded),
                   onTap: () => choose(_AccountDestination.downloads)),
             ]),
           ]),
@@ -76,18 +76,31 @@ class _AccountSheet extends StatelessWidget {
   }
 }
 
+/// Icons follow the library rows: quiet glass, accent reserved for meaning.
+class _SettingsIcon extends StatelessWidget {
+  const _SettingsIcon(this.icon, {this.accent = false});
+  final IconData icon;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 30,
+    height: 30,
+    child: Icon(icon, size: 23, color: accent ? C.accent : C.muted),
+  );
+}
+
 class _SettingsScaffold extends StatefulWidget {
-  const _SettingsScaffold({required this.title, required this.child});
+  const _SettingsScaffold({required this.services, required this.title, required this.children});
+  final MobileServices services;
   final String title;
-  final Widget child;
+  final List<Widget> children;
 
   @override
   State<_SettingsScaffold> createState() => _SettingsScaffoldState();
 }
 
 class _SettingsScaffoldState extends State<_SettingsScaffold> {
-  static const _background = Color(0xFF111118);
-
   @override
   void initState() {
     super.initState();
@@ -101,23 +114,16 @@ class _SettingsScaffoldState extends State<_SettingsScaffold> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: _background,
-    appBar: AppBar(
-      backgroundColor: _background,
-      surfaceTintColor: Colors.transparent,
-      scrolledUnderElevation: 0,
-      title: Text(widget.title, style: display(20, weight: FontWeight.w700)),
-      leading: Padding(
-        padding: const EdgeInsets.only(left: 8),
-        child: Center(child: KitRoundButton(
-          icon: Icons.chevron_left_rounded,
-          tooltip: 'Назад',
-          onTap: () => Navigator.of(context).maybePop(),
-        )),
-      ),
-    ),
-    body: SafeArea(top: false, child: widget.child),
+  Widget build(BuildContext context) => KitPage(
+    services: widget.services,
+    title: widget.title,
+    showMiniPlayer: false,
+    // Use the existing native backdrop, already paused by the settings guard.
+    // The fallback is the regular Cavey base color, never another ambient engine.
+    backgroundColor: MobileAmbient.native ? C.bg.withValues(alpha: 0.72) : C.bg,
+    slivers: [
+      SliverList.list(children: widget.children),
+    ],
   );
 }
 
@@ -141,17 +147,18 @@ class _MobileSettingsPageState extends State<_MobileSettingsPage> {
 
   @override
   Widget build(BuildContext context) => _SettingsScaffold(
+    services: s,
     title: 'Настройки',
-    child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+    children: [
       const KitSection('Персонализация'),
-      KitGroup(children: [
+      KitGroup(glass: true, children: [
         KitRow(
-          title: 'Плеер', leading: const KitIconTile(Icons.wallpaper_rounded),
+          title: 'Плеер', leading: const _SettingsIcon(Icons.wallpaper_rounded),
           subtitle: playerCoverMode.value == 'full' ? 'Обложка во всю ширину' : 'Квадратная обложка',
           onTap: () => _open(PlayerLookPage(services: s)),
         ),
         KitRow(
-          title: 'Панель вкладок', leading: const KitIconTile(Icons.view_week_rounded),
+          title: 'Панель вкладок', leading: const _SettingsIcon(Icons.view_week_rounded),
           value: '${widget.hotbarCount()} из 4',
           onTap: () async {
             await widget.onOpenHotbar();
@@ -160,37 +167,37 @@ class _MobileSettingsPageState extends State<_MobileSettingsPage> {
         ),
       ]),
       const KitSection('Данные и память'),
-      KitGroup(children: [
+      KitGroup(glass: true, children: [
         AnimatedBuilder(
           animation: s.cache,
           builder: (_, __) => KitRow(
-            title: 'Хранилище и кэш', leading: const KitIconTile(Icons.storage_rounded),
+            title: 'Хранилище и кэш', leading: const _SettingsIcon(Icons.storage_rounded),
             value: formatBytes(s.cache.sizeBytes),
             onTap: () => _open(_StorageSettings(services: s)),
           ),
         ),
         KitRow(
-          title: 'Автозагрузка любимого', leading: const KitIconTile(Icons.download_rounded),
+          title: 'Автозагрузка любимого', leading: const _SettingsIcon(Icons.download_rounded),
           value: s.settings.viewOf('mobile.autoLiked', '0') == '1' ? 'Вкл.' : 'Выкл.',
           onTap: () => _open(_DownloadSettings(services: s)),
         ),
       ]),
       const KitSection('Приложение'),
-      KitGroup(children: [
+      KitGroup(glass: true, children: [
         KitRow(
-          title: 'Аккаунт', leading: const KitIconTile(Icons.account_circle_outlined),
+          title: 'Аккаунт', leading: const _SettingsIcon(Icons.account_circle_outlined),
           onTap: () => _open(_AccountSettings(services: s)),
         ),
         AnimatedBuilder(
           animation: s.updater,
           builder: (_, __) => KitRow(
-            title: 'Обновления и версия', leading: const KitIconTile(Icons.system_update_rounded),
+            title: 'Обновления и версия', leading: const _SettingsIcon(Icons.system_update_rounded),
             subtitle: s.updater.available == null ? (kAppVersion.isEmpty ? 'dev' : kAppVersion) : 'Доступна ${s.updater.available!.version}',
             onTap: () => _open(_UpdateSettings(services: s)),
           ),
         ),
       ]),
-    ]),
+    ],
   );
 }
 
@@ -200,10 +207,11 @@ class _StorageSettings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _SettingsScaffold(
+    services: services,
     title: 'Хранилище и кэш',
-    child: ListView(padding: const EdgeInsets.all(16), children: [
-      StorageCard(services: services),
-    ]),
+    children: [
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: StorageCard(services: services)),
+    ],
   );
 }
 
@@ -248,19 +256,20 @@ class _DownloadSettingsState extends State<_DownloadSettings> {
 
   @override
   Widget build(BuildContext context) => _SettingsScaffold(
+    services: widget.services,
     title: 'Автоматические загрузки',
-    child: ListView(padding: const EdgeInsets.only(top: 16, bottom: 24), children: [
-      KitGroup(footer: 'При выключении уже скачанные композиции остаются на телефоне.', children: [
+    children: [
+      KitGroup(glass: true, footer: 'При выключении уже скачанные композиции остаются на телефоне.', children: [
         KitToggleRow(
           title: 'Скачивать любимое',
           subtitle: 'Сохранять песни с сердечком для прослушивания без интернета',
           value: widget.services.settings.viewOf('mobile.autoLiked', '0') == '1',
           onChanged: (v) => _set(v),
-          leading: const KitIconTile(Icons.favorite_rounded),
+          leading: const _SettingsIcon(Icons.favorite_rounded),
         ),
         if (_saving) const LinearProgressIndicator(),
       ]),
-    ]),
+    ],
   );
 }
 
@@ -272,19 +281,20 @@ class _AccountSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final email = services.accounts.primary?.email ?? '';
     return _SettingsScaffold(
+      services: services,
       title: 'Аккаунт',
-      child: ListView(padding: const EdgeInsets.only(top: 16, bottom: 24), children: [
-        KitGroup(children: [
+      children: [
+        KitGroup(glass: true, children: [
           KitRow(
             title: email.isEmpty ? 'Google' : email,
             subtitle: 'Подключённый аккаунт Google Drive',
-            leading: const KitIconTile(Icons.cloud_outlined),
+            leading: const _SettingsIcon(Icons.cloud_outlined),
             chevron: false,
           ),
         ]),
         const SizedBox(height: 20),
         if (email.isNotEmpty)
-          KitGroup(children: [
+          KitGroup(glass: true, children: [
             KitRow(
               title: 'Выйти из Google', danger: true, chevron: false,
               leading: const Icon(Icons.logout_rounded, color: C.danger),
@@ -301,7 +311,7 @@ class _AccountSettings extends StatelessWidget {
               },
             ),
           ]),
-      ]),
+      ],
     );
   }
 }
@@ -314,16 +324,18 @@ class _UpdateSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final u = services.updater;
     return _SettingsScaffold(
+      services: services,
       title: 'Обновления и версия',
-      child: AnimatedBuilder(
+      children: [AnimatedBuilder(
         animation: u,
         builder: (_, __) {
           final b = u.available;
-          return ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
-            KitGroup(margin: EdgeInsets.zero, children: [
+          return Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            KitGroup(glass: true, margin: EdgeInsets.zero, children: [
               KitRow(title: 'Cavey Player', subtitle: 'Установленная версия',
                   value: kAppVersion.isEmpty ? 'dev' : kAppVersion,
-                  leading: const KitIconTile(Icons.music_note_rounded), chevron: false),
+                  leading: const _SettingsIcon(Icons.music_note_rounded), chevron: false),
             ]),
             const SizedBox(height: 16),
             if (b != null) ...[
@@ -355,9 +367,9 @@ class _UpdateSettings extends StatelessWidget {
                     onTap: u.checking ? null : () => u.check(manual: true)),
               ],
             ],
-          ]);
+          ]));
         },
-      ),
+      )],
     );
   }
 }

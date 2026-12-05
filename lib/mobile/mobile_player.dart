@@ -1161,13 +1161,13 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
 
   Widget _group(String label, List<Widget> rows, {String? foot}) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [KitSection(label), KitGroup(children: rows, footer: foot)],
+        children: [KitSection(label), KitGroup(glass: true, children: rows, footer: foot)],
       );
 
   Widget _row(IconData icon, String title, String sub, bool on, VoidCallback onTap) => Semantics(
         selected: on,
         child: KitRow(
-          leading: KitIconTile(icon),
+          leading: _SettingsIcon(icon, accent: on),
           title: title,
           subtitle: sub,
           onTap: onTap,
@@ -1240,8 +1240,9 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
     final cover = playerCoverMode.value;
     final bg = MobileAmbient.mode.value;
     return _SettingsScaffold(
+      services: s,
       title: 'Плеер',
-      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
           child: Column(children: [
@@ -1258,7 +1259,7 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
           _row(Icons.waves_rounded, 'Живой', 'Цвета из обложки медленно плывут', bg == 'live', () => _set('mobile.bg', 'live')),
           _row(Icons.image_outlined, 'Спокойный', 'Неподвижный фон. Меньше расход батареи', bg != 'live', () => _set('mobile.bg', 'soft')),
         ], foot: 'Если в Android выключены анимации, фон всегда спокойный.'),
-      ]),
+      ],
     );
   }
 }

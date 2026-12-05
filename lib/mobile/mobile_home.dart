@@ -1199,8 +1199,9 @@ class _HotbarSettingsPageState extends State<HotbarSettingsPage> {
     final spare = [for (final k in _MobileShellState.tabMeta.keys) if (!active.contains(k)) k];
     final full = active.length >= maxTabs;
     return _SettingsScaffold(
+      services: widget.services,
       title: 'Панель вкладок',
-      child: ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
+      children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text('Выберите до четырёх вкладок и расставьте по порядку. Поиск и плеер на панели всегда на месте.',
@@ -1309,7 +1310,7 @@ class _HotbarSettingsPageState extends State<HotbarSettingsPage> {
               padding: EdgeInsets.fromLTRB(24, 12, 24, 0),
               child: Center(child: Text('Это окно открывается и долгим нажатием на панель', style: TextStyle(fontSize: 13, color: Color(0x99FFFFFF)))),
             ),
-      ]),
+      ],
     );
   }
 }

@@ -26,6 +26,8 @@ class KitPage extends StatefulWidget {
     this.actions = const [],
     this.onRefresh,
     this.subtitle,
+    this.showMiniPlayer = true,
+    this.backgroundColor = Colors.transparent,
   });
   final MobileServices services;
   final String title;
@@ -33,6 +35,8 @@ class KitPage extends StatefulWidget {
   final List<Widget> slivers;
   final List<Widget> actions;
   final Future<void> Function()? onRefresh;
+  final bool showMiniPlayer;
+  final Color backgroundColor;
 
   @override
   State<KitPage> createState() => _KitPageState();
@@ -79,12 +83,12 @@ class _KitPageState extends State<KitPage> {
           ),
         ),
         ...widget.slivers,
-        const SliverToBoxAdapter(child: SizedBox(height: 140)),
+        SliverToBoxAdapter(child: SizedBox(height: widget.showMiniPlayer ? 140 : MediaQuery.paddingOf(context).bottom + 24)),
       ],
     );
     if (widget.onRefresh != null) scroll = CaveyRefresh(onRefresh: widget.onRefresh!, child: scroll);
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: widget.backgroundColor,
       body: Stack(children: [
         NotificationListener<ScrollNotification>(onNotification: _onScroll, child: scroll),
         // Верхняя полоса: подложка и маленький заголовок проявляются, когда крупный ушёл
@@ -135,7 +139,7 @@ class _KitPageState extends State<KitPage> {
           ),
         ),
       ]),
-      bottomNavigationBar: AnimatedBuilder(
+      bottomNavigationBar: !widget.showMiniPlayer ? null : AnimatedBuilder(
         animation: s.player,
         builder: (_, __) => s.player.current == null
             ? const SizedBox.shrink()
@@ -353,29 +357,24 @@ class KitSection extends StatelessWidget {
 
 /// Группа строк на карточке с тонкими разделителями между ними (как сгруппированный список iOS)
 class KitGroup extends StatelessWidget {
-  const KitGroup({super.key, required this.children, this.margin = const EdgeInsets.symmetric(horizontal: 16), this.footer});
+  const KitGroup({super.key, required this.children, this.margin = const EdgeInsets.symmetric(horizontal: 16), this.footer, this.glass = false});
   final List<Widget> children;
   final EdgeInsets margin;
 
   /// Пояснение под группой мелким серым
   final String? footer;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) => Padding(
         padding: margin,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: ColoredBox(
-              color: const Color(0xE61C1C24),
-              child: Column(children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0) const Padding(padding: EdgeInsets.only(left: 58), child: Divider(height: 1, thickness: 0.6, color: Color(0x1FFFFFFF))),
-                  children[i],
-                ],
-              ]),
-            ),
-          ),
+          _panel(Column(children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) Padding(padding: const EdgeInsets.only(left: 58), child: Divider(height: 1, thickness: 0.6, color: glass ? C.divider : const Color(0x1FFFFFFF))),
+              children[i],
+            ],
+          ])),
           if (footer != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 7, 16, 0),
@@ -383,6 +382,20 @@ class KitGroup extends StatelessWidget {
             ),
         ]),
       );
+
+  Widget _panel(Widget child) {
+    if (glass) {
+      return Glass(
+        radius: 16,
+        color: C.surface,
+        child: Material(type: MaterialType.transparency, child: child),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: ColoredBox(color: const Color(0xE61C1C24), child: child),
+    );
+  }
 }
 
 /// Цветной квадратик со значком в начале строки
