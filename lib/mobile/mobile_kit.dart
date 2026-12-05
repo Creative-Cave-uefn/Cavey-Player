@@ -362,9 +362,11 @@ class KitGroup extends StatelessWidget {
 
 /// Цветной квадратик со значком в начале строки
 class KitIconTile extends StatelessWidget {
-  const KitIconTile(this.icon, {super.key, this.color = C.accent, this.ink, this.size = 30});
+  const KitIconTile(this.icon, {super.key, this.color, this.ink, this.size = 30});
   final IconData icon;
-  final Color color;
+
+  /// Цвет квадрата; по умолчанию — акцент
+  final Color? color;
   final Color? ink;
   final double size;
 
@@ -372,8 +374,8 @@ class KitIconTile extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: size,
         height: size,
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(size * 0.24)),
-        child: Icon(icon, size: size * 0.62, color: ink ?? (color == C.accent ? C.accentInk : Colors.white)),
+        decoration: BoxDecoration(color: color ?? C.accent, borderRadius: BorderRadius.circular(size * 0.24)),
+        child: Icon(icon, size: size * 0.62, color: ink ?? (color == null ? C.accentInk : Colors.white)),
       );
 }
 
