@@ -1472,11 +1472,12 @@ class TrackList extends StatelessWidget {
 }
 
 class TrackTile extends StatelessWidget {
-  const TrackTile({super.key, required this.services, required this.track, required this.onTap, this.onToast, this.index});
+  const TrackTile({super.key, required this.services, required this.track, required this.onTap, this.onToast, this.index, this.onLongPress});
   final MobileServices services;
   final Track track;
   final VoidCallback onTap;
   final void Function(String)? onToast;
+  final VoidCallback? onLongPress;
 
   /// Номер в списке. Как на ПК: на месте номера у играющего трека значок эквалайзера (на паузе — пауза)
   final int? index;
@@ -1555,7 +1556,7 @@ class TrackTile extends StatelessWidget {
             child: Text(track.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13))),
       ]),
       onTap: onTap,
-      onLongPress: () => menu(context),
+      onLongPress: onLongPress ?? () => menu(context),
       trailing: IconButton(
         tooltip: 'Ещё',
         onPressed: () => menu(context),
@@ -2150,6 +2151,16 @@ class CollectionPage extends StatelessWidget {
                 p.addToQueue(t);
               }
               Navigator.pop(sheet);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.checklist_rounded),
+            title: const Text('Выбрать треки'),
+            onTap: () {
+              Navigator.pop(sheet);
+              Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SongsPage(
+                services: services, title: title, trackIds: tracks.map((t) => t.id).toSet(), initialSelection: true,
+              )));
             },
           ),
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 12), child: DownloadButton(services: services, tracks: tracks)),

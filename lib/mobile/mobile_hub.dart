@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/track_tags.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
@@ -15,6 +16,9 @@ import 'mobile_pages.dart';
 import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
 import 'mobile_youtube_service.dart';
+import 'mobile_library_filter.dart';
+
+part 'mobile_library.dart';
 
 // Главная и Медиатека в духе Apple Music: быстрые плитки, полки, список разделов, шторка «Добавить музыку»
 
@@ -767,60 +771,6 @@ class LibraryHub extends StatelessWidget {
 }
 
 // ───────────────────────────── разделы медиатеки ─────────────────────────────
-
-class SongsPage extends StatefulWidget {
-  const SongsPage({super.key, required this.services});
-  final MobileServices services;
-  @override
-  State<SongsPage> createState() => _SongsPageState();
-}
-
-class _SongsPageState extends State<SongsPage> {
-  /// 0 — недавно добавленные, 1 — по названию, 2 — по исполнителю
-  int sort = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.services;
-    return SubPage(
-      services: s,
-      title: 'Песни',
-      actions: [
-        PopupMenuButton<int>(
-          tooltip: 'Сортировка',
-          icon: const Icon(Icons.sort_rounded),
-          initialValue: sort,
-          onSelected: (v) => setState(() => sort = v),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 0, child: Text('Недавно добавленные')),
-            PopupMenuItem(value: 1, child: Text('По названию')),
-            PopupMenuItem(value: 2, child: Text('По исполнителю')),
-          ],
-        ),
-      ],
-      child: AnimatedBuilder(
-        animation: Listenable.merge([s.library, s.player, s.cache]),
-        builder: (context, _) {
-          final List<Track> list;
-          if (sort == 0) {
-            list = s.library.recent.length >= s.library.allTracks.length ? s.library.recent : _byAdded(s.library.allTracks);
-          } else {
-            list = List.of(s.library.allTracks)
-              ..sort((a, b) => sort == 1
-                  ? a.title.toLowerCase().compareTo(b.title.toLowerCase())
-                  : a.displayArtist.toLowerCase().compareTo(b.displayArtist.toLowerCase()));
-          }
-          return TrackList(services: s, tracks: list, onPlay: (t, i) => playTracks(context, s, t, i), onToast: (m) => toast(context, m));
-        },
-      ),
-    );
-  }
-
-  static List<Track> _byAdded(List<Track> all) {
-    String when(Track t) => t.added.isNotEmpty ? t.added : t.modified;
-    return List.of(all)..sort((a, b) => when(b).compareTo(when(a)));
-  }
-}
 
 class AlbumsPage extends StatelessWidget {
   const AlbumsPage({super.key, required this.services, this.recent = false});
