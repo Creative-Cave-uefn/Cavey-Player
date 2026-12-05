@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
@@ -151,6 +152,16 @@ class AppServices {
     updater.start();
     await cache.init();
     player.restoreSession();
+    // Постоянный ключ этой установки в учёте прослушиваний: прослушивания с ПК и телефона складываются
+    var statsDev = '';
+    final savedDev = await store.readJson('device.json');
+    if (savedDev is Map && '${savedDev['id']}'.isNotEmpty) statsDev = '${savedDev['id']}';
+    if (statsDev.isEmpty) {
+      final r = math.Random.secure();
+      statsDev = 'p${List.generate(10, (_) => r.nextInt(36).toRadixString(36)).join()}';
+      await store.writeJson('device.json', {'id': statsDev});
+    }
+    SocialController.statsDevice = statsDev;
     final social = SocialController(lib, drive, player)..start();
     final discord = DiscordPresence();
     void showInDiscord() => discord.update(

@@ -150,7 +150,15 @@ class _PlayerHostState extends State<PlayerHost> {
               onGenerateRoute: (_) => PageRouteBuilder<void>(
                 opaque: false,
                 transitionDuration: Duration.zero,
-                pageBuilder: (_, __, ___) => PlayerSheet(key: _sheet, services: widget.services, onClosed: _closed),
+                // Плеер живёт вне страниц приложения, поэтому свой Material: без него текст рисуется красным
+                // с жёлтым подчёркиванием, а кнопки с откликом на касание падают с ошибкой
+                pageBuilder: (_, __, ___) => Material(
+                  type: MaterialType.transparency,
+                  child: DefaultTextStyle(
+                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.white),
+                    child: PlayerSheet(key: _sheet, services: widget.services, onClosed: _closed),
+                  ),
+                ),
               ),
             ),
           ),
@@ -413,7 +421,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
         child: FittedBox(
           fit: BoxFit.cover,
           clipBehavior: Clip.hardEdge,
-          child: TrackCover(services: s, track: t, size: w, radius: 0, fullscreen: true),
+          child: TrackCover(services: s, track: t, size: w, radius: 0, fullscreen: true, animate: true),
         ),
       ),
     );
@@ -634,7 +642,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
         HapticFeedback.lightImpact();
         s.library.toggleLike(t.id);
       },
-      child: Icon(liked ? Icons.star_rounded : Icons.star_border_rounded, size: 20, color: liked ? C.accent : Colors.white),
+      child: Icon(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 20, color: liked ? C.accent : Colors.white),
     );
     final moreBtn = _PressCircle(
       size: 34,
@@ -1174,8 +1182,7 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
         ]),
         _group('Фон', [
           _row(_thumb(), 'Живой', 'Цвета из обложки медленно плывут', bg == 'live', () => _set('mobile.bg', 'live')),
-          _row(_thumb(), 'Спокойный', 'Те же цвета, всё стоит. Меньше расход батареи', bg == 'soft', () => _set('mobile.bg', 'soft')),
-          _row(_thumb(), 'Реактивный', 'Стоит, оттенок чуть смещается с музыкой', bg == 'reactive', () => _set('mobile.bg', 'reactive')),
+          _row(_thumb(), 'Спокойный', 'Те же цвета, всё стоит. Меньше расход батареи', bg != 'live', () => _set('mobile.bg', 'soft')),
         ], foot: 'Если в Android выключены анимации, фон всегда спокойный.'),
       ]),
     );

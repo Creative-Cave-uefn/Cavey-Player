@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -52,6 +53,8 @@ Future<void> main(List<String> args) async {
       return true;
     };
     MediaKit.ensureInitialized();
+    // Шрифты лежат в assets/fonts: без сети и без подмены системным шрифтом, если загрузка не удалась
+    GoogleFonts.config.allowRuntimeFetching = false;
     try {
       await windowManager.ensureInitialized();
       // Системную шапку прячем: вместо неё своя, прозрачная, поверх стеклянного фона

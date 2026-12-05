@@ -9,11 +9,13 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
+import 'still_image.dart';
 import '../config.dart';
 import '../core/image_tools.dart' show isGifBytes;
+import '../core/covers.dart' show CoverService;
 import '../core/library.dart';
 import '../core/models.dart';
-import '../core/player.dart' show RepeatSetting;
+import '../core/player.dart' show PlayerController, RepeatSetting;
 import '../core/social.dart' show Member;
 import '../mobile_main.dart';
 import '../ui/theme.dart';
@@ -87,8 +89,9 @@ class Backdrop extends StatelessWidget {
       ]);
 }
 
-/// Матовая панель. Размытие того, что под ней, дорогое (фон живой и перерисовывается), поэтому оно только у
-/// плавающих панелей поверх контента ([blur]); карточки в списках — просто полупрозрачные
+/// Матовая панель. Живого размытия того, что под ней, нет: фон и так размыт, а размывать его заново на каждом
+/// его кадре стоило до четверти процессора. Плавающие панели поверх контента ([blur]) вместо этого плотнее,
+/// чтобы текст читался над списками; карточки в списках — просто полупрозрачные
 class Glass extends StatelessWidget {
   const Glass({super.key, required this.child, this.radius = 0, this.color = C.glassLight, this.margin, this.blur = false});
   final Widget child;
@@ -100,15 +103,16 @@ class Glass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
+    final fill = blur && color.a < 0.93 ? color.withValues(alpha: 0.93) : color;
     final box = DecoratedBox(
-      decoration: BoxDecoration(color: color, borderRadius: r, border: Border.all(color: C.line, width: 0.6)),
+      decoration: BoxDecoration(color: fill, borderRadius: r, border: Border.all(color: C.line, width: 0.6)),
       child: child,
     );
     return Padding(
       padding: margin ?? EdgeInsets.zero,
       child: ClipRRect(
         borderRadius: r,
-        child: blur ? BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22), child: box) : box,
+        child: box,
       ),
     );
   }
@@ -768,7 +772,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
             ),
           ),
         );
-    return ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+    return ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 12), children: [
       pageTitle('Коллекции', 'Любимое, плейлисты и скачанное',
           trailing: Glass(
             radius: 22,
@@ -845,7 +849,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
             ),
           ),
         );
-    return ListView(children: [
+    return ListView(cacheExtent: kCoverLookahead, children: [
       header('Профиль и настройки'),
       tile(Icons.tune_rounded, 'Панель вкладок', 'Какие вкладки показывать внизу и в каком порядке', openHotbar),
       tile(Icons.wallpaper_rounded, 'Плеер', 'Обложка квадратом или во всю ширину, поведение фона', () => openPage(PlayerLookPage(services: s))),
@@ -974,7 +978,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
             ? WebSearchSection(services: s, query: query)
             : q.isEmpty
                 ? const Center(child: Text('Поиск по общей библиотеке', style: TextStyle(color: C.muted)))
-                : ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+                : ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 12), children: [
                     if (artists.isNotEmpty) ...[
                       const SectionTitle('Исполнители'),
                       for (final a in artists)
@@ -1102,7 +1106,7 @@ class _HotbarSettingsPageState extends State<HotbarSettingsPage> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
-          child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          child: ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
               child: Row(children: [
@@ -1343,6 +1347,25 @@ class AlbumCard extends StatelessWidget {
       });
 }
 
+/// Сколько пикселей списка за краем экрана строится заранее (около 20 строк), чтобы обложки успели скачаться
+const kCoverLookahead = 1500.0;
+
+/// Обложка плейлиста, как на ПК: своя картинка плейлиста, иначе первый трек, у которого картинка есть
+/// (раньше брался просто первый трек, и плейлист с треком без обложки в начале оставался пустым)
+({Track? track, String? file}) playlistArt(LibraryController lib, Playlist p, List<Track> tracks) {
+  Track? t;
+  for (final x in tracks) {
+    if (x.hasCover || lib.customCoverOf(x) != null) {
+      t = x;
+      break;
+    }
+  }
+  return (track: t ?? (tracks.isEmpty ? null : tracks.first), file: lib.playlistCover(p.id));
+}
+
+/// Запас для горизонтальных полок: одна-две обложки за краем, чтобы не качать всю полку разом
+const kShelfLookahead = 400.0;
+
 class TrackList extends StatelessWidget {
   const TrackList({super.key, required this.services, required this.tracks, required this.onPlay, this.onToast});
   final MobileServices services;
@@ -1353,6 +1376,9 @@ class TrackList extends StatelessWidget {
   Widget build(BuildContext context) => tracks.isEmpty
       ? const Center(child: Text('Здесь пока пусто', style: TextStyle(color: C.muted)))
       : ListView.builder(
+          // Обложки строк ниже экрана начинают грузиться заранее: Диск отвечает около секунды на картинку,
+          // и с таким запасом при обычной прокрутке они появляются уже готовыми
+          cacheExtent: kCoverLookahead,
           itemCount: tracks.length,
           itemBuilder: (_, i) => TrackTile(services: services, track: tracks[i], index: i + 1, onTap: () => onPlay(tracks, i), onToast: onToast),
         );
@@ -1456,14 +1482,21 @@ class TrackTile extends StatelessWidget {
 }
 
 class TrackCover extends StatefulWidget {
-  const TrackCover({super.key, required this.services, required this.track, required this.size, this.radius = 10, this.fullscreen = false});
+  const TrackCover(
+      {super.key, required this.services, required this.track, required this.size, this.radius = 10, this.fullscreen = false, this.file, this.animate = false});
   final MobileServices services;
   final Track track;
+
+  /// Своя картинка (обложка плейлиста из папки covers на Диске): показывается вместо обложки трека
+  final String? file;
   final double size;
   final double radius;
 
   /// Обложка на весь экран: оригинал, а не уменьшенная копия
   final bool fullscreen;
+
+  /// GIF-обложка двигается (плеер, шапка альбома). В списках — первый кадр, чтобы не грузить телефон
+  final bool animate;
   @override
   State<TrackCover> createState() => _TrackCoverState();
 }
@@ -1472,6 +1505,50 @@ class _TrackCoverState extends State<TrackCover> {
   Uint8List? bytes;
   int gen = 0;
   bool first = true;
+  // Показана картинка нужного размера, а не временная маленькая копия
+  bool sharp = false;
+  int px = 0;
+  // Трек, картинку которого этот виджет ждёт: уйдёт с экрана — ещё не начатая загрузка отменится
+  Track? waiting;
+
+  void _stopWaiting() {
+    final w = waiting;
+    if (w != null) widget.services.covers.release(w);
+    waiting = null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.services.covers.addListener(_retry);
+  }
+
+  /// Сервис обложек сообщил, что можно пробовать снова (после сбоя сети или отменённой загрузки):
+  /// пустая обложка запрашивает картинку ещё раз, иначе она так и оставалась бы пустой
+  void _retry() {
+    if (!mounted || sharp) return;
+    if (waiting != null) {
+      // Картинка готова: берём её из кэша сервиса, не дожидаясь ответа своего запроса — тот мог
+      // уйти в общий запрос другой плитки и ответить заметно позже (плитки висели пустыми до 10 с)
+      final b = widget.services.covers.peek(widget.track, px: px);
+      if (b == null) return;
+      _stopWaiting();
+      setState(() {
+        bytes = b;
+        sharp = true;
+      });
+      return;
+    }
+    if (widget.file == null && !widget.services.covers.wants(widget.track)) return;
+    setState(load);
+  }
+
+  @override
+  void dispose() {
+    widget.services.covers.removeListener(_retry);
+    _stopWaiting();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -1485,21 +1562,59 @@ class _TrackCoverState extends State<TrackCover> {
   @override
   void didUpdateWidget(TrackCover old) {
     super.didUpdateWidget(old);
-    if (old.track.id != widget.track.id || old.size != widget.size || old.fullscreen != widget.fullscreen) load();
+    if (old.track.id != widget.track.id || old.size != widget.size || old.fullscreen != widget.fullscreen || old.file != widget.file) {
+      load();
+    }
   }
 
   void load() {
     final svc = widget.services.covers;
     final t = widget.track;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final px = widget.fullscreen ? 1000 : (widget.size * dpr).round();
+    px = widget.fullscreen ? 1000 : (widget.size * dpr).round();
     final g = ++gen;
+    _stopWaiting();
+    final file = widget.file;
+    if (file != null) {
+      bytes = svc.peekFile(file, px: px);
+      sharp = bytes != null;
+      if (bytes == null) {
+        svc.forFile(file, px: px, fullscreen: widget.fullscreen).then((b) {
+          if (mounted && g == gen && b != null) {
+            setState(() {
+              bytes = b;
+              sharp = true;
+            });
+          }
+        }).catchError((_) {});
+      }
+      return;
+    }
     bytes = svc.peek(t, px: px);
-    // На весь экран оригинал грузится дольше: пока он идёт, показываем уже готовую копию поменьше
-    if (bytes == null && widget.fullscreen) bytes = svc.peek(t, px: 640) ?? svc.peek(t, px: 160);
-    if ((bytes == null || widget.fullscreen) && svc.wants(t)) {
+    sharp = bytes != null;
+    // Большой копии (весь экран, сетка альбомов, полки) ждать дольше: пока она готовится,
+    // показываем копию поменьше, а потом подменяем на чёткую
+    final big = widget.fullscreen || CoverService.bucketFor(px) != 160;
+    if (bytes == null && big) bytes = svc.peek(t, px: 640) ?? svc.peek(t, px: 160);
+    if (bytes == null && big && !widget.fullscreen && svc.wants(t)) {
+      // Маленькая копия обычно уже лежит на телефоне (её делает список песен) и открывается сразу
+      svc.forTrack(t, px: 160).then((b) {
+        if (mounted && g == gen && !sharp && bytes == null && b != null) setState(() => bytes = b);
+      }).catchError((_) {});
+    }
+    if ((!sharp || widget.fullscreen) && svc.wants(t)) {
+      if (!widget.fullscreen) {
+        svc.want(t);
+        waiting = t;
+      }
       svc.forTrack(t, px: px, fullscreen: widget.fullscreen).then((b) {
-        if (mounted && g == gen && b != null) setState(() => bytes = b);
+        if (g == gen) _stopWaiting();
+        if (mounted && g == gen && b != null) {
+          setState(() {
+            bytes = b;
+            sharp = true;
+          });
+        }
       }).catchError((_) {});
     }
   }
@@ -1513,18 +1628,23 @@ class _TrackCoverState extends State<TrackCover> {
         width: widget.size,
         height: widget.size,
         child: b != null
-            ? Image.memory(b,
+            ? Image(
+                // В списках только первый кадр: анимированная обложка иначе перерисовывала бы экран.
+                // GIF двигается там, где на него смотрят: большая обложка в плеере и шапка альбома ([animate]).
+                // В списке декодируем сразу под размер ячейки: даже если пришла большая копия,
+                // телефон не раскладывает в память картинку на 3000 пикселей ради квадрата в 50
+                image: widget.animate && isGifBytes(b)
+                    ? ResizeImage.resizeIfNeeded(widget.fullscreen || px <= 0 ? null : px, null, MemoryImage(b))
+                    : stillImage(b, cacheWidth: widget.fullscreen || px <= 0 ? null : px),
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
-                // GIF-обложка в списке декодируется сразу в размер плитки: все кадры, но маленькие
-                cacheWidth: widget.fullscreen ? null : (widget.size * MediaQuery.devicePixelRatioOf(context)).round().clamp(32, 2048).toInt(),
                 filterQuality: widget.fullscreen ? FilterQuality.high : FilterQuality.low,
                 errorBuilder: (_, __, ___) => const _CoverPlaceholder())
             : const _CoverPlaceholder(),
       ),
     );
-    // Кадры GIF не должны перерисовывать список или страницу вокруг
-    return b != null && isGifBytes(b) ? RepaintBoundary(child: cover) : cover;
+    // Кадры живой GIF-обложки перерисовывают только её саму, а не страницу вокруг
+    return b != null && widget.animate && isGifBytes(b) ? RepaintBoundary(child: cover) : cover;
   }
 }
 
@@ -1557,7 +1677,7 @@ class FadeCover extends StatelessWidget {
             minHeight: 0,
             maxWidth: side,
             maxHeight: side,
-            child: TrackCover(services: services, track: track, size: side, radius: 0, fullscreen: true),
+            child: TrackCover(services: services, track: track, size: side, radius: 0, fullscreen: true, animate: true),
           ),
         ),
       ),
@@ -1666,7 +1786,7 @@ class CollectionPage extends StatelessWidget {
             final al = _album;
             final ar = _artist;
             final fav = al != null ? lib.isFavAlbum(al) : (ar != null ? lib.isFavArtist(ar.key) : false);
-            return CustomScrollView(slivers: [
+            return CustomScrollView(cacheExtent: kCoverLookahead, slivers: [
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: heroH,
@@ -2211,6 +2331,56 @@ class MiniPlayer extends StatefulWidget {
 }
 
 /// Мини-плеер: содержимое едет за пальцем, как карточка; отпустил дальше трети — следующий / предыдущий трек
+/// Полоска прогресса мини-плеера. Движок присылает позицию десятки раз в секунду, а каждый кадр Flutter стоит
+/// процессора: перерисовываем полоску не чаще раза в секунду и только если она сдвинулась на пиксель.
+/// Перемотку и смену трека (скачок больше нескольких пикселей) показываем сразу
+class _PixelProgress extends StatefulWidget {
+  const _PixelProgress({required this.player});
+  final PlayerController player;
+
+  @override
+  State<_PixelProgress> createState() => _PixelProgressState();
+}
+
+class _PixelProgressState extends State<_PixelProgress> {
+  double _width = 0;
+  int _px = -1;
+  final Stopwatch _since = Stopwatch()..start();
+
+  double get _fraction {
+    final p = widget.player;
+    final total = p.duration.inMilliseconds;
+    return total <= 0 ? 0 : (p.position.value.inMilliseconds / total).clamp(0.0, 1.0).toDouble();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.player.position.addListener(_moved);
+  }
+
+  @override
+  void dispose() {
+    widget.player.position.removeListener(_moved);
+    super.dispose();
+  }
+
+  void _moved() {
+    final px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor();
+    if (px == _px) return;
+    if ((px - _px).abs() <= 8 && _since.elapsedMilliseconds < 1000) return;
+    _since.reset();
+    setState(() => _px = px);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        _width = c.maxWidth;
+        _px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor();
+        return LinearProgressIndicator(value: _fraction, minHeight: 2, color: C.accent, backgroundColor: Colors.transparent);
+      });
+}
+
 class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateMixin {
   late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 240));
   double _dx = 0;
@@ -2347,17 +2517,7 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
               left: 26,
               right: 26,
               bottom: 0,
-              child: RepaintBoundary(
-                child: ValueListenableBuilder<Duration>(
-                valueListenable: p.position,
-                builder: (_, pos, __) => LinearProgressIndicator(
-                  value: p.duration.inMilliseconds <= 0 ? 0 : (pos.inMilliseconds / p.duration.inMilliseconds).clamp(0.0, 1.0).toDouble(),
-                  minHeight: 2,
-                  color: C.accent,
-                  backgroundColor: Colors.transparent,
-                ),
-              ),
-              ),
+              child: _PixelProgress(player: p),
             ),
           ]),
           ),

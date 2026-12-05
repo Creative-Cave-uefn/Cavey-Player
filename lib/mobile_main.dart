@@ -4,9 +4,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 
+import 'package:http/http.dart' as http;
+
 import 'core/audio_cache.dart';
+import 'core/native_download.dart';
 import 'core/drive.dart';
 import 'core/jam.dart';
 import 'core/library.dart';
@@ -23,14 +27,21 @@ import 'core/preview.dart';
 import 'core/social.dart';
 import 'core/wave.dart';
 import 'core/web_info.dart';
+import 'mobile/mobile_ambient.dart';
 import 'mobile/mobile_auth.dart';
 import 'mobile/mobile_home.dart';
 import 'mobile/mobile_updater.dart';
 import 'mobile/mobile_youtube_service.dart';
 
-Future<void> main() async {
+/// Все http.Client() приложения на Android — нативные (сетевой стек Android): в Dart защищённое
+/// соединение расшифровывается в главном изоляте и тормозит интерфейс (см. NativeHttpClient)
+Future<void> main() => NativeDownload.available ? http.runWithClient(_main, NativeHttpClient.new) : _main();
+
+Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  // Шрифты лежат в assets/fonts: без сети и без подмены системным шрифтом, если загрузка не удалась
+  GoogleFonts.config.allowRuntimeFetching = false;
   // Во весь экран: прозрачные системные панели, светлые значки
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -41,9 +52,11 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   await AppLog.init();
+  final ambient = MobileAmbient.init();
 
   try {
     final services = await MobileServices.open();
+    await ambient;
     runApp(CaveyAndroid(services: services));
   } catch (e, stack) {
     AppLog.error('Android startup', e, stack);
@@ -91,7 +104,7 @@ class MobileServices {
     final library = LibraryController(store, settings, accounts, drive,
         mobileReadOnlyIndex: true);
     await library.start();
-    final covers = CoverService(drive, library, store.sub('covers'), driveSlots: 8, deezerSlots: 4);
+    final covers = CoverService(drive, library, store.sub('covers'), driveSlots: 12, deezerSlots: 4);
     // Картинки из кэша на диске — сразу, до первого экрана
     unawaited(covers.warm(library.allTracks, limit: 300));
     final cache = AudioCache(store.sub('audio'), drive, library, settings);

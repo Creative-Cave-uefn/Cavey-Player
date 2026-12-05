@@ -183,6 +183,7 @@ class ShelfAlbum extends StatelessWidget {
 Widget albumShelf(MobileServices s, List<Album> albums, {double size = 140}) => SizedBox(
       height: size + 50,
       child: ListView.separated(
+        cacheExtent: kShelfLookahead,
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         itemCount: albums.length,
@@ -279,12 +280,13 @@ class HomeTab extends StatelessWidget {
     for (final p in lists) {
       if (tiles.length >= 6) break;
       final tracks = lib.playlistTracks(p.id);
+      final art = playlistArt(lib, p, tracks);
       tiles.add(QuickTile(
         title: p.name,
-        leading: tracks.isEmpty
+        leading: art.track == null
             ? _iconSquare(Icons.queue_music_rounded, const Color(0x1FFFFFFF), C.muted)
-            : TrackCover(services: s, track: tracks.first, size: 56, radius: 0),
-        onTap: () => openTracksPage(context, s, p.name, tracks, cover: tracks.isEmpty ? null : tracks.first),
+            : TrackCover(services: s, track: art.track!, file: art.file, size: 56, radius: 0),
+        onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track),
         onLongPress: () => playTracks(context, s, tracks, 0),
       ));
     }
@@ -300,7 +302,7 @@ class HomeTab extends StatelessWidget {
 
     return CaveyRefresh(
       onRefresh: onRefresh,
-      child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 24), children: [
+      child: ListView(physics: const AlwaysScrollableScrollPhysics(), cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
         HubHeader(services: s, title: _greeting(), onProfile: onProfile),
         if (s.updater.available != null) UpdateBanner(updater: s.updater, onToast: onToast),
         HandoffCard(services: s),
@@ -326,6 +328,7 @@ class HomeTab extends StatelessWidget {
           SizedBox(
             height: 76,
             child: ListView.separated(
+              cacheExtent: kShelfLookahead,
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: now.length,
@@ -420,7 +423,7 @@ class LibraryHub extends StatelessWidget {
         );
     return CaveyRefresh(
       onRefresh: onRefresh,
-      child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 24), children: [
+      child: ListView(physics: const AlwaysScrollableScrollPhysics(), cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
         HubHeader(services: s, title: 'Медиатека', onProfile: onProfile, actions: [
           HeaderButton(icon: Icons.add_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
         ]),
@@ -528,6 +531,7 @@ class AlbumsPage extends StatelessWidget {
         builder: (context, _) {
           final albums = recent ? recentlyAddedAlbums(s, limit: 60) : s.library.albums;
           return GridView.builder(
+            cacheExtent: kCoverLookahead,
             padding: const EdgeInsets.fromLTRB(15, 8, 15, 24),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisExtent: 236, crossAxisSpacing: 2),
             itemCount: albums.length,
@@ -556,6 +560,7 @@ class ArtistsPage extends StatelessWidget {
           final artists = s.library.artists;
           return ListView.builder(
             padding: const EdgeInsets.only(bottom: 24),
+            cacheExtent: kCoverLookahead,
             itemExtent: 72,
             itemCount: artists.length,
             itemBuilder: (_, i) {
@@ -617,7 +622,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
           final lib = s.library;
           final me = lib.me ?? '';
           final lists = [for (final p in lib.visiblePlaylists) if (filter == 0 || (filter == 1 ? p.by == me : p.by != me)) p];
-          return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          return ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: SegmentedButton<int>(
@@ -642,20 +647,21 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
   Widget _playlistRow(BuildContext context, MobileServices s, Playlist p) {
     final lib = s.library;
     final tracks = lib.playlistTracks(p.id);
+    final art = playlistArt(lib, p, tracks);
     final owner = p.by == (lib.me ?? '') ? 'мой' : lib.firstNameOf(p.by);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: tracks.isEmpty
+      leading: art.track == null
           ? Container(
               width: 52,
               height: 52,
               decoration: BoxDecoration(color: const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(9)),
               child: const Icon(Icons.queue_music_rounded, color: Color(0x99FFFFFF)))
-          : TrackCover(services: s, track: tracks.first, size: 52, radius: 9),
+          : TrackCover(services: s, track: art.track!, file: art.file, size: 52, radius: 9),
       title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text('${_songs(tracks.length)} · $owner', style: const TextStyle(fontSize: 13, color: C.muted)),
       trailing: const Icon(Icons.chevron_right_rounded, color: Color(0x80FFFFFF)),
-      onTap: () => openTracksPage(context, s, p.name, tracks, cover: tracks.isEmpty ? null : tracks.first),
+      onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track),
     );
   }
 }

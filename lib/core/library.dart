@@ -229,7 +229,7 @@ class LibraryController extends ChangeNotifier {
     _queueTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(retryPendingUploads()));
     () async {
       try {
-        await reload();
+        await reload(ifChanged: true);
         await _ensureHubSource();
         if (_pending.isNotEmpty) _scheduleFlush();
         if (!mobileReadOnlyIndex) {
@@ -628,27 +628,43 @@ class LibraryController extends ChangeNotifier {
 
   // ---------- синхронизация ----------
 
-  Future<LibraryData> _downloadLatest(String email) async {
+  Future<(LibraryData, Uint8List)> _downloadLatest(String email) async {
     final bytes = await drive.download(email, settings.libFileId!);
-    if (bytes.isEmpty) return LibraryData();
+    if (bytes.isEmpty) return (LibraryData(), bytes);
     // И6: разбор большого JSON — в фоновом потоке, чтобы интерфейс не дёргался
-    final parsed = bytes.length > 200000 ? await compute(_decodeJson, bytes) : _decodeJson(bytes);
-    return LibraryData.fromJson(parsed);
+    // Разбор и сборка библиотеки (7 тысяч треков) — целиком в фоновом потоке: готовые данные
+    // возвращаются без копирования, а не разобранный JSON, который потом собирался в главном
+    final data = bytes.length > 200000 ? await compute(_decodeLibrary, bytes) : _decodeLibrary(bytes);
+    return (data, bytes);
   }
+
+  static LibraryData _decodeLibrary(Uint8List bytes) => LibraryData.fromJson(_decodeJson(bytes));
+  static String _encodeLibrary(LibraryData d) => jsonEncode(d.toJson());
 
   static dynamic _decodeJson(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
 
-  Future<void> reload() async {
+  /// [known] — свойства файла библиотеки, только что прочитанные с Диска (их не спрашиваем ещё раз).
+  /// [ifChanged] — скачивать, только если файл на Диске не тот, что уже лежит в кэше
+  Future<void> reload({Map<String, dynamic>? known, bool ifChanged = false}) async {
     if (!hasHub) return;
     final elapsed = Stopwatch()..start();
     final gen = _flushGen;
+    Uint8List? raw;
+    var skipped = false;
     await _withHub((email) async {
       // Ensure metadata and JSON describe the SAME remote revision.
       // Another client may write while the download is in flight.
       for (var attempt = 0; attempt < 3; attempt++) {
-        final before = await drive.getFile(email, settings.libFileId!,
-            fields: 'id,modifiedTime,version');
-        final latest = await _downloadLatest(email);
+        final before = attempt == 0 && known != null
+            ? known
+            : await drive.getFile(email, settings.libFileId!, fields: 'id,modifiedTime,version');
+        // Кэш уже совпадает с Диском (обычный запуск): 4 МБ заново не качаем
+        if (ifChanged && attempt == 0 && _libModified != null && _libVersion != null &&
+            before['modifiedTime'] == _libModified && before['version']?.toString() == _libVersion) {
+          skipped = true;
+          return;
+        }
+        final (latest, bytes) = await _downloadLatest(email);
         final after = await drive.getFile(email, settings.libFileId!,
             fields: 'id,modifiedTime,version');
         if (before['version'] != after['version'] ||
@@ -672,6 +688,8 @@ class LibraryController extends ChangeNotifier {
         for (final op in _pending) {
           latest.apply(op);
         }
+        // Скачанный файл и есть новая библиотека, если поверх него ничего не легло: его и сохраним как кэш
+        raw = restored.isEmpty && _pending.isEmpty ? bytes : null;
         if (restored.isNotEmpty) {
           _pending.insertAll(0, restored);
           AppLog.info('Синхронизация: восстановлено локальных операций: ${restored.length}');
@@ -685,8 +703,18 @@ class LibraryController extends ChangeNotifier {
       }
     });
     syncError = null;
+    if (skipped) {
+      AppLog.info('Библиотека на Диске не менялась, беру кэш (${elapsed.elapsedMilliseconds} мс)');
+      unawaited(processDeletions());
+      return;
+    }
     _reassertRecentMeta();
-    await _saveLocal();
+    final r = raw;
+    if (r != null && _pending.isEmpty) {
+      await _saveLocalRaw(r);
+    } else {
+      await _saveLocal();
+    }
     _changed();
     AppLog.info('Perf: library.reload ${elapsed.elapsedMilliseconds}ms, '
         'tracks=${data.tracks.length}, pending=${_pending.length}');
@@ -733,7 +761,7 @@ class LibraryController extends ChangeNotifier {
       final meta = await _withHub((e) => drive.getFile(e, settings.libFileId!, fields: 'id,modifiedTime,version'));
       if (meta['modifiedTime'] != _libModified ||
           (_libVersion != null && meta['version']?.toString() != _libVersion)) {
-        await reload();
+        await reload(known: meta);
       }
     } catch (_) {
       // нет сети — попробуем в следующий раз
@@ -805,7 +833,7 @@ class LibraryController extends ChangeNotifier {
               _pending.length == batch.length) {
             latest = LibraryData.fromJson(data.toJson());
           } else {
-            latest = await _downloadLatest(email);
+            latest = (await _downloadLatest(email)).$1;
             if (settings.libFileId != libAtStart) throw _Abandoned();
             for (final op in batch) {
               latest.apply(op);
@@ -821,7 +849,7 @@ class LibraryController extends ChangeNotifier {
             continue;
           }
           final saved = await drive.updateFileWithVersion(
-              email, settings.libFileId!, jsonEncode(latest.toJson()));
+              email, settings.libFileId!, await compute(_encodeLibrary, latest));
           modified = saved.$1;
           writtenVersion = saved.$2;
           // The user may have switched libraries while the PATCH was waiting.
@@ -951,6 +979,19 @@ class LibraryController extends ChangeNotifier {
       return;
     }
     await _saveLocalNow();
+  }
+
+  /// Кэш из скачанного файла как есть: перекодировать 4 МБ на основном потоке незачем
+  Future<void> _saveLocalRaw(Uint8List raw) {
+    _localTimer?.cancel();
+    _localTimer = null;
+    _localAt = DateTime.now();
+    return store.writeJsonParts('library_cache.json', [
+      '{"hub":${jsonEncode(settings.hubId)},"modified":${jsonEncode(_libModified)},'
+          '"version":${jsonEncode(_libVersion)},"data":',
+      raw,
+      '}',
+    ]);
   }
 
   Future<void> _saveLocalNow() {
@@ -1419,7 +1460,7 @@ class LibraryController extends ChangeNotifier {
   void _rebuild() {
     if (_cachedVersion == _version) return;
     _cachedVersion = _version;
-    final all = data.tracks.values.where((t) => !data.hidden.contains(t.id)).toList()..sort(_compare);
+    final all = _sorted(data.tracks.values.where((t) => !data.hidden.contains(t.id)));
     _all = all;
     final byAlbum = <String, List<Track>>{};
     for (final t in all) {
@@ -1492,20 +1533,33 @@ class LibraryController extends ChangeNotifier {
     setMeta({'ao:${a.key}': {'o': ''}});
   }
 
-  static int _compare(Track a, Track b) {
-    int c(String x, String y) => x.toLowerCase().compareTo(y.toLowerCase());
-    final aa = a.albumArtist.isNotEmpty ? a.albumArtist : a.artist;
-    final ba = b.albumArtist.isNotEmpty ? b.albumArtist : b.artist;
-    var r = c(aa, ba);
-    if (r != 0) return r;
-    r = c(a.displayAlbum, b.displayAlbum);
-    if (r != 0) return r;
-    r = discOf(a).compareTo(discOf(b));
-    if (r != 0) return r;
-    r = (a.no ?? 9999).compareTo(b.no ?? 9999);
-    if (r != 0) return r;
-    r = c(a.title, b.title);
-    return r != 0 ? r : a.id.compareTo(b.id);
+  /// Порядок «Все песни»: исполнитель альбома, альбом, диск, номер, название. Строки в нижнем регистре
+  /// считаются один раз на трек, а не в каждом сравнении (на 7000 треков это ~100 тысяч сравнений)
+  static List<Track> _sorted(Iterable<Track> tracks) {
+    final keyed = [
+      for (final t in tracks)
+        (
+          t: t,
+          artist: (t.albumArtist.isNotEmpty ? t.albumArtist : t.artist).toLowerCase(),
+          album: t.displayAlbum.toLowerCase(),
+          disc: discOf(t),
+          no: t.no ?? 9999,
+          title: t.title.toLowerCase(),
+        ),
+    ];
+    keyed.sort((a, b) {
+      var r = a.artist.compareTo(b.artist);
+      if (r != 0) return r;
+      r = a.album.compareTo(b.album);
+      if (r != 0) return r;
+      r = a.disc.compareTo(b.disc);
+      if (r != 0) return r;
+      r = a.no.compareTo(b.no);
+      if (r != 0) return r;
+      r = a.title.compareTo(b.title);
+      return r != 0 ? r : a.t.id.compareTo(b.t.id);
+    });
+    return [for (final k in keyed) k.t];
   }
 
   List<Track> get allTracks {
@@ -1551,7 +1605,19 @@ class LibraryController extends ChangeNotifier {
   }
 
   /// Последние добавленные на Диск треки, новые сверху
+  /// Считается один раз на версию библиотеки: раньше главная сортировала 7 тысяч треков
+  /// при каждой перерисовке
   List<Track> get recent {
+    _rebuild();
+    if (_recentVersion == _version && _recent != null) return _recent!;
+    _recentVersion = _version;
+    return _recent = List.unmodifiable(_computeRecent());
+  }
+
+  List<Track>? _recent;
+  int _recentVersion = -1;
+
+  List<Track> _computeRecent() {
     final list = List.of(allTracks);
     String when(Track t) => t.added.isNotEmpty ? t.added : t.modified;
     list.sort((a, b) {

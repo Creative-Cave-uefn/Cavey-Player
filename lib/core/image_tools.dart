@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -98,13 +99,79 @@ Future<Uint8List> compressImage(Uint8List bytes, {required int maxSide, int qual
   return bytes;
 }
 
-/// Уменьшенная копия для кэша. Картинки, которые и так не больше [side], остаются как есть
+/// Ширина и высота картинки по заголовку, без декодирования пикселей: встроенный декодер движка,
+/// на телефоне это миллисекунды против сотен миллисекунд полного разбора на Dart. null — не картинка
+Future<(int, int)?> imageSizeNative(Uint8List bytes) async {
+  ui.ImmutableBuffer? buf;
+  ui.ImageDescriptor? desc;
+  try {
+    buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+    desc = await ui.ImageDescriptor.encoded(buf);
+    return (desc.width, desc.height);
+  } catch (_) {
+    return null;
+  } finally {
+    desc?.dispose();
+    buf?.dispose();
+  }
+}
+
+/// Уменьшенная копия для кэша. Картинки, которые и так не больше [side], остаются как есть.
+/// Раскодирует встроенный декодер движка сразу в нужный размер (JPEG уменьшается прямо при чтении),
+/// на Dart остаётся только сжать маленький квадрат в JPEG. Если движок картинку не понял — прежний путь на Dart
 Future<Uint8List> makeThumbnail(Uint8List bytes, int side) async {
+  try {
+    final out = await _thumbNative(bytes, side);
+    if (out != null) return out;
+  } catch (_) {}
   try {
     final out = await compute(_thumb, _Job(bytes, side, 88));
     if (out != null) return out;
   } catch (_) {}
   return bytes;
+}
+
+Future<Uint8List?> _thumbNative(Uint8List bytes, int side) async {
+  final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+  ui.ImageDescriptor? desc;
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    desc = await ui.ImageDescriptor.encoded(buf);
+    final w = desc.width, h = desc.height;
+    if (w <= 0 || h <= 0) return null;
+    if (math.max(w, h) <= side) return bytes;
+    final k = side / math.max(w, h);
+    codec = await desc.instantiateCodec(
+        targetWidth: math.max(1, (w * k).round()), targetHeight: math.max(1, (h * k).round()));
+    image = (await codec.getNextFrame()).image;
+    final rgba = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    if (rgba == null) return null;
+    return compute(_encodeRgba, _RgbaJob(rgba.buffer.asUint8List(), image.width, image.height, 88));
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+    desc?.dispose();
+    buf.dispose();
+  }
+}
+
+class _RgbaJob {
+  final Uint8List rgba;
+  final int width;
+  final int height;
+  final int quality;
+  const _RgbaJob(this.rgba, this.width, this.height, this.quality);
+}
+
+Uint8List _encodeRgba(_RgbaJob j) {
+  var out = img.Image.fromBytes(width: j.width, height: j.height, bytes: j.rgba.buffer, numChannels: 4);
+  // У JPEG нет прозрачности: подкладываем цвет фона приложения, как в compressImageSync
+  final flat = img.Image(width: out.width, height: out.height, numChannels: 3);
+  img.fill(flat, color: img.ColorRgb8(0x0E, 0x10, 0x1F));
+  img.compositeImage(flat, out);
+  out = flat;
+  return Uint8List.fromList(img.encodeJpg(out, quality: j.quality));
 }
 
 Uint8List? _thumb(_Job j) {

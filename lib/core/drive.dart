@@ -10,18 +10,23 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'auth.dart';
+import 'native_download.dart';
 
 class DriveException implements Exception {
   final int status;
   final String message;
-  DriveException(this.status, this.message);
+  DriveException(this.status, this.message, {this.offline = false});
+  /// Ответа от Google не было вовсе: телефон без интернета (статус 503 — чтобы повторять, как при сбое)
+  final bool offline;
   bool get notFound => status == 404;
   bool get forbidden => status == 403 && !insufficientScope;
   bool get insufficientScope => status == 403 && message.toLowerCase().contains('insufficient');
   @override
   String toString() => insufficientScope
       ? 'У Cavey нет доступа к Google Диску: при входе не отметили галочку про Диск. Нажмите «Войти заново» и отметьте её.'
-      : 'Google Диск ответил $status: $message';
+      : offline
+          ? message
+          : 'Google Диск ответил $status: $message';
 }
 
 class DriveFile {
@@ -120,7 +125,7 @@ class DriveApi {
   final AccountManager accounts;
   final http.Client _http;
 
-  DriveApi(this.accounts, {http.Client? client}) : _http = client ?? http.Client();
+  DriveApi(this.accounts, {http.Client? client}) : _http = client ?? (NativeDownload.available ? NativeHttpClient() : http.Client());
 
   /// GET is safe to retry after an abrupt close before HTTP headers arrive.
   /// Mutating requests must never be repeated after an ambiguous connection loss.
@@ -151,9 +156,12 @@ class DriveApi {
     Uri uri, {
     Map<String, String>? headers,
     List<int>? body,
+    bool quick = false,
   }) async {
     final reading = method == 'GET';
-    final maxAttempts = reading ? 5 : 3;
+    // [quick] — картинки для списков: не держим слот загрузки минутами при сбое сети,
+    // повторную попытку позже сделает сам сервис обложек
+    final maxAttempts = quick ? 2 : (reading ? 5 : 3);
     var refreshToken = false;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       final token = await accounts.token(email, force: refreshToken);
@@ -164,8 +172,8 @@ class DriveApi {
       final http.Response res;
       try {
         res = await http.Response.fromStream(
-          await _http.send(req).timeout(const Duration(seconds: 30)),
-        ).timeout(const Duration(seconds: 60));
+          await _http.send(req).timeout(Duration(seconds: quick ? 15 : 30)),
+        ).timeout(Duration(seconds: quick ? 20 : 60));
       } catch (e) {
         if (reading && isRetryableReadFailure(e) && attempt + 1 < maxAttempts) {
           await Future<void>.delayed(retryDelay(attempt));
@@ -173,6 +181,10 @@ class DriveApi {
         }
         if (e is TimeoutException) {
           throw DriveException(408, 'Google Диск не ответил вовремя');
+        }
+        // Телефон не нашёл адрес Диска: нет интернета или не работает DNS сети, Google тут ни при чём
+        if ('$e'.contains('Failed host lookup')) {
+          throw DriveException(503, 'Нет связи с интернетом: не удалось найти ${uri.host}', offline: true);
         }
         if (isRetryableReadFailure(e)) {
           throw DriveException(503,
@@ -303,8 +315,8 @@ class DriveApi {
     throw const FormatException('Drive changes: too many pages; full rescan required');
   }
 
-  Future<Uint8List> readRange(String email, String id, int start, int endInclusive) async {
-    final res = await send(email, 'GET', mediaUrl(id), headers: {'Range': 'bytes=$start-$endInclusive'});
+  Future<Uint8List> readRange(String email, String id, int start, int endInclusive, {bool quick = false}) async {
+    final res = await send(email, 'GET', mediaUrl(id), headers: {'Range': 'bytes=$start-$endInclusive'}, quick: quick);
     return res.bodyBytes;
   }
 
@@ -329,9 +341,60 @@ class DriveApi {
     for (var attempt = 0; attempt < 5; attempt++) {
       var offset = await part.exists() ? await part.length() : 0;
       final token = await accounts.token(email);
-      final req = http.Request('GET', mediaUrl(id))
-        ..headers['Authorization'] = 'Bearer $token';
-      if (offset > 0) req.headers['Range'] = 'bytes=$offset-';
+      final headers = {'Authorization': 'Bearer $token', if (offset > 0) 'Range': 'bytes=$offset-'};
+      if (NativeDownload.available) {
+        // Android: файл качает нативный код, байты не проходят через Dart (см. [NativeDownload])
+        try {
+          final r = await NativeDownload.fetch(mediaUrl(id), headers, part.path, append: offset > 0);
+          if (r.status == 416 && offset > 0) {
+            await part.delete();
+            if (attempt < 4) continue;
+            throw DriveException(416, 'Изменился размер файла при скачивании');
+          }
+          if (r.status == 401 && attempt == 0) {
+            await accounts.token(email, force: true);
+            continue;
+          }
+          if (r.status == 429 || r.status >= 500) {
+            if (attempt < 4) {
+              await Future<void>.delayed(retryDelay(attempt));
+              continue;
+            }
+            throw DriveException(r.status, 'Google Диск временно недоступен');
+          }
+          if (r.status >= 400) throw DriveException(r.status, r.body.isEmpty ? 'HTTP ${r.status}' : r.body);
+          if (r.status != 200 && r.status != 206) throw DriveException(r.status, 'Неожиданный ответ на скачивание');
+          var total = r.contentLength ?? 0;
+          if (r.status == 206) {
+            final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(r.headers['content-range'] ?? '');
+            final first = match == null ? null : int.tryParse(match.group(1)!);
+            final entire = match == null ? null : int.tryParse(match.group(3)!);
+            if (first != offset || entire == null) throw DriveException(502, 'Google Диск вернул неверный Content-Range');
+            total = entire;
+          } else {
+            offset = 0;
+          }
+          final got = offset + r.written;
+          onProgress?.call(got, total);
+          final promised = r.contentLength;
+          if ((promised != null && r.written != promised) || (total > 0 && got != total)) {
+            throw DriveException(503, 'Скачивание прервано: $got из $total байт');
+          }
+          if (await target.exists()) await target.delete();
+          await part.rename(target.path);
+          if (await marker.exists()) await marker.delete();
+          return;
+        } on DriveException catch (e) {
+          lastError = e;
+          if (!(e.status == 408 || e.status == 429 || e.status >= 500) || attempt == 4) rethrow;
+        } on SocketException catch (e) {
+          lastError = e;
+          if (attempt == 4) rethrow;
+        }
+        await Future<void>.delayed(retryDelay(attempt));
+        continue;
+      }
+      final req = http.Request('GET', mediaUrl(id))..headers.addAll(headers);
       try {
         final res = await _http.send(req).timeout(const Duration(seconds: 30));
         if (res.statusCode == 416 && offset > 0) {
@@ -413,8 +476,8 @@ class DriveApi {
     throw DriveException(503, 'Не удалось докачать файл: $lastError');
   }
 
-  Future<Uint8List> download(String email, String id) async {
-    final res = await send(email, 'GET', mediaUrl(id));
+  Future<Uint8List> download(String email, String id, {bool quick = false}) async {
+    final res = await send(email, 'GET', mediaUrl(id), quick: quick);
     return res.bodyBytes;
   }
 

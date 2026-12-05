@@ -135,6 +135,9 @@ done
 mkdir -p android/app/src/main/kotlin/app/cavey/cave_player
 cp tool/android/MainActivity.kt android/app/src/main/kotlin/app/cavey/cave_player/MainActivity.kt
 cp tool/android/CaveyWidgets.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyWidgets.kt
+cp tool/android/CaveyAmbient.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyAmbient.kt
+cp tool/android/CaveyNet.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyNet.kt
+cp tool/android/CaveyAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyAudio.kt
 # Виджеты, значки уведомления: разметка и картинки
 for d in drawable layout xml values values-v31; do
   mkdir -p "android/app/src/main/res/$d"
@@ -166,6 +169,23 @@ if artifact not in text:
         text += "\n// Cavey Android: on-device YouTube audio extractor.\ndependencies {\n    implementation '" + artifact + "'\n}\n"
     gradle.write_text(text, encoding="utf-8")
 print("Android yt-dlp dependency installed")
+PY
+
+# Android audio engine (tool/android/CaveyAudio.kt): Media3 ExoPlayer
+python3 - <<'PY'
+from pathlib import Path
+
+base = Path("android/app")
+gradle = next((p for p in (base / "build.gradle.kts", base / "build.gradle") if p.exists()), None)
+text = gradle.read_text(encoding="utf-8")
+artifact = "androidx.media3:media3-exoplayer:1.4.1"
+if artifact not in text:
+    if gradle.suffix == ".kts":
+        text += "\n// Cavey Android: audio engine.\ndependencies {\n    implementation(\"" + artifact + "\")\n}\n"
+    else:
+        text += "\n// Cavey Android: audio engine.\ndependencies {\n    implementation '" + artifact + "'\n}\n"
+    gradle.write_text(text, encoding="utf-8")
+print("Android Media3 dependency installed")
 PY
 
 flutter pub get

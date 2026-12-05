@@ -10,6 +10,7 @@
  *
  * Свойства скрипта (Project Settings → Script properties):
  *   CLIENT_ID   — OAuth Client ID приложения Cave Player (тот же, что в приложении)
+ *   CLIENT_IDS  — (необязательно) другие Client ID Cave Player через запятую, например Android
  *   ROOT_ID     — ID папки «Cave Player» (корень библиотеки)
  *   OWNER_EMAIL — (необязательно) почта владельца; если не задана, берётся Session.getEffectiveUser()
  *   MAX_BYTES   — (необязательно) предел размера файла, по умолчанию 500 МБ
@@ -37,7 +38,8 @@ function json_(obj) {
 function fail_(code, message) { return json_({ ok: false, code: code, error: message }); }
 
 function doGet() {
-  return json_({ ok: true, service: 'cave-broker', api: API_VERSION });
+  var ids = (prop_('CLIENT_ID', '') + ',' + prop_('CLIENT_IDS', '')).split(',').filter(function (s) { return s.trim(); });
+  return json_({ ok: true, service: 'cave-broker', api: API_VERSION, rev: 'client-ids-2', clients: ids.length });
 }
 
 function doPost(e) {
@@ -81,10 +83,14 @@ function authorize_(token) {
   });
   if (res.getResponseCode() !== 200) return { ok: false, code: 'bad_token', error: 'Токен недействителен' };
   var info = JSON.parse(res.getContentText());
-  var clientId = prop_('CLIENT_ID', '');
-  if (!clientId) return { ok: false, code: 'not_configured', error: 'В брокере не задан CLIENT_ID' };
-  if (info.aud !== clientId && info.azp !== clientId) {
-    return { ok: false, code: 'bad_client', error: 'Токен выдан не приложению Cave Player' };
+  // CLIENT_ID — клиент ПК-версии; CLIENT_IDS — остальные клиенты Cave Player через запятую
+  // (Android входит своим клиентом, и его токены выданы ему, а не клиенту ПК)
+  var clientIds = (prop_('CLIENT_ID', '') + ',' + prop_('CLIENT_IDS', '')).split(',')
+    .map(function (s) { return s.trim(); })
+    .filter(function (s) { return s; });
+  if (!clientIds.length) return { ok: false, code: 'not_configured', error: 'В брокере не задан CLIENT_ID' };
+  if (clientIds.indexOf(info.aud) < 0 && clientIds.indexOf(info.azp) < 0) {
+    return { ok: false, code: 'bad_client', error: 'Токен выдан не приложению Cave Player (' + (info.azp || info.aud) + ')' };
   }
   var email = String(info.email || '').toLowerCase();
   if (!email || String(info.email_verified) === 'false') return { ok: false, code: 'bad_token', error: 'Нет подтверждённой почты' };

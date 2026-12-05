@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'deezer_art.dart';
@@ -13,6 +15,11 @@ import 'models.dart';
 
 /// Ограничивает число одновременных загрузок обложек. То, на что человек смотрит прямо сейчас
 /// (полный экран), обгоняет фоновые загрузки для списков и не ждёт свободного слота.
+/// Загрузку обложки отменили до начала: картинка никому не нужна, это не ошибка
+class CoverCancelled implements Exception {
+  const CoverCancelled();
+}
+
 class LoadGate {
   LoadGate(this.limit);
 
@@ -22,6 +29,7 @@ class LoadGate {
   final Set<String> _urgent = {};
 
   int get active => _active;
+  int get waitingCount => _waiting.length;
 
   Future<void> acquire(String key) async {
     if (_active < limit || _urgent.contains(key)) {
@@ -33,11 +41,13 @@ class LoadGate {
     await c.future;
   }
 
+  /// Свободный слот получает самый свежий запрос: при прокрутке это строки, которые на экране сейчас,
+  /// а не те, что уже пролистали
   void release() {
     if (_active > limit || _waiting.isEmpty) {
       _active--;
     } else {
-      _waiting.removeAt(0).done.complete();
+      _waiting.removeLast().done.complete();
     }
   }
 
@@ -45,7 +55,15 @@ class LoadGate {
   void prioritize(String key) {
     _urgent.add(key);
     final i = _waiting.indexWhere((w) => w.key == key);
-    if (i > 0) _waiting.insert(0, _waiting.removeAt(i));
+    if (i >= 0 && i != _waiting.length - 1) _waiting.add(_waiting.removeAt(i));
+  }
+
+  /// Картинка больше не нужна (строка ушла с экрана): если загрузка ещё ждёт слота, снимаем её с очереди
+  bool drop(String key) {
+    final i = _waiting.indexWhere((w) => w.key == key);
+    if (i < 0) return false;
+    _waiting.removeAt(i).done.completeError(const CoverCancelled());
+    return true;
   }
 
   void settle(String key) => _urgent.remove(key);
@@ -92,7 +110,18 @@ class CoverService extends ChangeNotifier {
 
   CoverService(this.drive, this.lib, this.dir, {this.driveSlots = 4, this.deezerSlots = 2});
 
-  static String _key(Track t) => t.cover ?? 'p_${t.id}';
+  /// Картинка, вшитая в файл, у всех треков альбома обычно одна и та же: одинаковый альбом и одинаковый
+  /// размер картинки — значит, одна обложка. Её качаем и храним один раз на альбом, а не по копии на каждый трек
+  static String _key(Track t) {
+    final cover = t.cover;
+    if (cover != null) return cover;
+    final pic = t.pic;
+    if (pic != null && t.album.trim().isNotEmpty) {
+      final h = md5.convert(utf8.encode('${t.albumKey}${pic.length}')).toString();
+      return 'pa_${h.substring(0, 20)}';
+    }
+    return 'p_${t.id}';
+  }
 
   /// Какой размер копии нужен для картинки в [px] физических пикселей: 160, 640 или 0 (оригинал)
   static int bucketFor(int px) => px <= 0 ? 0 : (px <= 160 ? 160 : (px <= 720 ? 640 : 0));
@@ -197,21 +226,62 @@ class CoverService extends ChangeNotifier {
     }
   }
 
+  /// У трека нет своей картинки (ни в файле, ни рядом), а у соседа по альбому есть — берём её:
+  /// альбом с одной обложкой, где часть файлов без тегов, не выглядит дырявым. Своя загруженная обложка важнее
+  Track _artOf(Track t) {
+    if (t.hasCover || t.album.trim().isEmpty || lib.customCoverOf(t) != null) return t;
+    final album = lib.album(t.albumKey);
+    if (album == null) return t;
+    for (final o in album.tracks) {
+      if (o.pic != null || o.cover != null) return o;
+    }
+    return t;
+  }
+
   Uint8List? peek(Track t, {int px = 0}) {
     final c = lib.customCoverOf(t);
     if (c != null) return peekFile(c, px: px);
+    t = _artOf(t);
     return (t.hasCover || canFindInDeezer(t)) ? _peekKey(_key(t), px) : null;
   }
 
   Uint8List? peekFile(String fileId, {int px = 0}) => _peekKey('cv_$fileId', px);
 
+  // Сколько виджетов на экране ждут картинку: когда последний уходит, ещё не начатая загрузка снимается с очереди
+  final Map<String, int> _interest = {};
+
+  String _loadKey(Track t) {
+    final c = lib.customCoverOf(t);
+    return c != null ? 'cv_$c' : _key(_artOf(t));
+  }
+
+  /// Виджет на экране ждёт эту картинку (парный вызов — [release])
+  void want(Track t) {
+    final k = _loadKey(t);
+    _interest[k] = (_interest[k] ?? 0) + 1;
+  }
+
+  /// Виджет ушёл с экрана: если картинку больше никто не ждёт и загрузка ещё не началась, отменяем её
+  void release(Track t) {
+    final k = _loadKey(t);
+    final n = (_interest[k] ?? 0) - 1;
+    if (n > 0) {
+      _interest[k] = n;
+      return;
+    }
+    _interest.remove(k);
+    _driveGate.drop(k);
+    _deezerGate.drop(k);
+  }
+
   /// Картинку трека ещё предстоит загрузить (есть обложка, но в памяти её нет)
-  bool wants(Track t) => lib.customCoverOf(t) != null || t.hasCover || canFindInDeezer(t);
+  bool wants(Track t) => lib.customCoverOf(t) != null || _artOf(t).hasCover || canFindInDeezer(t);
 
   /// [fullscreen] — картинка на весь экран: грузится вне очереди, оригинал запоминается отдельно.
   Future<Uint8List?> forTrack(Track t, {int px = 0, bool fullscreen = false}) {
     final c = lib.customCoverOf(t);
     if (c != null) return forFile(c, px: px, fullscreen: fullscreen);
+    t = _artOf(t);
     final key = _key(t);
     if (!t.hasCover) {
       return canFindInDeezer(t)
@@ -222,10 +292,16 @@ class CoverService extends ChangeNotifier {
       try {
         final email = await lib.accessFor(t.source);
         final pic = t.pic;
+        // Обложка этого трека уже скачана прежней версией (по копии на трек) — берём её, не качая заново
+        final legacy = _file('p_${t.id}');
+        if (key != 'p_${t.id}' && await legacy.exists()) {
+          final b = await legacy.readAsBytes();
+          if (looksLikeImage(b)) return b;
+        }
         final Uint8List? bytes = t.cover != null
-            ? await drive.download(email, t.cover!)
+            ? await drive.download(email, t.cover!, quick: true)
             : pic != null
-                ? await drive.readRange(email, t.id, pic.offset, pic.offset + pic.length - 1)
+                ? await drive.readRange(email, t.id, pic.offset, pic.offset + pic.length - 1, quick: true)
                 : null;
         if (bytes != null && looksLikeImage(bytes)) return bytes;
         AppLog.info('Обложка: встроенное изображение ${t.id} не читается, пробую Deezer');
@@ -370,16 +446,38 @@ class CoverService extends ChangeNotifier {
         }
         // GIF отдаём целиком: уменьшенная копия была бы одним кадром, а аватарка и баннер должны двигаться
         final keep = bucket == 0 || isGifBytes(orig);
-        bytes = keep ? orig : await makeThumbnail(orig, bucket);
-        if (thumbFile != null && !keep) await _writeAtomic(thumbFile, bytes);
+        if (keep) {
+          bytes = orig;
+        } else if (bucket >= 640) {
+          // Большую копию кодировать долго (доли секунды на каждую): плитка сразу показывает оригинал
+          // (Flutter сам уменьшит его под размер ячейки), а копия для следующих раз готовится в фоне
+          bytes = orig;
+          unawaited(() async {
+            try {
+              final thumb = await makeThumbnail(orig, bucket);
+              if (thumbFile != null) await _writeAtomic(thumbFile, thumb);
+              if (identical(_mem[mk], orig)) _remember(mk, thumb);
+            } catch (_) {}
+          }());
+        } else {
+          bytes = await makeThumbnail(orig, bucket);
+          if (thumbFile != null) await _writeAtomic(thumbFile, bytes);
+        }
       }
       _failures.remove(key);
       _retryAt.remove(key);
       _store(mk, bytes);
       return bytes;
-    } catch (_) {
+    } on CoverCancelled {
+      // Строка ушла с экрана до начала загрузки. Если за это время картинку снова ждут
+      // (строку прокрутили обратно и она подхватила эту же загрузку) — грузим сразу, а не отдаём пустоту
+      if ((_interest[key] ?? 0) > 0) return _resolve(key, mk, bucket, fetch, gate);
+      return null;
+    } catch (e) {
       // Нет сети или доступа: неудачу не запоминаем насовсем, пробуем снова через 5, 15, 60 секунд
       final n = (_failures[key] ?? 0) + 1;
+      // Первая неудача по картинке — в журнал: раньше пустые обложки не оставляли никакого следа
+      if (n == 1) AppLog.warn('Обложка $key (размер $bucket) не получилась', e);
       _failures[key] = n;
       final wait = Duration(seconds: n == 1 ? 5 : (n == 2 ? 15 : 60));
       _retryAt[key] = DateTime.now().add(wait);
@@ -430,7 +528,8 @@ class CoverService extends ChangeNotifier {
   Future<bool> _acceptDownload(Uint8List bytes) async {
     if (!looksLikeImage(bytes)) return false;
     try {
-      return await DeezerArt.dimensionsInBackground(bytes).timeout(const Duration(seconds: 5)) != null;
+      // Размер из заголовка встроенным декодером: битый файл он не примет, а пиксели не разбирает
+      return await imageSizeNative(bytes).timeout(const Duration(seconds: 5)) != null;
     } on TimeoutException {
       return true;
     } catch (_) {

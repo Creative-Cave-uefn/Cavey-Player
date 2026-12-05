@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1+. Local Android runner setup, no Bash or Python.
+﻿# Windows PowerShell 5.1+. Local Android runner setup, no Bash or Python.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
@@ -15,7 +15,7 @@ $app = $doc.SelectSingleNode('/manifest/application')
 if ($null -eq $app) { throw 'AndroidManifest is missing application' }
 
 function AndroidAttr($node, [string]$key, [string]$value) {
-    $node.SetAttribute($key, $ns, $value)
+    [void]$node.SetAttribute($key, $ns, $value)
 }
 function AddChild($parent, [string]$elementName, [string]$key, [string]$value) {
     $child = $doc.CreateElement($elementName)
@@ -98,12 +98,64 @@ if (-not [string]::IsNullOrWhiteSpace($clientId)) {
         AndroidAttr $meta 'value' 'false'
     }
 }
+# «Поделиться» → Cavey: ссылки и аудиофайлы из других приложений (как в setup_android.sh)
+$activity = $app.SelectSingleNode('activity')
+if ($null -eq $activity) { throw 'AndroidManifest has no MainActivity' }
+foreach ($share in @(
+    @('android.intent.action.SEND', 'text/plain'),
+    @('android.intent.action.SEND', 'audio/*'),
+    @('android.intent.action.SEND_MULTIPLE', 'audio/*'))) {
+    $found = $false
+    foreach ($f in @($activity.SelectNodes('intent-filter'))) {
+        $a = $f.SelectSingleNode('action')
+        foreach ($d in @($f.SelectNodes('data'))) {
+            if ($null -ne $a -and $a.GetAttribute('name', $ns) -eq $share[0] -and $d.GetAttribute('mimeType', $ns) -eq $share[1]) { $found = $true }
+        }
+    }
+    if (-not $found) {
+        $filter = $doc.CreateElement('intent-filter')
+        [void]$activity.AppendChild($filter)
+        [void](AddChild $filter 'action' 'name' $share[0])
+        [void](AddChild $filter 'category' 'name' 'android.intent.category.DEFAULT')
+        [void](AddChild $filter 'data' 'mimeType' $share[1])
+    }
+}
+
+# Виджеты рабочего стола
+foreach ($w in @(
+    @('.NowPlayingWidget', 'Cavey: сейчас играет', 'cavey_widget_now_info'),
+    @('.CoverWidget', 'Cavey: обложка', 'cavey_widget_cover_info'),
+    @('.WaveWidget', 'Cavey: Моя волна', 'cavey_widget_wave_info'))) {
+    $found = $false
+    foreach ($r in @($app.SelectNodes('receiver'))) {
+        if ($r.GetAttribute('name', $ns) -eq $w[0]) { $found = $true; break }
+    }
+    if ($found) { continue }
+    $r = AddChild $app 'receiver' 'name' $w[0]
+    AndroidAttr $r 'label' $w[1]
+    AndroidAttr $r 'exported' 'true'
+    $filter = $doc.CreateElement('intent-filter')
+    [void]$r.AppendChild($filter)
+    [void](AddChild $filter 'action' 'name' 'android.appwidget.action.APPWIDGET_UPDATE')
+    $meta = AddChild $r 'meta-data' 'name' 'android.appwidget.provider'
+    AndroidAttr $meta 'resource' ('@xml/' + $w[2])
+}
 $doc.Save($manifest)
 
 $src = 'android/app/src/main/kotlin/app/cavey/cave_player'
 New-Item -ItemType Directory -Path $src -Force | Out-Null
 Remove-Item 'android/app/src/main/java/app/cavey/cave_player/MainActivity.java' -ErrorAction SilentlyContinue
 Copy-Item 'tool/android/MainActivity.kt' (Join-Path $src 'MainActivity.kt') -Force
+Copy-Item 'tool/android/CaveyWidgets.kt' (Join-Path $src 'CaveyWidgets.kt') -Force
+Copy-Item 'tool/android/CaveyAmbient.kt' (Join-Path $src 'CaveyAmbient.kt') -Force
+Copy-Item 'tool/android/CaveyNet.kt' (Join-Path $src 'CaveyNet.kt') -Force
+Copy-Item 'tool/android/CaveyAudio.kt' (Join-Path $src 'CaveyAudio.kt') -Force
+# Виджеты, значки уведомления: разметка и картинки
+foreach ($d in @('drawable', 'layout', 'xml')) {
+    $dest = "android/app/src/main/res/$d"
+    New-Item -ItemType Directory -Path $dest -Force | Out-Null
+    Copy-Item "tool/android/res/$d/*.xml" $dest -Force
+}
 New-Item -ItemType Directory -Path 'android/app/src/main/res/xml' -Force | Out-Null
 Copy-Item 'tool/android/file_paths.xml' 'android/app/src/main/res/xml/file_paths.xml' -Force
 $gradleInit = Join-Path $HOME '.gradle/init.d'
@@ -123,6 +175,19 @@ if (-not $text.Contains($artifact)) {
     } else {
         $text += $nl + '// Android YouTube audio backend' + $nl + 'dependencies {' + $nl +
             ("    implementation '{0}'" -f $artifact) + $nl + '}' + $nl
+    }
+    [System.IO.File]::WriteAllText((Join-Path $root $gradle), $text)
+}
+
+# Android audio engine (tool/android/CaveyAudio.kt): Media3 ExoPlayer
+$media3 = 'androidx.media3:media3-exoplayer:1.4.1'
+$text = Get-Content $gradle -Raw -Encoding UTF8
+if (-not $text.Contains($media3)) {
+    $nl = [Environment]::NewLine
+    if ($gradle.EndsWith('.kts')) {
+        $text += $nl + '// Android audio engine' + $nl + 'dependencies {' + $nl + ('    implementation("{0}")' -f $media3) + $nl + '}' + $nl
+    } else {
+        $text += $nl + '// Android audio engine' + $nl + 'dependencies {' + $nl + ("    implementation '{0}'" -f $media3) + $nl + '}' + $nl
     }
     [System.IO.File]::WriteAllText((Join-Path $root $gradle), $text)
 }

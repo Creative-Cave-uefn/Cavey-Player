@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../config.dart';
@@ -129,7 +130,9 @@ class MobileUpdater extends ChangeNotifier {
     }
     progress = 0;
     notifyListeners();
-    final client = http.Client();
+    // Обычный потоковый клиент Dart: нативный (см. NativeHttpClient) отдаёт тело целиком,
+    // а установщик весит ~100 МБ и показывает ход скачивания
+    final client = IOClient();
     try {
       final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
       if (dir.existsSync()) dir.deleteSync(recursive: true);
