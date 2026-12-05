@@ -156,6 +156,10 @@ foreach ($d in @('drawable', 'layout', 'xml')) {
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
     Copy-Item "tool/android/res/$d/*.xml" $dest -Force
 }
+# Строки виджетов: не затираем сгенерированные values/styles.xml, копируем только свои
+$dest = 'android/app/src/main/res/values'
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+Copy-Item 'tool/android/res/values/cavey_strings.xml' $dest -Force
 New-Item -ItemType Directory -Path 'android/app/src/main/res/xml' -Force | Out-Null
 Copy-Item 'tool/android/file_paths.xml' 'android/app/src/main/res/xml/file_paths.xml' -Force
 $gradleInit = Join-Path $HOME '.gradle/init.d'

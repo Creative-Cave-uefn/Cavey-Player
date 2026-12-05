@@ -21,6 +21,7 @@ import 'core/player.dart';
 import 'core/store.dart';
 import 'core/covers.dart';
 import 'core/dl/service.dart';
+import 'core/deezer_mobile_download.dart';
 import 'core/lyric_sources.dart';
 import 'core/lyrics.dart';
 import 'core/preview.dart';
@@ -94,6 +95,7 @@ class MobileServices {
   final PreviewPlayer preview;
   final WaveService wave;
   final MobileYoutubeService youtube;
+  final MobileDeezerService deezerDownload;
   final JamController jam;
   late final MobileSleepTimer sleepTimer = MobileSleepTimer(
     pause: () async {
@@ -107,7 +109,8 @@ class MobileServices {
 
   MobileServices._(this.store, this.settings, this.accounts, this.drive,
       this.library, this.covers, this.cache, this.player, this.updater,
-      this.lyrics, this.social, this.web, this.preview, this.wave, this.youtube, this.jam);
+      this.lyrics, this.social, this.web, this.preview, this.wave, this.youtube,
+      this.deezerDownload, this.jam);
 
   static Future<MobileServices> open() async {
     final store = await AppStore.open();
@@ -204,8 +207,10 @@ class MobileServices {
     wave.discover = false;
     final youtube = MobileYoutubeService(library);
     await youtube.load();
+    // Скачивание полного аудио из Deezer по ARL-куке: очередь, нативный HTTP, загрузка в библиотеку
+    final deezerDownload = MobileDeezerService(library, store.sub('downloads'));
     return MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
-        lyrics, social, web, preview, wave, youtube, jam);
+        lyrics, social, web, preview, wave, youtube, deezerDownload, jam);
   }
 }

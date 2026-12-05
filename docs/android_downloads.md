@@ -10,8 +10,12 @@
   is handed off to existing UploadQueue; never mark it as a completed upload.
 - Account/hub must match when retrying. Removing history does not remove local files.
 - Deezer uses public track, album, playlist metadata and previews, matching
-  library audio, and explicitly selected owned-file import. No full-stream
-  export from Deezer or account cookie extraction.
+  library audio, and explicitly selected owned-file import. Full audio export
+  from Deezer is available via ARL cookie: the user pastes their ARL into the
+  downloads settings, and the app downloads the full MP3 stream from Deezer's
+  CDN using the native Android HTTP stack, then uploads it to the shared
+  library via the same broker as YouTube. No Python or process runner needed.
+  Without ARL only the 30-second preview is available.
 - Both sources accessible from the new music downloads screen. Deezer-to-YouTube
   lookup is an explicit user choice, not automatic fallback or mislabeled download.
 - No Windows pipeline/process runner is embedded; concepts from Host/Job and
