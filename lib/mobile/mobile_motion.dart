@@ -175,37 +175,10 @@ class ZoomPageRoute<T> extends PageRoute<T> {
             ),
           ),
         );
-        if (fly == null || done) return Stack(children: [pageInClip]);
-        // Летящая обложка поверх страницы: в начале и в конце пути она ровно на месте обложки в плитке,
-        // а наверху — ровно как шапка альбома (растворение снизу появляется по ходу)
-        final fade = spot.wide ? ui.lerpDouble(1.0, 0.58, t)! : 1.0;
-        final coverRad = ui.lerpDouble(radius, spot.radius, t)!;
-        Widget art = ClipRRect(
-          borderRadius: BorderRadius.circular(coverRad),
-          child: SizedBox.expand(
-            child: FittedBox(
-              fit: BoxFit.cover,
-              clipBehavior: Clip.hardEdge,
-              child: TrackCover(services: c!.services, track: c.track, file: c.file, size: w, radius: 0, fullscreen: true, animate: true),
-            ),
-          ),
-        );
-        if (fade < 0.999) {
-          art = ShaderMask(
-            blendMode: BlendMode.dstIn,
-            shaderCallback: (r) => LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: const [Colors.black, Colors.black, Colors.transparent],
-              stops: [0, fade, 1],
-            ).createShader(r),
-            child: art,
-          );
-        }
-        return Stack(children: [
-          pageInClip,
-          Positioned.fromRect(rect: fly.intersect(clip.inflate(1)), child: IgnorePointer(child: _CoverCrop(full: fly, shown: fly.intersect(clip.inflate(1)), child: art))),
-        ]);
+        // Обложка — это сама обложка страницы (страница подогнана так, что её обложка в плитке и летит):
+        // отдельного летящего слоя нет, поэтому после перехода ничего не подменяется и не мигает.
+        // Кнопки и название страницы проявляются в конце пути сами (CollectionPage)
+        return Stack(children: [pageInClip]);
       },
     ));
   }

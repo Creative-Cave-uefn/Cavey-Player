@@ -416,8 +416,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       builder: (_) => HotbarSettingsPage(services: s, current: hotbar, onChanged: saveHotbar)));
 
   // Профиль раскрывается из аватара, страницы альбомов — из плиток (см. markZoom)
+  // Профиль — лист, как в макете: растёт из аватара, а закрывается вниз (смахнуть или «Назад»)
   void openProfile() => Navigator.of(context).push(zoomableRoute<void>(
-      SubPage(services: s, title: 'Профиль и настройки', child: Builder(builder: (_) => more()))));
+      SubPage(services: s, title: 'Профиль и настройки', child: Builder(builder: (_) => more())), sheet: true));
 
   MobileServices get s => widget.services;
 
@@ -1566,6 +1567,15 @@ class TrackTile extends StatelessWidget {
   Future<void> onTapAsync() async => onTap();
 }
 
+/// Анимированная картинка: GIF или анимированный WebP (у него в заголовке есть блок ANIM)
+bool isAnimatedImage(Uint8List b) {
+  if (isGifBytes(b)) return true;
+  if (b.length < 40 || b[0] != 0x52 || b[1] != 0x49 || b[2] != 0x46 || b[3] != 0x46 || b[8] != 0x57 || b[9] != 0x45 || b[10] != 0x42 || b[11] != 0x50) return false;
+  // VP8X: флаг анимации в первом байте флагов
+  if (b[12] == 0x56 && b[13] == 0x50 && b[14] == 0x38 && b[15] == 0x58) return (b[20] & 0x02) != 0;
+  return false;
+}
+
 class TrackCover extends StatefulWidget {
   const TrackCover(
       {super.key, required this.services, required this.track, required this.size, this.radius = 10, this.fullscreen = false, this.file, this.animate = false});
@@ -1718,7 +1728,7 @@ class _TrackCoverState extends State<TrackCover> {
                 // GIF двигается там, где на него смотрят: большая обложка в плеере и шапка альбома ([animate]).
                 // В списке декодируем сразу под размер ячейки: даже если пришла большая копия,
                 // телефон не раскладывает в память картинку на 3000 пикселей ради квадрата в 50
-                image: widget.animate && isGifBytes(b)
+                image: widget.animate && isAnimatedImage(b)
                     ? ResizeImage.resizeIfNeeded(widget.fullscreen || px <= 0 ? null : px, null, MemoryImage(b))
                     : stillImage(b, cacheWidth: widget.fullscreen || px <= 0 ? null : px),
                 fit: BoxFit.cover,
@@ -1729,7 +1739,7 @@ class _TrackCoverState extends State<TrackCover> {
       ),
     );
     // Кадры живой GIF-обложки перерисовывают только её саму, а не страницу вокруг
-    return b != null && widget.animate && isGifBytes(b) ? RepaintBoundary(child: cover) : cover;
+    return b != null && widget.animate && isAnimatedImage(b) ? RepaintBoundary(child: cover) : cover;
   }
 }
 
@@ -1863,6 +1873,12 @@ class CollectionPage extends StatelessWidget {
     final coverH = width * 1.13;
     final titleTop = spot.wide ? coverH - 52 : spot.rect.bottom + 18;
     final heroH = titleTop + 94 + 50 + 12;
+    // Пока страница раскрывается из плитки, видна только обложка; кнопки, название и список проявляются
+    // в конце пути (и при закрытии гаснут первыми) — обложка садится в плитку чистой
+    final route = ModalRoute.of(context);
+    final Animation<double> chrome = route?.animation == null
+        ? kAlwaysCompleteAnimation
+        : CurvedAnimation(parent: route!.animation!, curve: const Interval(0.55, 1.0), reverseCurve: const Interval(0.6, 1.0));
     var totalMs = 0;
     for (final t in tracks) {
       totalMs += t.durationMs ?? 0;
@@ -1908,19 +1924,19 @@ class CollectionPage extends StatelessWidget {
                     Positioned(
                       left: 18,
                       top: top + 6,
-                      child: Glass(
+                      child: FadeTransition(opacity: chrome, child: Glass(
                         radius: 23,
                         color: C.glassLight,
                         child: InkWell(
                           onTap: () => Navigator.of(context).maybePop(),
                           child: const SizedBox(width: 46, height: 46, child: Icon(Icons.chevron_left_rounded, size: 30, color: Colors.white)),
                         ),
-                      ),
+                      )),
                     ),
                     Positioned(
                       right: 18,
                       top: top + 6,
-                      child: Glass(
+                      child: FadeTransition(opacity: chrome, child: Glass(
                         radius: 23,
                         color: C.glassLight,
                         child: SizedBox(
@@ -1947,13 +1963,13 @@ class CollectionPage extends StatelessWidget {
                             const SizedBox(width: 4),
                           ]),
                         ),
-                      ),
+                      )),
                     ),
                     Positioned(
                       left: 20,
                       right: 20,
                       top: titleTop,
-                      child: Column(children: [
+                      child: FadeTransition(opacity: chrome, child: Column(children: [
                         Text(title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(26)),
                         if (sub.isNotEmpty)
                           Padding(
@@ -1968,13 +1984,13 @@ class CollectionPage extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 6),
                           child: Text(meta, style: const TextStyle(color: C.muted, fontSize: 13)),
                         ),
-                      ]),
+                      ])),
                     ),
                     Positioned(
                       left: 0,
                       right: 0,
                       top: titleTop + 94,
-                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      child: FadeTransition(opacity: chrome, child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         _CircleBtn(onTap: tracks.isEmpty ? null : () => play(context, shuffle: true), icon: Icons.shuffle_rounded, tooltip: 'Перемешать'),
                         const SizedBox(width: 12),
                         SizedBox(
@@ -2003,7 +2019,7 @@ class CollectionPage extends StatelessWidget {
                                   }
                                 },
                         ),
-                      ]),
+                      ])),
                     ),
                   ]),
                 ),

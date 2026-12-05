@@ -122,7 +122,7 @@ class _MobileAvatarState extends State<MobileAvatar> {
             ? Image(
                 // Большой аватар (страница человека) — живой GIF, его кадры перерисовывают только его.
                 // Маленькие в списках — первый кадр: незачем держать анимацию на каждой строке
-                image: widget.size >= 80 && isGifBytes(b)
+                image: widget.size >= 80 && isAnimatedImage(b)
                     ? ResizeImage.resizeIfNeeded((widget.size * MediaQuery.devicePixelRatioOf(context)).round(), null, MemoryImage(b))
                     : stillImage(b, cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round()),
                 fit: BoxFit.cover,
