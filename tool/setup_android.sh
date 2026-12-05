@@ -175,19 +175,9 @@ text = gradle.read_text(encoding="utf-8")
 artifact = "androidx.media3:media3-exoplayer:1.4.1"
 if artifact not in text:
     if gradle.suffix == ".kts":
-        text += '
-// Cavey Android: audio engine.
-dependencies {
-    implementation("' + artifact + '")
-}
-'
+        text += "\n// Cavey Android: audio engine.\ndependencies {\n    implementation(\"" + artifact + "\")\n}\n"
     else:
-        text += "
-// Cavey Android: audio engine.
-dependencies {
-    implementation '" + artifact + "'
-}
-"
+        text += "\n// Cavey Android: audio engine.\ndependencies {\n    implementation '" + artifact + "'\n}\n"
     gradle.write_text(text, encoding="utf-8")
 print("Android Media3 dependency installed")
 PY
