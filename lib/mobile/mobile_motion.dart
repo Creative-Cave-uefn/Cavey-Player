@@ -13,6 +13,7 @@ class ZoomSource {
 
   /// Обложка, которая перелетит из плитки на страницу (альбом, плейлист)
   static Track? track;
+  static String? file;
   static MobileServices? services;
 
   /// Источник свежий (касание только что было) — с него и раскрываемся
@@ -23,18 +24,19 @@ class ZoomSource {
     return r;
   }
 
-  static ({Track track, MobileServices services})? takeCover() {
-    final t = track, s = services;
+  static ({Track track, String? file, MobileServices services})? takeCover() {
+    final t = track, s = services, f = file;
     track = null;
+    file = null;
     services = null;
-    return t == null || s == null ? null : (track: t, services: s);
+    return t == null || s == null ? null : (track: t, file: f, services: s);
   }
 }
 
 /// Запомнить элемент как точку, из которой откроется страница
 /// [cover] — квадрат обложки внутри элемента (отступ и сторона): страница раскрывается из обложки,
 /// а не из всей плитки с подписью, и при закрытии садится ровно на неё
-void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.zero, double? cover, Track? track, MobileServices? services}) {
+void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.zero, double? cover, Track? track, String? file, MobileServices? services}) {
   final box = context.findRenderObject();
   if (box is! RenderBox || !box.attached || !box.hasSize) return;
   final at = box.localToGlobal(inset);
@@ -42,7 +44,10 @@ void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.z
   ZoomSource.radius = radius;
   ZoomSource.at = DateTime.now();
   ZoomSource.track = track;
+  ZoomSource.file = file;
   ZoomSource.services = services;
+  // Фон альбома готовим с касания: к началу перехода он уже есть
+  if (track != null && services != null) unawaited(MobileAmbient.prepare(services, track));
 }
 
 /// Страница раскрывается из места касания, если оно было; иначе обычный переход
@@ -63,7 +68,7 @@ class ZoomPageRoute<T> extends PageRoute<T> {
   /// Обложка, которая сама перелетает из плитки в шапку альбома и обратно — как в Apple Music и на ПК.
   /// Страница растёт вслед за ней; место обложки в плитке закрыто страницей, а при закрытии обложка
   /// садится ровно в него, без растворения
-  final ({Track track, MobileServices services})? cover;
+  final ({Track track, String? file, MobileServices services})? cover;
   final Rect? source;
   final double radius;
   final bool sheet;
@@ -130,20 +135,24 @@ class ZoomPageRoute<T> extends PageRoute<T> {
         final done = t >= 0.999;
         final top = sheet ? MediaQuery.paddingOf(context).top + 10 : 0.0;
         final target = Rect.fromLTWH(0, top, w, size.height - top);
-        final from = source ?? Rect.fromLTWH(0, size.height, w, size.height - top);
+        // Лист закрывается вниз, как в iOS, а не сжимается обратно в кнопку (так он «уменьшался и резко пропадал»)
+        final down = Rect.fromLTWH(0, size.height, w, size.height - top);
+        final from = (sheet && closingNow) ? down : (source ?? down);
         final clip = done ? target : Rect.lerp(from, target, t)!;
-        final rad = done ? (sheet ? 22.0 : 0.0) : ui.lerpDouble(source == null ? 22 : radius, sheet ? 22 : 0, t)!;
+        final rad = done ? (sheet ? 22.0 : 0.0) : ui.lerpDouble(source == null || (sheet && closingNow) ? 22 : radius, sheet ? 22 : 0, t)!;
         final c = cover;
         // Где страница и какого масштаба. С обложкой — так, чтобы обложка страницы (шапка альбома:
         // квадрат 1,13 ширины по центру сверху) совпадала с летящей обложкой
         double s;
         Offset origin;
         Rect? fly;
+        // Куда садится обложка на странице: квадрат по центру или полотно во всю ширину (по настройке)
+        final spot = CollectionPage.coverSpot(size, MediaQuery.paddingOf(context));
         if (c != null && !sheet && source != null) {
-          final art = Rect.fromLTWH(-(w * 1.13 - w) / 2, 0, w * 1.13, w * 1.13);
+          final art = spot.rect;
           fly = done ? art : Rect.lerp(source, art, t)!;
           s = fly.width / art.width;
-          origin = Offset(fly.left - art.left * s, fly.top);
+          origin = Offset(fly.left - art.left * s, fly.top - art.top * s);
         } else {
           s = done ? 1.0 : clip.width / w;
           origin = Offset(clip.left, clip.top - top * s);
@@ -169,15 +178,15 @@ class ZoomPageRoute<T> extends PageRoute<T> {
         if (fly == null || done) return Stack(children: [pageInClip]);
         // Летящая обложка поверх страницы: в начале и в конце пути она ровно на месте обложки в плитке,
         // а наверху — ровно как шапка альбома (растворение снизу появляется по ходу)
-        final fade = ui.lerpDouble(1.0, 0.58, t)!;
-        final coverRad = ui.lerpDouble(radius, 0, t)!;
+        final fade = spot.wide ? ui.lerpDouble(1.0, 0.58, t)! : 1.0;
+        final coverRad = ui.lerpDouble(radius, spot.radius, t)!;
         Widget art = ClipRRect(
           borderRadius: BorderRadius.circular(coverRad),
           child: SizedBox.expand(
             child: FittedBox(
               fit: BoxFit.cover,
               clipBehavior: Clip.hardEdge,
-              child: TrackCover(services: c!.services, track: c.track, size: w, radius: 0, fullscreen: true),
+              child: TrackCover(services: c!.services, track: c.track, file: c.file, size: w, radius: 0, fullscreen: true, animate: true),
             ),
           ),
         );

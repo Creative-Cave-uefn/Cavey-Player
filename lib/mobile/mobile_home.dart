@@ -436,8 +436,8 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
 
   Future<void> play(List<Track> tracks, int index) => playTracks(context, s, tracks, index);
 
-  void openTracks(String title, List<Track> tracks, {Track? cover}) => Navigator.of(context)
-      .push(zoomableRoute<void>(CollectionPage(services: s, title: title, tracks: tracks, cover: cover)));
+  void openTracks(String title, List<Track> tracks, {Track? cover, String? coverFile}) => Navigator.of(context)
+      .push(zoomableRoute<void>(CollectionPage(services: s, title: title, tracks: tracks, cover: cover, coverFile: coverFile)));
 
   Widget tabPage(int i) {
     if (!visited.contains(i)) return const SizedBox.shrink();
@@ -800,8 +800,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     final me = lib.me ?? '';
     final tracks = p.items.map((id) => lib.data.tracks[id]).whereType<Track>().toList();
     final owner = p.by == me ? 'мой' : lib.firstNameOf(p.by);
+    final art = playlistArt(lib, p, tracks);
     return InkWell(
-      onTap: () => openTracks(p.name, tracks, cover: tracks.isEmpty ? null : tracks.first),
+      onTap: () => openTracks(p.name, tracks, cover: art.track, coverFile: art.file),
       child: Container(
         height: 62,
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x12FFFFFF)))),
@@ -1420,7 +1421,7 @@ class AlbumCard extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                TrackCover(services: services, track: album.coverTrack, size: side, radius: 14),
+                TrackCover(services: services, track: album.coverTrack, size: side, radius: 14, animate: true),
                 const SizedBox(height: 8),
                 Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                 Text(album.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
@@ -1734,9 +1735,10 @@ class _TrackCoverState extends State<TrackCover> {
 
 /// Обложка на всю ширину: снизу растворяется в фон, как в Apple Music
 class FadeCover extends StatelessWidget {
-  const FadeCover({super.key, required this.services, required this.track, required this.width, required this.height});
+  const FadeCover({super.key, required this.services, required this.track, required this.width, required this.height, this.file});
   final MobileServices services;
   final Track track;
+  final String? file;
   final double width;
   final double height;
 
@@ -1761,7 +1763,7 @@ class FadeCover extends StatelessWidget {
             minHeight: 0,
             maxWidth: side,
             maxHeight: side,
-            child: TrackCover(services: services, track: track, size: side, radius: 0, fullscreen: true, animate: true),
+            child: TrackCover(services: services, track: track, file: file, size: side, radius: 0, fullscreen: true, animate: true),
           ),
         ),
       ),
@@ -1816,11 +1818,23 @@ class DownloadButton extends StatelessWidget {
 // ───────────────────────────── страница альбома / списка ─────────────────────────────
 
 class CollectionPage extends StatelessWidget {
-  const CollectionPage({super.key, required this.services, required this.title, required this.tracks, this.cover});
+  const CollectionPage({super.key, required this.services, required this.title, required this.tracks, this.cover, this.coverFile});
   final MobileServices services;
   final String title;
   final List<Track> tracks;
   final Track? cover;
+
+  /// Своя картинка плейлиста (из папки covers на Диске) — вместо обложки первого трека
+  final String? coverFile;
+
+  /// Где на странице обложка, по настройке «Обложка» (та же, что в плеере): квадрат по центру,
+  /// как в Apple Music, или полотно во всю ширину. Сюда же садится обложка, перелетая из плитки
+  static ({Rect rect, double radius, bool wide}) coverSpot(Size size, EdgeInsets padding) {
+    final w = size.width;
+    if (playerCoverMode.value == 'full') return (rect: Rect.fromLTWH(-(w * 1.13 - w) / 2, 0, w * 1.13, w * 1.13), radius: 0, wide: true);
+    final side = math.min(260.0, w - 120);
+    return (rect: Rect.fromLTWH((w - side) / 2, padding.top + 64, side, side), radius: 12, wide: false);
+  }
 
   void play(BuildContext context, {bool shuffle = false}) {
     if (tracks.isEmpty) return;
@@ -1843,9 +1857,12 @@ class CollectionPage extends StatelessWidget {
     final c = cover ?? (tracks.isEmpty ? null : tracks.first);
     final width = MediaQuery.sizeOf(context).width;
     final top = MediaQuery.paddingOf(context).top;
-    // Как в макете: обложка 1,13 ширины, нижняя часть растворяется, название лежит на переходе
+    // Во всю ширину: обложка 1,13 ширины, нижняя часть растворяется, название лежит на переходе.
+    // Квадрат: обложка по центру под кнопками, название под ней
+    final spot = coverSpot(MediaQuery.sizeOf(context), MediaQuery.paddingOf(context));
     final coverH = width * 1.13;
-    final heroH = coverH + 42 + 50 + 12;
+    final titleTop = spot.wide ? coverH - 52 : spot.rect.bottom + 18;
+    final heroH = titleTop + 94 + 50 + 12;
     var totalMs = 0;
     for (final t in tracks) {
       totalMs += t.durationMs ?? 0;
@@ -1875,7 +1892,19 @@ class CollectionPage extends StatelessWidget {
                 child: SizedBox(
                   height: heroH,
                   child: Stack(children: [
-                    if (c != null) Positioned(top: 0, left: 0, right: 0, height: coverH, child: FadeCover(services: services, track: c, width: width, height: coverH)),
+                    if (c != null && spot.wide)
+                      Positioned(top: 0, left: 0, right: 0, height: coverH, child: FadeCover(services: services, track: c, file: coverFile, width: width, height: coverH)),
+                    if (c != null && !spot.wide)
+                      Positioned.fromRect(
+                        rect: spot.rect,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(spot.radius),
+                            boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 40, offset: Offset(0, 18))],
+                          ),
+                          child: TrackCover(services: services, track: c, file: coverFile, size: spot.rect.width, radius: spot.radius, fullscreen: true, animate: true),
+                        ),
+                      ),
                     Positioned(
                       left: 18,
                       top: top + 6,
@@ -1923,7 +1952,7 @@ class CollectionPage extends StatelessWidget {
                     Positioned(
                       left: 20,
                       right: 20,
-                      top: coverH - 52,
+                      top: titleTop,
                       child: Column(children: [
                         Text(title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(26)),
                         if (sub.isNotEmpty)
@@ -1944,7 +1973,7 @@ class CollectionPage extends StatelessWidget {
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: coverH + 42,
+                      top: titleTop + 94,
                       child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         _CircleBtn(onTap: tracks.isEmpty ? null : () => play(context, shuffle: true), icon: Icons.shuffle_rounded, tooltip: 'Перемешать'),
                         const SizedBox(width: 12),
@@ -2455,12 +2484,21 @@ class _PixelProgressState extends State<_PixelProgress> {
   void initState() {
     super.initState();
     widget.player.position.addListener(_moved);
+    playerShown.addListener(_fresh);
   }
 
   @override
   void dispose() {
     widget.player.position.removeListener(_moved);
+    playerShown.removeListener(_fresh);
     super.dispose();
+  }
+
+  /// Бар снова на экране (плеер свернулся): показываем точное место сразу, без задержки прореживания
+  void _fresh() {
+    if (!mounted) return;
+    _since.reset();
+    setState(() => _px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor());
   }
 
   void _moved() {

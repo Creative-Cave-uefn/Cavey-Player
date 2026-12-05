@@ -50,6 +50,32 @@ class _MobileAvatarState extends State<MobileAvatar> {
   Uint8List? bytes;
   String? loaded;
 
+  // Как у обложек: следим за загрузкой картинок и за профилем. Пришла картинка или профиль позже,
+  // первая загрузка не удалась — пробуем снова, а не остаёмся навсегда с цветным кружком
+  @override
+  void initState() {
+    super.initState();
+    widget.services.covers.addListener(_changed);
+    widget.services.library.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.services.covers.removeListener(_changed);
+    widget.services.library.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted || bytes != null && loaded == _currentId()) return;
+    final before = bytes;
+    if (bytes == null) loaded = null;
+    load();
+    if (!identical(before, bytes)) setState(() {});
+  }
+
+  String? _currentId() => widget.services.library.profileAvatar(widget.email);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -367,7 +393,11 @@ class FeedRow extends StatelessWidget {
         icon = Icons.queue_music_rounded;
         if (p != null) {
           onTap = () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => CollectionPage(services: services, title: p.name, tracks: lib.playlistTracks(p.id))));
+              builder: (_) {
+                final tr = lib.playlistTracks(p.id);
+                final art = playlistArt(lib, p, tr);
+                return CollectionPage(services: services, title: p.name, tracks: tr, cover: art.track, coverFile: art.file);
+              }));
         }
       case 'like':
         final t = lib.data.tracks['${d['track']}'];
@@ -433,8 +463,8 @@ class UserPage extends StatelessWidget {
   final String email;
   final VoidCallback? onSettings;
 
-  void openList(BuildContext context, String title, List<Track> tracks) => Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => CollectionPage(services: services, title: title, tracks: tracks)));
+  void openList(BuildContext context, String title, List<Track> tracks, {Track? cover, String? coverFile}) =>
+      Navigator.of(context).push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover, coverFile: coverFile)));
 
   Future<void> editNick(BuildContext context) async {
     final lib = services.library;
@@ -563,7 +593,7 @@ class UserPage extends StatelessWidget {
                       file: art.file,
                       title: p.name,
                       subtitle: countTracks(p.items.length),
-                      onTap: () => openList(context, p.name, tracks),
+                      onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file),
                     );
                   },
                 ),
@@ -586,7 +616,7 @@ class UserPage extends StatelessWidget {
                           file: art.file,
                           title: p.name,
                           subtitle: 'Плейлист · ${lib.firstNameOf(p.by)}',
-                          onTap: () => openList(context, p.name, tracks));
+                          onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file));
                     }(),
                   for (final a in favs.artists)
                     _Tile(services: s, cover: a.coverTrack, title: a.name, subtitle: 'Исполнитель', round: true, onTap: () => openList(context, a.name, a.tracks)),
@@ -620,7 +650,7 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
         width: 140,
         child: InkWell(
-          onTapDown: (_) => markZoom(context, radius: round ? 60 : 12),
+          onTapDown: (_) => markZoom(context, radius: round ? 65 : 14, inset: const Offset(5, 4), cover: 130, track: cover, file: file, services: services),
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
@@ -632,7 +662,7 @@ class _Tile extends StatelessWidget {
                       height: 130,
                       decoration: BoxDecoration(color: C.raised, borderRadius: BorderRadius.circular(round ? 65 : 14)),
                       child: const Icon(Icons.queue_music_rounded, color: C.faint, size: 38))
-                  : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14),
+                  : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14, animate: true),
               const SizedBox(height: 8),
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
@@ -656,6 +686,32 @@ class _Banner extends StatefulWidget {
 class _BannerState extends State<_Banner> {
   Uint8List? bytes;
   String? loaded;
+
+  // Как у обложек: следим за загрузкой картинок и за профилем. Пришла картинка или профиль позже,
+  // первая загрузка не удалась — пробуем снова, а не остаёмся навсегда с цветным кружком
+  @override
+  void initState() {
+    super.initState();
+    widget.services.covers.addListener(_changed);
+    widget.services.library.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.services.covers.removeListener(_changed);
+    widget.services.library.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted || bytes != null && loaded == _currentId()) return;
+    final before = bytes;
+    if (bytes == null) loaded = null;
+    load();
+    if (!identical(before, bytes)) setState(() {});
+  }
+
+  String? _currentId() => widget.services.library.profileBanner(widget.email);
 
   @override
   void didChangeDependencies() {

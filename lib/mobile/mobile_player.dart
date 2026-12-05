@@ -470,14 +470,21 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                       ),
                     ),
                   ),
-                // Содержимое бара: гаснет, как только бар начинает расти
+                // Подсветка бара цветом акцента (под полосой обложки, как в мини-плеере)
                 if (compactO > 0)
                   Positioned(
                     left: 0,
                     top: 0,
                     width: bar.width,
                     height: bar.height,
-                    child: IgnorePointer(child: Opacity(opacity: compactO, child: barLayer)),
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: compactO,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(gradient: LinearGradient(colors: [C.accent.withValues(alpha: 0.16), Colors.transparent], stops: const [0, 0.7])),
+                        ),
+                      ),
+                    ),
                   ),
                 // Содержимое плеера во весь экран. Строится с первого кадра (невидимым), а не на середине
                 // раскрытия: иначе вся сборка плеера приходилась на кадр посреди анимации и она дёргалась
@@ -535,6 +542,15 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
             ),
           ),
         ),
+        // Название, кнопки и прогресс бара — над полосой обложки, как в настоящем мини-плеере
+        if (compactO > 0)
+          Positioned(
+            left: box.left,
+            top: box.top,
+            width: bar.width,
+            height: bar.height,
+            child: IgnorePointer(child: Opacity(opacity: compactO, child: barLayer)),
+          ),
         // Ручка сверху: в режиме во всю ширину лежит поверх обложки
         if (regO > 0 && lv < 1)
           Positioned(
@@ -596,12 +612,9 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   /// То, что видно в баре, пока он ещё не вырос: название, пауза, полоска прогресса
   Widget _barContent(Track t, bool compact, double stripW) {
     final pl = s.player;
+    // Как в настоящем мини-плеере: подсветка — под полосой обложки (она в контейнере), а название,
+    // кнопки и полоска прогресса — над ней (этот слой лежит выше обложки)
     return Stack(children: [
-      Positioned.fill(
-        child: DecoratedBox(
-          decoration: BoxDecoration(gradient: LinearGradient(colors: [C.accent.withValues(alpha: 0.16), Colors.transparent], stops: const [0, 0.7])),
-        ),
-      ),
       Row(children: [
         SizedBox(width: stripW - 26),
         Expanded(
@@ -614,6 +627,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
         if (!compact) const SizedBox(width: 46, child: Icon(Icons.fast_forward_rounded, size: 32, color: Colors.white)),
         SizedBox(width: compact ? 8 : 10),
       ]),
+      Positioned(left: 26, right: 26, bottom: 0, height: 2, child: _PixelProgress(player: pl)),
     ]);
   }
 

@@ -50,6 +50,10 @@ class MobileAmbient extends StatefulWidget {
     }
   }
 
+  /// Заранее готовит фон для обложки [t] (размытие и картинки для нативного фона), пока страница только
+  /// начинает открываться: фон альбома меняется во время перехода, а не после него
+  static Future<void> prepare(MobileServices services, Track t) => _MobileAmbientState._prepare(services, t);
+
   @override
   State<MobileAmbient> createState() => _MobileAmbientState();
 }
@@ -265,6 +269,39 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       });
     } else if (img != null) {
       _attempts = 0;
+    }
+  }
+
+  static final Set<String> _preparing = {};
+  static Future<void> _prepare(MobileServices services, Track t) async {
+    if (_preparing.contains(t.id)) return;
+    _preparing.add(t.id);
+    try {
+      var img = _cache[t.id];
+      if (img == null) {
+        final bytes = services.covers.peek(t, px: 160) ?? await services.covers.forTrack(t, px: 160);
+        if (bytes == null) return;
+        img = await _blurred(await _decode(bytes));
+        if (img == null) return;
+        if (!_cache.containsKey(t.id)) {
+          _cache[t.id] = img;
+          _order.add(t.id);
+          if (_order.length > 16) _cache.remove(_order.removeAt(0));
+        }
+        img = _cache[t.id]!;
+      }
+      if (MobileAmbient.native && _png[img] == null) {
+        final out = <Uint8List>[];
+        for (final l in [img, ...?_blobs[img]]) {
+          final b = await l.toByteData(format: ui.ImageByteFormat.png);
+          if (b == null) return;
+          out.add(b.buffer.asUint8List());
+        }
+        _png[img] = out;
+      }
+    } catch (_) {
+    } finally {
+      _preparing.remove(t.id);
     }
   }
 

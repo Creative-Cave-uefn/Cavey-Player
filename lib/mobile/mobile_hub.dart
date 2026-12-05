@@ -19,8 +19,8 @@ import 'mobile_youtube_service.dart';
 /// Страница раскрывается из плитки, которой коснулись (если коснулись), иначе обычный переход
 void openPage(BuildContext context, Widget page) => Navigator.of(context).push(zoomableRoute<void>(page));
 
-void openTracksPage(BuildContext context, MobileServices s, String title, List<Track> tracks, {Track? cover}) =>
-    openPage(context, CollectionPage(services: s, title: title, tracks: tracks, cover: cover));
+void openTracksPage(BuildContext context, MobileServices s, String title, List<Track> tracks, {Track? cover, String? coverFile}) =>
+    openPage(context, CollectionPage(services: s, title: title, tracks: tracks, cover: cover, coverFile: coverFile));
 
 /// Альбомы, которые недавно слушал я: по дням, самые свежие первыми
 List<Album> recentlyPlayedAlbums(MobileServices s, {int limit = 12}) {
@@ -171,7 +171,7 @@ class ShelfAlbum extends StatelessWidget {
             playTracks(context, services, album.tracks, 0);
           },
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TrackCover(services: services, track: album.coverTrack, size: size, radius: 12),
+            TrackCover(services: services, track: album.coverTrack, size: size, radius: 12, animate: true),
             const SizedBox(height: 8),
             Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
             Text(album.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted)),
@@ -194,7 +194,12 @@ Widget albumShelf(MobileServices s, List<Album> albums, {double size = 140}) => 
 
 /// Быстрая плитка 2×3: картинка слева, название справа
 class QuickTile extends StatelessWidget {
-  const QuickTile({super.key, required this.title, required this.leading, required this.onTap, this.onLongPress});
+  const QuickTile({super.key, required this.title, required this.leading, required this.onTap, this.onLongPress, this.coverTrack, this.coverFile, this.services});
+
+  /// Обложка, которая перелетит на страницу (плейлист, альбом)
+  final Track? coverTrack;
+  final String? coverFile;
+  final MobileServices? services;
   final String title;
   final Widget leading;
   final VoidCallback onTap;
@@ -206,7 +211,7 @@ class QuickTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTapDown: (_) => markZoom(context, radius: 10, cover: 56),
+          onTapDown: (_) => markZoom(context, radius: 10, cover: 56, track: coverTrack, file: coverFile, services: services),
           onTap: onTap,
           onLongPress: onLongPress,
           child: SizedBox(
@@ -286,7 +291,10 @@ class HomeTab extends StatelessWidget {
         leading: art.track == null
             ? _iconSquare(Icons.queue_music_rounded, const Color(0x1FFFFFFF), C.muted)
             : TrackCover(services: s, track: art.track!, file: art.file, size: 56, radius: 0),
-        onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track),
+        coverTrack: art.track,
+        coverFile: art.file,
+        services: s,
+        onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track, coverFile: art.file),
         onLongPress: () => playTracks(context, s, tracks, 0),
       ));
     }
@@ -294,7 +302,9 @@ class HomeTab extends StatelessWidget {
       if (tiles.length >= 6) break;
       tiles.add(QuickTile(
         title: a.title,
-        leading: TrackCover(services: s, track: a.coverTrack, size: 56, radius: 0),
+        leading: TrackCover(services: s, track: a.coverTrack, size: 56, radius: 0, animate: true),
+        coverTrack: a.coverTrack,
+        services: s,
         onTap: () => openTracksPage(context, s, a.title, a.tracks, cover: a.coverTrack),
         onLongPress: () => playTracks(context, s, a.tracks, 0),
       ));
@@ -661,7 +671,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
       title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text('${_songs(tracks.length)} · $owner', style: const TextStyle(fontSize: 13, color: C.muted)),
       trailing: const Icon(Icons.chevron_right_rounded, color: Color(0x80FFFFFF)),
-      onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track),
+      onTap: () => openTracksPage(context, s, p.name, tracks, cover: art.track, coverFile: art.file),
     );
   }
 }
