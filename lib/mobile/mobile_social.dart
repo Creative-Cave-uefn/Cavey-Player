@@ -92,7 +92,10 @@ class _MobileAvatarState extends State<MobileAvatar> {
         width: widget.size,
         height: widget.size,
         child: b != null
-            ? Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => _letter(name))
+            ? (isGifBytes(b)
+                // Кадры GIF-аватара перерисовывают только сам аватар
+                ? RepaintBoundary(child: Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => _letter(name)))
+                : Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => _letter(name)))
             : _letter(name),
       ),
     );
@@ -673,7 +676,7 @@ class _BannerState extends State<_Banner> {
       height: 250 + top,
       child: Stack(fit: StackFit.expand, children: [
         if (b != null)
-          Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink())
+          RepaintBoundary(child: Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()))
         else
           DecoratedBox(
             decoration: BoxDecoration(
@@ -975,7 +978,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                   child: GestureDetector(
                     onTap: () => _menu(isAvatar: false),
                     child: bannerBytes != null
-                        ? Image.memory(bannerBytes, fit: BoxFit.cover, gaplessPlayback: true)
+                        ? RepaintBoundary(child: Image.memory(bannerBytes, fit: BoxFit.cover, gaplessPlayback: true))
                         : ColoredBox(color: friendColor(me).withValues(alpha: 0.5)),
                   ),
                 ),

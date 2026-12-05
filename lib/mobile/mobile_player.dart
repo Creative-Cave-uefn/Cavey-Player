@@ -683,7 +683,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
                 child: panel == _Panel.lyrics
-                    ? Padding(key: const ValueKey('lyr'), padding: const EdgeInsets.symmetric(horizontal: 8), child: LyricsView(services: s, track: t))
+                    ? Padding(key: const ValueKey('lyr'), padding: const EdgeInsets.symmetric(horizontal: 8), child: RepaintBoundary(child: LyricsView(services: s, track: t)))
                     : _QueuePanel(key: const ValueKey('queue'), services: s),
               ),
             ),
@@ -734,7 +734,9 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                 ),
               ),
             ),
-            ValueListenableBuilder<Duration>(
+            // Время и полоска меняются несколько раз в секунду: перерисовываются только они
+            RepaintBoundary(
+              child: ValueListenableBuilder<Duration>(
               valueListenable: pl.position,
               builder: (_, position, __) {
                 final max = pl.duration.inMilliseconds.toDouble();
@@ -746,6 +748,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                   onSeek: max <= 0 ? null : (v) => pl.seek(Duration(milliseconds: (v * max).round())),
                 );
               },
+            ),
             ),
             const SizedBox(height: 6),
             Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [

@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../config.dart';
+import '../core/image_tools.dart' show isGifBytes;
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/player.dart' show RepeatSetting;
@@ -505,7 +506,8 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
           if (!didPop) selectTab(hotbar.first);
         },
         child: AnimatedBuilder(
-        animation: Listenable.merge([s.library, s.player, s.updater, s.cache, s.accounts]),
+        // Плеер сюда не входит: на паузу и смену трека перестраивается только нижняя панель и строки треков
+        animation: Listenable.merge([s.library, s.updater, s.cache, s.accounts]),
         builder: (_, __) => Scaffold(
           extendBody: true,
           body: SafeArea(
@@ -534,7 +536,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
               ),
             ]),
           ),
-          bottomNavigationBar: dock(),
+          bottomNavigationBar: AnimatedBuilder(animation: Listenable.merge([s.player, s.social]), builder: (_, __) => dock()),
         ),
         ),
       );
@@ -1368,8 +1370,11 @@ class TrackTile extends StatelessWidget {
 
   void menu(BuildContext context) => showTrackMenu(context, services, track, onToast: onToast);
 
+  // Строка сама следит за плеером (играет ли она): страница вокруг при этом не перестраивается
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AnimatedBuilder(animation: services.player, builder: (context, _) => _row(context));
+
+  Widget _row(BuildContext context) {
     final playing = services.player.current?.id == track.id;
     // Свайп вправо — «играть следующим», влево — в конец очереди. Сам трек остаётся на месте
     Widget side(IconData icon, String text, Alignment align, Color bg, Color fg) => ColoredBox(
@@ -1502,7 +1507,7 @@ class _TrackCoverState extends State<TrackCover> {
   @override
   Widget build(BuildContext context) {
     final b = bytes;
-    return ClipRRect(
+    final cover = ClipRRect(
       borderRadius: BorderRadius.circular(widget.radius),
       child: SizedBox(
         width: widget.size,
@@ -1518,6 +1523,8 @@ class _TrackCoverState extends State<TrackCover> {
             : const _CoverPlaceholder(),
       ),
     );
+    // Кадры GIF не должны перерисовывать список или страницу вокруг
+    return b != null && isGifBytes(b) ? RepaintBoundary(child: cover) : cover;
   }
 }
 
@@ -2340,7 +2347,8 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
               left: 26,
               right: 26,
               bottom: 0,
-              child: ValueListenableBuilder<Duration>(
+              child: RepaintBoundary(
+                child: ValueListenableBuilder<Duration>(
                 valueListenable: p.position,
                 builder: (_, pos, __) => LinearProgressIndicator(
                   value: p.duration.inMilliseconds <= 0 ? 0 : (pos.inMilliseconds / p.duration.inMilliseconds).clamp(0.0, 1.0).toDouble(),
@@ -2348,6 +2356,7 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
                   color: C.accent,
                   backgroundColor: Colors.transparent,
                 ),
+              ),
               ),
             ),
           ]),
