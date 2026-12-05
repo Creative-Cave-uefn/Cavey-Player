@@ -25,6 +25,20 @@ class MobileAmbient extends StatefulWidget {
   /// Сколько сейчас открыто фонов-накладок
   static final ValueNotifier<int> overlays = ValueNotifier(0);
 
+  // Полноэкранные настройки имеют непрозрачную подложку. Останавливаем
+  // декоративный дрейф за ней, не меняя сохранённый режим и звук.
+  static int _opaqueSettingsDepth = 0;
+  static final ValueNotifier<bool> _opaqueSettings = ValueNotifier(false)..addListener(_modeChanged);
+
+  static void setOpaqueSettings(bool opened) {
+    if (opened) {
+      _opaqueSettingsDepth++;
+    } else if (_opaqueSettingsDepth > 0) {
+      _opaqueSettingsDepth--;
+    }
+    _opaqueSettings.value = _opaqueSettingsDepth > 0;
+  }
+
   /// Поведение фона из настроек «Плеер»: live — пятна плывут, пока играет музыка; soft и reactive — стоит.
   /// (Реактивный оттенок пока не рисуется: нативный фон его не умеет, фон просто стоит)
   static final ValueNotifier<String> mode = ValueNotifier('live')..addListener(_modeChanged);
@@ -100,6 +114,8 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       return;
     }
     WidgetsBinding.instance.addObserver(this);
+    MobileAmbient._opaqueSettings.addListener(_updateTicker);
+    MobileAmbient.mode.addListener(_updateTicker);
     if (widget.overlay) {
       MobileAmbient.overlays.value++;
     } else {
@@ -128,6 +144,8 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       return;
     }
     WidgetsBinding.instance.removeObserver(this);
+    MobileAmbient._opaqueSettings.removeListener(_updateTicker);
+    MobileAmbient.mode.removeListener(_updateTicker);
     if (widget.overlay) {
       MobileAmbient.overlays.value--;
     } else {
@@ -156,7 +174,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
 
   void _sendPlaying() {
     // Спокойный фон: для системы музыка «на паузе», пятна стоят
-    final on = widget.services.player.playing && MobileAmbient.mode.value == 'live';
+    final on = widget.services.player.playing && MobileAmbient.mode.value == 'live' && !MobileAmbient._opaqueSettings.value;
     if (_sentPlaying == on) return;
     _sentPlaying = on;
     MobileAmbient._channel.invokeMethod('playing', on).catchError((_) => null);
@@ -196,10 +214,11 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
 
   void _updateTicker() {
     if (!mounted || MobileAmbient.native) return;
-    final paused = !widget.services.player.playing && _settled;
-    if (widget.services.player.playing) _settled = false;
+    final moving = widget.services.player.playing && MobileAmbient.mode.value == 'live';
+    final paused = !moving && _settled;
+    if (moving) _settled = false;
     final covered = !widget.overlay && MobileAmbient.overlays.value > 0;
-    final mute = _hidden || paused || covered;
+    final mute = _hidden || paused || covered || MobileAmbient._opaqueSettings.value;
     if (_running == !mute) return;
     _running = !mute;
     _timer?.cancel();

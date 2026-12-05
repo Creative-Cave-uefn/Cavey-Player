@@ -379,9 +379,7 @@ class HubHeader extends StatelessWidget {
         Semantics(
           button: true,
           label: 'Профиль и настройки',
-          child: Builder(
-            builder: (avatarCtx) => GestureDetector(
-            onTapDown: (_) => markZoom(avatarCtx, radius: 20),
+          child: GestureDetector(
             onTap: onProfile,
             child: Badge(
               isLabelVisible: services.updater.available != null,
@@ -394,7 +392,6 @@ class HubHeader extends StatelessWidget {
                 child: ClipOval(child: me.isEmpty ? const Icon(Icons.person_rounded, color: C.muted) : MobileAvatar(services: services, email: me, size: 36)),
               ),
             ),
-          ),
           ),
         ),
       ]),

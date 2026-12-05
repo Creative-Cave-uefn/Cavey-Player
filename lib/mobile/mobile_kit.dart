@@ -183,9 +183,33 @@ class KitPress extends StatefulWidget {
 
 class _KitPressState extends State<KitPress> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 100), reverseDuration: const Duration(milliseconds: 260));
+  // CurvedAnimation подписывается на статус контроллера. Создаём её один раз,
+  // а не при каждом build, иначе при обновлении строк накапливаются подписки.
+  late final CurvedAnimation _curve = CurvedAnimation(parent: _c, curve: Curves.easeOut, reverseCurve: Curves.easeOutBack);
+  late Animation<double> _scale = Tween<double>(begin: 1, end: widget.scale).animate(_curve);
+  bool _reduce = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_reduce) {
+      _c.stop();
+      if (_c.value != 0) _c.value = 0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(KitPress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scale != widget.scale) {
+      _scale = Tween<double>(begin: 1, end: widget.scale).animate(_curve);
+    }
+  }
 
   @override
   void dispose() {
+    _curve.dispose();
     _c.dispose();
     super.dispose();
   }
@@ -193,15 +217,16 @@ class _KitPressState extends State<KitPress> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final off = widget.onTap == null && widget.onLongPress == null;
+    final animate = !off && !_reduce;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: off ? null : (_) => _c.forward(),
-      onTapUp: off ? null : (_) => _c.reverse(),
-      onTapCancel: off ? null : () => _c.reverse(),
+      onTapDown: animate ? (_) => _c.forward() : null,
+      onTapUp: animate ? (_) => _c.reverse() : null,
+      onTapCancel: animate ? () => _c.reverse() : null,
       onTap: widget.onTap,
       onLongPress: widget.onLongPress,
       child: ScaleTransition(
-        scale: Tween<double>(begin: 1, end: widget.scale).animate(CurvedAnimation(parent: _c, curve: Curves.easeOut, reverseCurve: Curves.easeOutBack)),
+        scale: _scale,
         child: Opacity(opacity: off ? 0.45 : 1, child: widget.child),
       ),
     );

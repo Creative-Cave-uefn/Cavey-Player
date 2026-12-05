@@ -2,8 +2,8 @@ part of 'mobile_home.dart';
 
 // ───────────────────────────── переходы ─────────────────────────────
 //
-// Общий принцип: ничего не появляется из ниоткуда. Альбом раскрывается из своей плитки,
-// профиль — из аватара, «Добавить музыку» — из жёлтого плюса; назад тем же путём.
+// Альбом раскрывается из своей плитки, «Добавить музыку» — из жёлтого плюса.
+// Центр аккаунта — отдельный компактный модальный лист; обычные настройки — страницы.
 
 /// Откуда открывают следующую страницу: плитка запоминает себя при касании
 class ZoomSource {
@@ -48,6 +48,29 @@ void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.z
   ZoomSource.services = services;
   // Фон альбома готовим с касания: к началу перехода он уже есть
   if (track != null && services != null) unawaited(MobileAmbient.prepare(services, track));
+}
+
+/// Компактный центр аккаунта — обычная модальная панель, не ZoomPageRoute.
+/// Встроенный BottomSheet использует один animation controller для открытия,
+/// жеста и закрытия; отдельный Transform.translate при смахивании не нужен.
+ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required WidgetBuilder builder}) {
+  final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  return ModalBottomSheetRoute<T>(
+    builder: builder,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    modalBarrierColor: const Color(0x73000000),
+    backgroundColor: const Color(0xFF1C1C24),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    clipBehavior: Clip.antiAlias,
+    constraints: const BoxConstraints(maxWidth: 560),
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    enableDrag: true,
+    sheetAnimationStyle: reduce
+        ? AnimationStyle.noAnimation
+        : AnimationStyle(duration: const Duration(milliseconds: 320), reverseDuration: const Duration(milliseconds: 240)),
+  );
 }
 
 /// Страница раскрывается из места касания, если оно было; иначе обычный переход

@@ -32,6 +32,7 @@ import 'mobile_youtube_page.dart';
 
 part 'mobile_motion.dart';
 part 'mobile_player.dart';
+part 'mobile_settings.dart';
 
 /// Android-версия в том же «стеклянном» стиле, что и Windows: тёмная основа, под всем —
 /// размытая обложка текущего трека, панели — матовое стекло, жёлтый акцент.
@@ -427,13 +428,51 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     } catch (_) {}
   }
 
-  void openHotbar() => Navigator.of(context).push(MaterialPageRoute<void>(
+  Future<void> openHotbar() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => HotbarSettingsPage(services: s, current: hotbar, onChanged: saveHotbar)));
+  }
 
-  // Профиль раскрывается из аватара, страницы альбомов — из плиток (см. markZoom)
-  // Профиль — лист, как в макете: растёт из аватара, а закрывается вниз (смахнуть или «Назад»)
-  void openProfile() => Navigator.of(context).push(zoomableRoute<void>(
-      SubPage(services: s, title: 'Профиль и настройки', child: Builder(builder: (_) => more())), sheet: true));
+  bool _accountSheetOpen = false;
+
+  Widget settingsPage() => _MobileSettingsPage(
+        services: s, hotbarCount: () => hotbar.length, onOpenHotbar: openHotbar,
+      );
+
+  // Один маршрут отвечает за жест, затемнение и закрытие. Переходим дальше
+  // только после удаления шторки из overlay, а не в момент Navigator.pop.
+  Future<void> openProfile() async {
+    if (_accountSheetOpen) return;
+    _accountSheetOpen = true;
+    final nav = Navigator.of(context);
+    ZoomSource.take();
+    ZoomSource.takeCover();
+    final route = accountSheetRoute<_AccountDestination>(
+      context, builder: (_) => _AccountSheet(services: s),
+    );
+    try {
+      final destination = await nav.push(route);
+      await route.completed;
+      if (!mounted || !nav.mounted || destination == null || ModalRoute.of(context)?.isCurrent != true) return;
+      if (destination == _AccountDestination.downloads) {
+        selectTab(6);
+        return;
+      }
+      final page = switch (destination) {
+        _AccountDestination.profile => UserPage(
+          services: s, email: s.library.me ?? '',
+          onSettings: () => nav.push(MaterialPageRoute<void>(builder: (_) => settingsPage())),
+        ),
+        _AccountDestination.settings => settingsPage(),
+        _AccountDestination.releases => NewReleasesPage(services: s),
+        _AccountDestination.company => CompanyPage(services: s),
+        _AccountDestination.downloads => DownloadedPage(services: s),
+      };
+      await nav.push(MaterialPageRoute<void>(builder: (_) => page));
+    } finally {
+      _accountSheetOpen = false;
+    }
+  }
 
   MobileServices get s => widget.services;
 
@@ -765,14 +804,6 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     );
   }
 
-  Widget header(String title, {Widget? trailing}) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
-        child: Row(children: [
-          Expanded(child: Text(title, style: display(30))),
-          if (trailing != null) trailing,
-        ]),
-      );
-
   Widget pageTitle(String title, String sub, {Widget? trailing}) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -934,41 +965,6 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   }
 
   void openPage(Widget page) => Navigator.of(context).push(zoomableRoute<void>(page));
-
-  Widget more() {
-    final unread = s.social.notices.length;
-    Widget tile(IconData icon, String title, String sub, VoidCallback onTap, {bool dot = false}) => Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Glass(
-            radius: 16,
-            color: C.surface,
-            child: ListTile(
-              leading: Badge(isLabelVisible: dot, smallSize: 8, backgroundColor: C.accent, child: Icon(icon, color: C.accent, size: 26)),
-              title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(sub, style: const TextStyle(color: C.muted, fontSize: 12)),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: onTap,
-            ),
-          ),
-        );
-    return ListView(cacheExtent: kCoverLookahead, children: [
-      header('Профиль и настройки'),
-      tile(Icons.tune_rounded, 'Панель вкладок', 'Какие вкладки показывать внизу и в каком порядке', openHotbar),
-      tile(Icons.wallpaper_rounded, 'Плеер', 'Обложка квадратом или во всю ширину, поведение фона', () => openPage(PlayerLookPage(services: s))),
-      tile(Icons.new_releases_outlined, 'Новинки', 'Свежие релизы ваших исполнителей', () => openPage(NewReleasesPage(services: s))),
-      tile(Icons.account_circle_outlined, 'Моя страница', 'Статистика, любимые треки, плейлисты', () => openPage(UserPage(services: s, email: s.library.me ?? ''))),
-      tile(Icons.groups_outlined, 'Компания', 'Друзья, чарт недели, лента, уведомления', () => openPage(CompanyPage(services: s)), dot: unread > 0),
-      tile(Icons.download_done_rounded, 'Скачано', 'Треки на телефоне, доступны без интернета', () {
-        Navigator.of(context).maybePop();
-        setState(() {
-          tab = 6;
-          visited.add(6);
-        });
-      }),
-      tile(Icons.settings_outlined, 'Настройки', 'Аккаунт, обновления, кэш', () => openPage(SubPage(services: s, title: 'Настройки', child: ProfileTab(services: s))),
-          dot: s.updater.available != null),
-    ]);
-  }
 
   Widget hl(String text, String q, TextStyle base) {
     final i = q.isEmpty ? -1 : text.toLowerCase().indexOf(q);
@@ -1202,24 +1198,9 @@ class _HotbarSettingsPageState extends State<HotbarSettingsPage> {
   Widget build(BuildContext context) {
     final spare = [for (final k in _MobileShellState.tabMeta.keys) if (!active.contains(k)) k];
     final full = active.length >= maxTabs;
-    return Backdrop(
-      services: widget.services,
-      overlay: true,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: SafeArea(
-          child: ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-              child: Row(children: [
-                Expanded(child: Text('Панель вкладок', style: display(28))),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  style: FilledButton.styleFrom(shape: const StadiumBorder(), minimumSize: const Size(0, 38), padding: const EdgeInsets.symmetric(horizontal: 18)),
-                  child: const Text('Готово', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                ),
-              ]),
-            ),
+    return _SettingsScaffold(
+      title: 'Панель вкладок',
+      child: ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text('Выберите до четырёх вкладок и расставьте по порядку. Поиск и плеер на панели всегда на месте.',
@@ -1328,9 +1309,7 @@ class _HotbarSettingsPageState extends State<HotbarSettingsPage> {
               padding: EdgeInsets.fromLTRB(24, 12, 24, 0),
               child: Center(child: Text('Это окно открывается и долгим нажатием на панель', style: TextStyle(fontSize: 13, color: Color(0x99FFFFFF)))),
             ),
-          ]),
-        ),
-      ),
+      ]),
     );
   }
 }
@@ -2360,98 +2339,6 @@ class StorageCard extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class ProfileTab extends StatelessWidget {
-  const ProfileTab({super.key, required this.services});
-  final MobileServices services;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = services;
-    final u = s.updater;
-    final email = s.accounts.primary?.email ?? '';
-    final b = u.available;
-    return AnimatedBuilder(
-      animation: u,
-      builder: (_, __) => ListView(padding: const EdgeInsets.fromLTRB(16, 18, 16, 24), children: [
-        Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 14), child: Text('Профиль', style: display(30))),
-        Glass(
-          radius: 16,
-          color: C.surface,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(children: [
-              CircleAvatar(
-                radius: 24,
-                backgroundColor: friendColor(email),
-                child: Text(email.isEmpty ? '?' : email[0].toUpperCase(),
-                    style: const TextStyle(color: Color(0xFF14141B), fontWeight: FontWeight.w700, fontSize: 20)),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                  child: Text(email, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-            ]),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Glass(
-          radius: 16,
-          color: C.surface,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const Expanded(child: Text('Версия приложения', style: TextStyle(fontWeight: FontWeight.w700))),
-                Text(kAppVersion.isEmpty ? 'dev' : kAppVersion, style: const TextStyle(color: C.muted)),
-              ]),
-              const SizedBox(height: 10),
-              if (b != null) ...[
-                Text('Доступна ${b.version}', style: TextStyle(color: C.accent, fontWeight: FontWeight.w700)),
-                if (b.notes.isNotEmpty)
-                  Padding(padding: const EdgeInsets.only(top: 6), child: Text(b.notes, style: const TextStyle(color: C.muted, fontSize: 13))),
-                const SizedBox(height: 12),
-                if (u.progress != null)
-                  LinearProgressIndicator(value: u.progress, color: C.accent, backgroundColor: C.raised)
-                else
-                  FilledButton.icon(
-                    onPressed: () async {
-                      final ok = await u.install();
-                      if (!ok && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(u.error ?? 'Разрешите установку из этого приложения и нажмите ещё раз')));
-                      }
-                    },
-                    icon: const Icon(Icons.download_rounded),
-                    label: const Text('Скачать и установить'),
-                  ),
-              ] else
-                Text(
-                  u.checking
-                      ? 'Проверяем…'
-                      : (u.error ?? (u.upToDate ? 'Установлена последняя версия' : (u.enabled ? '' : 'Автообновление работает в релизных сборках'))),
-                  style: const TextStyle(color: C.muted),
-                ),
-              if (b == null && u.enabled) ...[
-                const SizedBox(height: 8),
-                OutlinedButton(onPressed: u.checking ? null : () => u.check(manual: true), child: const Text('Проверить обновления')),
-              ],
-            ]),
-          ),
-        ),
-        const SizedBox(height: 14),
-        StorageCard(services: s),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
-          onPressed: () async {
-            if (email.isNotEmpty) await s.accounts.remove(email);
-          },
-          icon: const Icon(Icons.logout_rounded),
-          label: const Text('Выйти из Google'),
-        ),
-      ]),
     );
   }
 }

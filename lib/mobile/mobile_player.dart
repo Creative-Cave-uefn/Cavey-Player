@@ -1159,88 +1159,104 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
     setState(() {});
   }
 
-  Widget _group(String label, List<Widget> rows, {String? foot}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.fromLTRB(32, 22, 32, 7), child: Text(label, style: const TextStyle(fontSize: 13, color: Color(0x99EBEBF5)))),
-        Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: const Color(0xFF1C1C1E), borderRadius: BorderRadius.circular(14)),
-          child: Column(children: [
-            for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0) const Padding(padding: EdgeInsets.only(left: 68), child: Divider(height: 0.5, thickness: 0.5, color: Color(0x80545458))),
-              rows[i],
-            ],
-          ]),
-        ),
-        if (foot != null) Padding(padding: const EdgeInsets.fromLTRB(32, 8, 32, 0), child: Text(foot, style: const TextStyle(fontSize: 13, height: 1.4, color: Color(0x73EBEBF5)))),
-      ]);
+  Widget _group(String label, List<Widget> rows, {String? foot}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [KitSection(label), KitGroup(children: rows, footer: foot)],
+      );
 
-  Widget _row(Widget thumb, String title, String sub, bool on, VoidCallback onTap) => InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 16, 8),
-          child: Row(children: [
-            thumb,
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: TextStyle(fontSize: 16, fontWeight: on ? FontWeight.w600 : FontWeight.w500)),
-                const SizedBox(height: 3),
-                Text(sub, style: const TextStyle(fontSize: 13, height: 1.35, color: Color(0x99EBEBF5))),
-              ]),
-            ),
-            SizedBox(width: 24, child: on ? Icon(Icons.check_rounded, color: C.accent, size: 22) : null),
-          ]),
+  Widget _row(IconData icon, String title, String sub, bool on, VoidCallback onTap) => Semantics(
+        selected: on,
+        child: KitRow(
+          leading: KitIconTile(icon),
+          title: title,
+          subtitle: sub,
+          onTap: onTap,
+          chevron: false,
+          trailing: SizedBox(width: 24, child: on ? Icon(Icons.check_rounded, color: C.accent, size: 22) : null),
         ),
       );
 
-  /// Маленький экран плеера: показывает, как будет выглядеть выбранное
-  Widget _thumb({bool wide = false, bool square = true}) => Container(
-        width: 40,
-        height: 64,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0x1FFFFFFF), width: 0.5),
-          gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF5A2414), Color(0xFF2A0E16)]),
-        ),
-        child: Stack(children: [
-          if (wide)
-            Positioned(
-              left: 0,
-              top: 0,
-              width: 40,
-              height: 40,
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (r) => const LinearGradient(
-                        begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.black, Colors.transparent], stops: [0.55, 1])
-                    .createShader(r),
-                child: const ColoredBox(color: Color(0xFFB8432F)),
+  // Предпросмотр — статическая схема, а не второй экземпляр PlayerSheet:
+  // не загружает обложки, не слушает позицию, не запускает таймер или GL-фон.
+  Widget _preview(bool wide, bool live) => RepaintBoundary(
+        child: Container(
+          width: 136,
+          height: 208,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(color: C.line),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomRight,
+              colors: live
+                  ? const [Color(0xFF71453F), Color(0xFF322338), Color(0xFF171722)]
+                  : const [Color(0xFF48343E), Color(0xFF322838)],
+            ),
+          ),
+          child: Stack(children: [
+            if (wide)
+              Positioned(
+                left: 0, top: 0, right: 0, height: 128,
+                child: DecoratedBox(decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                    colors: [const Color(0xFFC67C58), const Color(0xFF774253), (live ? const Color(0xFF322338) : const Color(0xFF48343E)).withValues(alpha: 0)]),
+                )),
+              )
+            else
+              const Positioned(
+                left: 21, right: 21, top: 22, height: 94,
+                child: DecoratedBox(decoration: BoxDecoration(
+                  borderRadius: BorderRadius.all(Radius.circular(9)),
+                  gradient: LinearGradient(colors: [Color(0xFFC67C58), Color(0xFF774253)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                )),
               ),
-            )
-          else if (square)
-            Positioned(left: 6, top: 8, width: 28, height: 28, child: DecoratedBox(decoration: BoxDecoration(color: const Color(0xFFB8432F), borderRadius: BorderRadius.circular(3)))),
-          const Positioned(left: 6, right: 6, bottom: 7, height: 2, child: ColoredBox(color: Color(0x8CFFFFFF))),
-          const Positioned(left: 14, right: 14, bottom: 13, height: 3, child: ColoredBox(color: Color(0xD9FFFFFF))),
-        ]),
+            const Positioned(left: 51, top: 7, width: 34, height: 3,
+                child: DecoratedBox(decoration: BoxDecoration(color: Color(0xA6FFFFFF), borderRadius: BorderRadius.all(Radius.circular(2))))),
+            Positioned(left: 12, right: 12, bottom: 12, child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Название трека', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 10, color: Colors.white)),
+                const Text('Исполнитель', style: TextStyle(fontSize: 9, color: C.muted)),
+                const SizedBox(height: 8),
+                Container(height: 3, decoration: BoxDecoration(color: C.raised, borderRadius: BorderRadius.circular(2)),
+                  alignment: Alignment.centerLeft, child: FractionallySizedBox(widthFactor: 0.4,
+                    child: Container(color: Colors.white70))),
+                const SizedBox(height: 9),
+                const Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                  Icon(Icons.skip_previous_rounded, size: 17, color: Colors.white),
+                  Icon(Icons.pause_rounded, size: 22, color: Colors.white),
+                  Icon(Icons.skip_next_rounded, size: 17, color: Colors.white),
+                ]),
+              ],
+            )),
+          ]),
+        ),
       );
 
   @override
   Widget build(BuildContext context) {
     final cover = playerCoverMode.value;
     final bg = MobileAmbient.mode.value;
-    return SubPage(
-      services: s,
+    return _SettingsScaffold(
       title: 'Плеер',
       child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+          child: Column(children: [
+            _preview(cover == 'full', bg == 'live'),
+            const SizedBox(height: 8),
+            const Text('Предпросмотр компоновки', style: TextStyle(color: C.faint, fontSize: 12)),
+          ]),
+        ),
         _group('Обложка', [
-          _row(_thumb(), 'Квадрат', 'Под ручкой плеера, как в Apple Music', cover == 'square', () => _set('mobile.cover', 'square')),
-          _row(_thumb(wide: true), 'Во всю ширину', 'От верхнего края, снизу растворяется в фон', cover == 'full', () => _set('mobile.cover', 'full')),
+          _row(Icons.crop_square_rounded, 'Квадрат', 'Обложка под ручкой плеера', cover == 'square', () => _set('mobile.cover', 'square')),
+          _row(Icons.fullscreen_rounded, 'Во всю ширину', 'От верхнего края, снизу растворяется в фон', cover == 'full', () => _set('mobile.cover', 'full')),
         ]),
         _group('Фон', [
-          _row(_thumb(), 'Живой', 'Цвета из обложки медленно плывут', bg == 'live', () => _set('mobile.bg', 'live')),
-          _row(_thumb(), 'Спокойный', 'Те же цвета, всё стоит. Меньше расход батареи', bg != 'live', () => _set('mobile.bg', 'soft')),
+          _row(Icons.waves_rounded, 'Живой', 'Цвета из обложки медленно плывут', bg == 'live', () => _set('mobile.bg', 'live')),
+          _row(Icons.image_outlined, 'Спокойный', 'Неподвижный фон. Меньше расход батареи', bg != 'live', () => _set('mobile.bg', 'soft')),
         ], foot: 'Если в Android выключены анимации, фон всегда спокойный.'),
       ]),
     );
