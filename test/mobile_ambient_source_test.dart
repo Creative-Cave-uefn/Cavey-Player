@@ -16,6 +16,22 @@ void main() {
     expect(owner(['track']), 'track');
   });
 
+  test('A delayed banner replaces avatar or color after cached bytes arrive', () {
+    bool refresh(String? shown, Map<String, int?> failed, Map<String, int> available) =>
+        shouldRefreshAmbientFile(
+          currentKey: shown,
+          files: const ['banner', 'avatar'],
+          failedVersions: failed,
+          availableVersion: (id) => available[id],
+        );
+    expect(refresh('ambient-color:green', {'banner': null}, {}), isFalse);
+    expect(refresh('ambient-color:green', {'banner': null}, {'banner': 1}), isTrue);
+    expect(refresh('ambient-file:avatar', {'banner': null}, {'banner': 1, 'avatar': 2}), isTrue);
+    expect(refresh('ambient-file:banner', {}, {'avatar': 2}), isFalse);
+    expect(refresh('ambient-color:green', {'banner': 1}, {'banner': 1}), isFalse);
+    expect(refresh('ambient-color:green', {'banner': 1}, {'banner': 3}), isTrue);
+  });
+
   test('Profile source orders banner then avatar with a color fallback', () {
     final source = MobileAmbientSource.profile('friend', banner: 'banner', avatar: 'avatar', color: Colors.blue);
     expect(source.files, ['banner', 'avatar']);

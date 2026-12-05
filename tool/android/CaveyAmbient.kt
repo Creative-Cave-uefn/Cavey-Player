@@ -50,14 +50,28 @@ class CaveyAmbient(context: Context) : FrameLayout(context) {
     }
 
     /** Новая обложка: [images] — основа и три пятна в PNG. null — фирменное свечение */
-    fun show(key: String?, images: List<ByteArray>?) {
-        if (key == currentKey && key != null) return
-        val bitmaps = if (key == null || images == null || images.size < 4) null
-        else images.map { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        currentKey = if (bitmaps == null) null else key
+    fun show(key: String?, images: List<ByteArray>?): Boolean {
+        if (key == currentKey && key != null) return true
+        // Reject incomplete/invalid textures rather than marking their key as
+        // displayed and leaving the previous color on screen.
+        val bitmaps: List<Bitmap>? = if (key == null) null else {
+            if (images == null || images.size != 4) return false
+            val decoded = ArrayList<Bitmap>(4)
+            for (bytes in images) {
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bitmap == null) {
+                    decoded.forEach { it.recycle() }
+                    return false
+                }
+                decoded.add(bitmap)
+            }
+            decoded
+        }
+        currentKey = key
         surface.setImages(bitmaps, System.nanoTime())
         fadeUntil = System.nanoTime() + FADE_NS
         update(force = true)
+        return true
     }
 
     fun setPlaying(on: Boolean) {

@@ -116,15 +116,16 @@ class _MobileAvatarState extends State<MobileAvatar> {
     final lib = widget.services.library;
     final name = lib.nameOf(widget.email);
     final b = bytes;
+    final animated = b != null && isAnimatedImage(b) && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     final avatar = ClipOval(
       child: SizedBox(
         width: widget.size,
         height: widget.size,
         child: b != null
             ? Image(
-                // Большой аватар (страница человека) — живой GIF, его кадры перерисовывают только его.
-                // Маленькие в списках — первый кадр: незачем держать анимацию на каждой строке
-                image: widget.size >= 80 && isAnimatedImage(b)
+                // Все аватары могут быть живыми. Flutter Image при выключенном
+                // TickerMode снимает подписку на кадры; декодируем только размер аватара.
+                image: animated
                     ? ResizeImage.resizeIfNeeded((widget.size * MediaQuery.devicePixelRatioOf(context)).round(), null, MemoryImage(b))
                     : stillImage(b, cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round()),
                 fit: BoxFit.cover,
@@ -133,7 +134,7 @@ class _MobileAvatarState extends State<MobileAvatar> {
             : _letter(name),
       ),
     );
-    return widget.size >= 80 ? RepaintBoundary(child: avatar) : avatar;
+    return animated || widget.size >= 80 ? RepaintBoundary(child: avatar) : avatar;
   }
 
   Widget _letter(String name) => ColoredBox(

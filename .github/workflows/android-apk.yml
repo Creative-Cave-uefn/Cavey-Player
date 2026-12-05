@@ -7,6 +7,11 @@ name: Android
 # Keep workflow_dispatch only for an explicit emergency CI build.
 on:
   workflow_dispatch:
+    inputs:
+      universal_apk:
+        description: 'Build all supported ABIs (test branches only)'
+        type: boolean
+        default: false
   # Тестовые сборки новой мобильной версии: APK уходит в черновик релиза, телефоны его не подхватывают
   push:
     branches: ['mobile/**', 'android/release']
@@ -34,6 +39,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Cache Gradle dependencies, transforms and reusable task outputs.
+      # Never cache the signing key (created in RUNNER_TEMP later).
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       # Версия Flutter та же, что в сборке Windows, чтобы зависимости решались одинаково
       - uses: subosito/flutter-action@v2
         with:
@@ -47,10 +58,10 @@ jobs:
         run: bash tool/setup_android.sh
 
       - name: Проверка кода
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib/mobile_main.dart lib/mobile
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/mobile_main.dart lib/mobile
 
       - name: Тесты
-        run: flutter test test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart
+        run: flutter test --no-pub test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart
 
       - name: Проверить секреты
         env:
@@ -87,8 +98,14 @@ jobs:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.GOOGLE_ANDROID_CLIENT_ID }}
           BUILD_CHANNEL: ${{ github.ref_name }}
+          UNIVERSAL_APK: ${{ inputs.universal_apk }}
         run: |
-          flutter build apk --release --target lib/mobile_main.dart \
+          abi_args=()
+          if [[ "$BUILD_CHANNEL" == mobile/* && "$UNIVERSAL_APK" != "true" ]]; then
+            abi_args=(--target-platform android-arm64)
+          fi
+          echo "ABI: ${abi_args[*]:-universal}" >> "$GITHUB_STEP_SUMMARY"
+          flutter build apk --release --no-pub "${abi_args[@]}" --target lib/mobile_main.dart \
             --build-name "$APP_VERSION" --build-number "$((4000 + BUILD_NUMBER))" \
             --dart-define=GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID" \
             --dart-define=GOOGLE_ANDROID_CLIENT_ID="$GOOGLE_ANDROID_CLIENT_ID" \
@@ -96,6 +113,19 @@ jobs:
             --dart-define=BUILD_CHANNEL="$BUILD_CHANNEL"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/CaveyPlayer.apk
+          # Record actual APK size and ABI layout for comparison with previous builds.
+          python3 - <<'PY'
+          import os, zipfile
+          path = "dist/CaveyPlayer.apk"
+          with zipfile.ZipFile(path) as apk:
+              abis = sorted({n.split("/")[1] for n in apk.namelist()
+                             if n.startswith("lib/") and n.endswith("/libapp.so")})
+          assert "arm64-v8a" in abis, f"Missing ARM64 app library: {abis}"
+          if os.environ["BUILD_CHANNEL"].startswith("mobile/") and os.environ.get("UNIVERSAL_APK") != "true":
+              assert abis == ["arm64-v8a"], f"Unexpected app ABIs: {abis}"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(f"APK: {os.path.getsize(path)/1024**2:.1f} MiB; Dart ABIs: {', '.join(abis)}", file=out)
+          PY
 
       - name: Подпись APK (SHA-1 для Google Cloud)
         run: |

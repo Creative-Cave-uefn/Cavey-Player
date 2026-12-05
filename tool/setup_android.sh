@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # Generate Android runner for a Flutter project that was originally Windows-only.
 if [ ! -f android/app/src/main/AndroidManifest.xml ]; then
-  flutter create --platforms=android --org app.cavey --project-name cave_player .
+  flutter create --no-pub --platforms=android --org app.cavey --project-name cave_player .
 fi
 
 python3 - <<'PY'
@@ -186,6 +186,17 @@ if artifact not in text:
         text += "\n// Cavey Android: audio engine.\ndependencies {\n    implementation '" + artifact + "'\n}\n"
     gradle.write_text(text, encoding="utf-8")
 print("Android Media3 dependency installed")
+PY
+
+# Reusable Gradle task outputs; no configuration cache (Flutter/plugin compatibility).
+python3 - <<'PY'
+from pathlib import Path
+p = Path("android/gradle.properties")
+text = p.read_text(encoding="utf-8") if p.exists() else ""
+lines = [line for line in text.splitlines()
+         if line.split("=", 1)[0].strip() not in ("org.gradle.caching", "org.gradle.parallel")]
+lines += ["org.gradle.caching=true", "org.gradle.parallel=true"]
+p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
 flutter pub get

@@ -388,8 +388,7 @@ class MainActivity : AudioServiceActivity() {
             when (call.method) {
                 "show" -> {
                     @Suppress("UNCHECKED_CAST")
-                    ambient.show(call.argument<String>("key"), call.argument<List<ByteArray>>("images"))
-                    result.success(true)
+                    result.success(ambient.show(call.argument<String>("key"), call.argument<List<ByteArray>>("images")))
                 }
                 "playing" -> {
                     ambient.setPlaying(call.arguments as? Boolean ?: false)

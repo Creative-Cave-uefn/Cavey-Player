@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 
 import '../core/models.dart';
+import '../core/log.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 
@@ -20,6 +21,7 @@ class MobileAmbientSource {
   final Track? track;
   final List<Track> mosaic;
   final Color? color;
+  int get filePx => key.startsWith('profile:') ? 640 : 160;
 
   factory MobileAmbientSource.profile(String email, {String? banner, String? avatar, required Color color}) {
     final files = <String>{
@@ -37,6 +39,23 @@ T? selectMobileAmbientOwner<T>(List<T> stack, bool Function(T) contextual) {
     if (contextual(item)) return item;
   }
   return stack.isEmpty ? null : stack.last;
+}
+
+/// Whether a newly available file should supersede a lower priority texture.
+/// Failed byte identities prevent an invalid cached picture causing a retry loop.
+@visibleForTesting
+bool shouldRefreshAmbientFile({
+  required String? currentKey,
+  required List<String> files,
+  required Map<String, int?> failedVersions,
+  required int? Function(String) availableVersion,
+}) {
+  for (final id in files) {
+    if (currentKey == 'ambient-file:$id') return false;
+    final version = availableVersion(id);
+    if (version != null && (!failedVersions.containsKey(id) || failedVersions[id] != version)) return true;
+  }
+  return false;
 }
 
 /// Фон, как на ПК: обложка текущего трека один раз размывается в маленькую картинку,
@@ -128,6 +147,9 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   int _seq = 0;
   Timer? _retry;
   int _attempts = 0;
+  bool _syncingFiles = false;
+  bool _fileRefreshQueued = false;
+  final Map<String, int?> _failedFiles = {};
 
   /// Открытые фоны по порядку: виден последний (страница поверх страницы)
   static final List<_MobileAmbientState> _stack = [];
@@ -137,6 +159,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   static bool? _sentPlaying;
   static String? _shownKey;
   static int _pushSeq = 0;
+  static int _sendSeq = 0;
   static final ValueNotifier<int> _sourceRevision = ValueNotifier(0);
   static bool _refreshQueued = false;
 
@@ -150,6 +173,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       final owner = _owner;
       owner?._sendPlaying();
       owner?._push();
+      owner?._coversChanged();
       return;
     }
     if (_refreshQueued) return;
@@ -170,6 +194,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   void _ownershipChanged() {
     if (!mounted) return;
     _updateTicker();
+    if (identical(_owner, this)) _coversChanged();
     if (!identical(_paintedImage, _visibleImage)) setState(() {});
   }
 
@@ -177,6 +202,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   void initState() {
     super.initState();
     widget.services.player.addListener(_changed);
+    if (widget.source?.files.isNotEmpty ?? false) widget.services.covers.addListener(_coversChanged);
     _stack.add(this);
     if (MobileAmbient.native) {
       _sync();
@@ -209,6 +235,10 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   @override
   void didUpdateWidget(MobileAmbient old) {
     super.didUpdateWidget(old);
+    final watchedBefore = old.source?.files.isNotEmpty ?? false;
+    final watchedNow = widget.source?.files.isNotEmpty ?? false;
+    if (watchedBefore && !watchedNow) old.services.covers.removeListener(_coversChanged);
+    if (!watchedBefore && watchedNow) widget.services.covers.addListener(_coversChanged);
     if (old.track?.id != widget.track?.id || old.source?.key != widget.source?.key) {
       _sync();
       _refreshOwners();
@@ -218,6 +248,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   @override
   void dispose() {
     widget.services.player.removeListener(_changed);
+    if (widget.source?.files.isNotEmpty ?? false) widget.services.covers.removeListener(_coversChanged);
     _stack.remove(this);
     _seq++;
     _retry?.cancel();
@@ -238,6 +269,36 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _hidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.inactive;
     _updateTicker();
+  }
+
+  Uint8List? _fileBytes(MobileAmbientSource source, String id) {
+    final covers = widget.services.covers;
+    return covers.peekFile(id, px: source.filePx);
+  }
+
+  bool _needsFileRefresh(MobileAmbientSource source) => shouldRefreshAmbientFile(
+    currentKey: _ready ? _imageKey : null,
+    files: source.files,
+    failedVersions: _failedFiles,
+    availableVersion: (id) {
+      final bytes = _fileBytes(source, id);
+      return bytes == null ? null : identityHashCode(bytes);
+    },
+  );
+
+  void _coversChanged() {
+    final source = widget.source;
+    if (!mounted || source == null || _syncingFiles || _fileRefreshQueued ||
+        !identical(_owner, this) || !_needsFileRefresh(source)) return;
+    _fileRefreshQueued = true;
+    // Cover notifications may run during build. Coalesce and defer any update.
+    scheduleMicrotask(() {
+      _fileRefreshQueued = false;
+      if (!mounted || _syncingFiles || widget.source?.key != source.key ||
+          !identical(_owner, this) || !_needsFileRefresh(source)) return;
+      _attempts = 0;
+      unawaited(_sync(retry: true));
+    });
   }
 
   void _changed() {
@@ -264,11 +325,16 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     if (!mounted) return;
     final nextKey = imageKey ?? _key;
     if (!_ready || !identical(img, _image) || nextKey != _imageKey) {
-      setState(() {
+      void update() {
         _image = img;
         _imageKey = nextKey;
         _ready = true;
-      });
+      }
+      if (MobileAmbient.native) {
+        update();
+      } else {
+        setState(update);
+      }
       if (MobileAmbient.native) {
         if (identical(_owner, this)) _push();
       } else {
@@ -292,9 +358,21 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       if (!mounted || push != _pushSeq || !identical(_image, img) || !identical(_owner, this)) return;
     }
     if (push != _pushSeq || !identical(_owner, this)) return;
+    // Track the last request sent, not just its asynchronously acknowledged
+    // result. Otherwise A → B → A can incorrectly skip the final update.
+    final sent = ++_sendSeq;
     _shown = img;
     _shownKey = key;
-    MobileAmbient._channel.invokeMethod('show', {'key': key, 'images': images}).catchError((_) => null);
+    try {
+      final ok = await MobileAmbient._channel.invokeMethod<bool>('show', {'key': key, 'images': images});
+      if (ok != true) throw StateError('Native ambient rejected texture');
+    } catch (e) {
+      if (sent == _sendSeq) {
+        _shown = const Object();
+        _shownKey = null;
+      }
+      AppLog.warn('Ambient: native texture update failed', e);
+    }
   }
 
   void _updateTicker() {
@@ -376,10 +454,17 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   static Future<ui.Image?> _fileImage(MobileServices services, String id, {int px = 160}) {
     final covers = services.covers;
     return _cached(_fileKey(id), () async {
-      // Reuse the banner/cover cache used by the page. Decode only frame one.
-      final bytes = covers.peekFile(id, px: 640) ?? covers.peekFile(id, px: 160) ??
-          await covers.forFile(id, px: px);
-      return bytes == null ? null : await _blurred(await _decode(bytes));
+      // Same resolution and file as the visible banner. Do not select an
+      // independent smaller thumbnail when preparing a profile background.
+      final bytes = covers.peekFile(id, px: px) ??
+          await covers.forFile(id, px: px, fullscreen: true);
+      if (bytes == null) return null;
+      try {
+        return await _blurred(await _decode(bytes));
+      } catch (e) {
+        AppLog.warn('Ambient: cannot decode profile/collection artwork', e);
+        return null;
+      }
     });
   }
 
@@ -456,111 +541,124 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     if (!retry && key == _key && (_ready || _seq > 0)) return;
     if (key != _key) {
       _attempts = 0;
+      _failedFiles.clear();
       _ready = false;
     }
     _key = key;
     final seq = ++_seq;
     _retry?.cancel();
     bool valid() => mounted && seq == _seq;
+    _syncingFiles = source?.files.isNotEmpty ?? false;
 
-    if (source == null) {
-      if (t == null) {
-        _setImage(null);
+    try {
+      if (source == null) {
+        if (t == null) {
+          _setImage(null);
+          return;
+        }
+        final image = await _trackImage(services, t);
+        if (!valid()) return;
+        _setImage(image);
+        if (image == null && key != null) {
+          _retrySource(key, seq);
+        } else {
+          _attempts = 0;
+        }
         return;
       }
-      final image = await _trackImage(services, t);
-      if (!valid()) return;
-      _setImage(image);
-      if (image == null && key != null) {
-        _retrySource(key, seq);
-      } else {
-        _attempts = 0;
-      }
-      return;
-    }
 
-    // Prefer already prepared textures. Never flash the fallback color when
-    // returning to a cached profile or opening a prefetched album.
-    if (!retry) {
-      final candidates = [
-        for (final file in source.files) _fileKey(file),
-        if (source.mosaic.isNotEmpty) _mosaicKey(services, source.mosaic),
-        if (t != null) services.covers.keyOf(t),
-        if (source.color != null) _colorKey(source.color!),
-      ];
-      for (final candidate in candidates) {
-        final image = _cache[candidate];
-        if (image == null) continue;
-        _setImage(image, imageKey: candidate);
-        break;
-      }
-    }
-
-    // If the initial image is not in the prepared cache, allow the profile
-    // color to appear while Drive is loading. Do not generate color layers
-    // for a warm source or for every album/playlist.
-    if (!retry && !_ready && source.color != null && source.key.startsWith('profile:') && source.files.isNotEmpty) {
-      final color = source.color!;
-      unawaited(_colorImage(color).then((image) {
-        if (valid() && !_ready && image != null) {
-          _setImage(image, imageKey: _colorKey(color));
+      // Prefer already prepared textures. Never flash the fallback color when
+      // returning to a cached profile or opening a prefetched album.
+      if (!retry) {
+        final candidates = [
+          for (final file in source.files) _fileKey(file),
+          if (source.mosaic.isNotEmpty) _mosaicKey(services, source.mosaic),
+          if (t != null) services.covers.keyOf(t),
+          if (source.color != null) _colorKey(source.color!),
+        ];
+        for (final candidate in candidates) {
+          final image = _cache[candidate];
+          if (image == null) continue;
+          _setImage(image, imageKey: candidate);
+          break;
         }
-      }));
-    }
+      }
 
-    var missed = false;
-    for (final file in source.files) {
-      final px = source.key.startsWith('profile:') ? 640 : 160;
-      final image = await _fileImage(services, file, px: px);
-      if (!valid()) return;
-      if (image == null) {
+      // If the initial image is not in the prepared cache, allow the profile
+      // color to appear while Drive is loading. Do not generate color layers
+      // for a warm source or for every album/playlist.
+      if (!retry && !_ready && source.color != null && source.key.startsWith('profile:') && source.files.isNotEmpty && _fileBytes(source, source.files.first) == null) {
+        final color = source.color!;
+        unawaited(_colorImage(color).then((image) {
+          if (valid() && !_ready && image != null) {
+            _setImage(image, imageKey: _colorKey(color));
+          }
+        }));
+      }
+
+      var missed = false;
+      for (final file in source.files) {
+        final before = _fileBytes(source, file);
+        final image = await _fileImage(services, file, px: source.filePx);
+        if (!valid()) return;
+        if (image == null) {
+          _failedFiles[file] = before == null ? null : identityHashCode(before);
+          missed = true;
+          continue;
+        }
+        _failedFiles.remove(file);
+        _setImage(image, imageKey: _fileKey(file));
+        if (missed) {
+          _retrySource(key!, seq);
+        } else {
+          _attempts = 0;
+        }
+        return;
+      }
+      if (source.mosaic.isNotEmpty) {
+        final image = await _mosaicImage(services, source.mosaic);
+        if (!valid()) return;
+        if (image != null) {
+          _setImage(image, imageKey: _mosaicKey(services, source.mosaic));
+          if (missed) {
+            _retrySource(key!, seq);
+          } else {
+            _attempts = 0;
+          }
+          return;
+        }
         missed = true;
-        continue;
       }
-      _setImage(image, imageKey: _fileKey(file));
-      if (missed) {
-        _retrySource(key!, seq);
+      if (t != null) {
+        final image = await _trackImage(services, t);
+        if (!valid()) return;
+        if (image != null) {
+          _setImage(image, imageKey: services.covers.keyOf(t));
+          if (missed) {
+            _retrySource(key!, seq);
+          } else {
+            _attempts = 0;
+          }
+          return;
+        }
+        missed = true;
+      }
+      if (source.color != null) {
+        final image = await _colorImage(source.color!);
+        if (!valid()) return;
+        _setImage(image, imageKey: _colorKey(source.color!));
       } else {
-        _attempts = 0;
+        _setImage(null);
       }
-      return;
-    }
-    if (source.mosaic.isNotEmpty) {
-      final image = await _mosaicImage(services, source.mosaic);
-      if (!valid()) return;
-      if (image != null) {
-        _setImage(image, imageKey: _mosaicKey(services, source.mosaic));
-        if (missed) {
-          _retrySource(key!, seq);
-        } else {
-          _attempts = 0;
-        }
-        return;
+      if (missed) _retrySource(key!, seq);
+    } finally {
+      if (valid()) {
+        _syncingFiles = false;
+        // A banner can finish loading while its fallback is being prepared.
+        // Re-evaluate only on newly available data, even after retries expire.
+        _coversChanged();
       }
-      missed = true;
     }
-    if (t != null) {
-      final image = await _trackImage(services, t);
-      if (!valid()) return;
-      if (image != null) {
-        _setImage(image, imageKey: services.covers.keyOf(t));
-        if (missed) {
-          _retrySource(key!, seq);
-        } else {
-          _attempts = 0;
-        }
-        return;
-      }
-      missed = true;
-    }
-    if (source.color != null) {
-      final image = await _colorImage(source.color!);
-      if (!valid()) return;
-      _setImage(image, imageKey: _colorKey(source.color!));
-    } else {
-      _setImage(null);
-    }
-    if (missed) _retrySource(key!, seq);
   }
 
   static Future<List<Uint8List>?> _encodeLayers(ui.Image img) async {
