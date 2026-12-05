@@ -186,7 +186,10 @@ class _MobileYoutubePageState extends State<MobileYoutubePage> {
           const SliverToBoxAdapter(child: KitSection('Очередь и история')),
           if (s.library.uploadQueue.count > 0) SliverToBoxAdapter(child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Text('Ожидают Google Drive: ${s.library.uploadQueue.count}', style: const TextStyle(color: C.muted)))),
+            child: Row(children: [
+              Expanded(child: Text('Ожидают Google Drive: ${s.library.uploadQueue.count}', style: const TextStyle(color: C.muted))),
+              TextButton(onPressed: s.library.uploadQueue.retrying ? null : () => _jobAction(() => s.library.retryPendingUploads(manual: true)), child: const Text('Повторить')),
+            ]))),
           if (jobs.isEmpty) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(20),
             child: Text('Пока нет заданий', style: TextStyle(color: C.muted))))
           else SliverList.builder(itemCount: jobs.length, itemBuilder: (_, i) {

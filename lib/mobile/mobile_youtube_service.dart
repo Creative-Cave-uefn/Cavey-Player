@@ -3,11 +3,14 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 
 import '../core/library.dart';
 import '../core/upload_queue.dart';
 import 'mobile_download_job.dart';
+
+Future<String> _downloadDigest(String path) async => (await crypto.md5.bind(File(path).openRead()).first).toString();
 
 /// The native yt-dlp adapter is kept; only its scheduling and host integration
 /// change. One worker prevents competing downloads and Python initialization.
@@ -129,6 +132,9 @@ class MobileYoutubeService extends ChangeNotifier {
 
   Future<void> retry(MobileDownloadJob job) async {
     if (!_jobs.contains(job) || !job.retryable) return;
+    if (_jobs.any((other) => !identical(other, job) && _sameAccount(other) && !other.retryable && other.folderId == job.folderId && other.url == job.url)) {
+      throw StateError('Такое задание уже существует');
+    }
     if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Выберите исходную библиотеку и аккаунт');
     job.state = MobileDownloadState.queued;
     job.status = 'В очереди';
@@ -211,6 +217,14 @@ class MobileYoutubeService extends ChangeNotifier {
     return file;
   }
 
+  Future<void> _removeSource(MobileDownloadJob job, File file) async {
+    try {
+      await file.delete();
+      if (await file.parent.list().isEmpty) await file.parent.delete();
+      job.file = null;
+    } catch (_) {}
+  }
+
   Future<void> _run(MobileDownloadJob job) async {
     var file = _savedFile(job);
     if (file == null || !await file.exists() || await file.length() == 0) {
@@ -230,15 +244,31 @@ class MobileYoutubeService extends ChangeNotifier {
       await _changed(); // durable checkpoint before any upload
     }
     if (_cancelRequested) throw StateError('Отменено');
+    final downloaded = file;
+    if (downloaded == null) throw StateError('Файл недоступен');
     final folder = job.folderId;
     if (folder != null) {
       if (!_sameAccount(job) || !_folderExists(folder)) throw StateError('Аккаунт или папка изменились');
+      final size = await downloaded.length();
+      job.status = 'Проверяю дубликаты…';
+      notifyListeners();
+      final digest = await compute(_downloadDigest, downloaded.path);
+      if (_cancelRequested) throw StateError('Отменено');
+      if (!_sameAccount(job) || !_folderExists(folder)) throw StateError('Аккаунт или папка изменились');
+      if (library.allTracks.any((t) => t.size == size && t.md5.isNotEmpty && t.md5.toLowerCase() == digest)) {
+        job.state = MobileDownloadState.done;
+        job.status = 'Идентичный файл уже есть в медиатеке';
+        job.progress = 1;
+        await _changed();
+        await _removeSource(job, downloaded);
+        return;
+      }
       _uploading = true;
       job.status = 'Загрузка в Google Drive…';
       job.progress = 0;
       await _changed();
       try {
-        await library.uploadOne(file!, sourceId: folder, folderId: folder, uploadSource: 'youtube',
+        await library.uploadOne(downloaded, sourceId: folder, folderId: folder, uploadSource: 'youtube',
           onProgress: (p) { job.progress = p.clamp(0.0, 1.0); notifyListeners(); });
         job.state = MobileDownloadState.done;
         job.status = 'Сохранено в общей библиотеке';
@@ -249,11 +279,7 @@ class MobileYoutubeService extends ChangeNotifier {
       }
       job.progress = 1;
       await _changed(); // record confirmed hand-off before removing original
-      try {
-        await file!.delete();
-        if (await file.parent.list().isEmpty) await file.parent.delete();
-        job.file = null;
-      } catch (_) {}
+      await _removeSource(job, downloaded);
     } else {
       job.state = MobileDownloadState.done;
       job.status = 'Аудио сохранено на телефоне';

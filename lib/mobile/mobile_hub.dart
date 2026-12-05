@@ -1166,10 +1166,11 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
     if (deezer != null) {
       final nav = Navigator.of(context);
       final route = ModalRoute.of(context);
+      final services = s;
       nav.pop();
       if (route != null) await route.completed;
       if (nav.mounted) await nav.push(MaterialPageRoute<void>(
-        builder: (_) => MobileDeezerPage(services: s, link: deezer),
+        builder: (_) => MobileDeezerPage(services: services, link: deezer),
       ));
       return;
     }

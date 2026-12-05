@@ -4,6 +4,8 @@
   public playlists (first 100 entries); manually select audio to add to queue.
 - Durable sequential queue, canonical video ID + folder/account deduplication,
   progress, cooperative cancellation, explicit retry after process restart.
+  Exact audio file duplicate check uses the library's existing MD5 records
+  and streaming file hashing in a separate Dart isolate.
 - Downloaded file checkpoint before uploading to Drive. Deferred broker upload
   is handed off to existing UploadQueue; never mark it as a completed upload.
 - Account/hub must match when retrying. Removing history does not remove local files.
