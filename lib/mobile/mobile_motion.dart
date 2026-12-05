@@ -85,8 +85,8 @@ class ZoomPageRoute<T> extends PageRoute<T> {
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduce) return FadeTransition(opacity: animation, child: child);
-    return AnimatedBuilder(
+    if (reduce) return PlayerReveal(child: FadeTransition(opacity: animation, child: child));
+    return PlayerReveal(child: AnimatedBuilder(
       animation: animation,
       child: child,
       builder: (context, child) {
@@ -128,7 +128,7 @@ class ZoomPageRoute<T> extends PageRoute<T> {
           ),
         ]);
       },
-    );
+    ));
   }
 }
 

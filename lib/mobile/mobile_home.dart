@@ -39,14 +39,52 @@ class CaveyAndroid extends StatelessWidget {
   final MobileServices services;
 
   static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  static final GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+  static String? _lastError;
+  static DateTime _lastErrorAt = DateTime(2000);
+
+  /// Тестовые сборки показывают ошибки интерфейса внизу экрана: по тексту ошибки её проще найти.
+  /// Одна и та же ошибка — не чаще раза в 10 секунд
+  static void reportUiError(String text) {
+    if (!kBuildChannel.startsWith('mobile/')) return;
+    final line = text.split('\n').first.trim();
+    final now = DateTime.now();
+    if (line == _lastError && now.difference(_lastErrorAt) < const Duration(seconds: 10)) return;
+    _lastError = line;
+    _lastErrorAt = now;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      messengerKey.currentState?.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        backgroundColor: const Color(0xFF5A1E1E),
+        content: Text('Ошибка: $line', maxLines: 4, style: const TextStyle(color: Colors.white, fontSize: 13)),
+      ));
+    });
+  }
+
+  /// Тема: на телефоне нужна видимая реакция на касание (в десктопной её нет). Переходы страниц — обычные
+  /// для Android, но под открытым плеером страница уменьшается (RevealPageTransitionsBuilder)
+  static ThemeData _theme() {
+    final t = buildTheme();
+    final base = t.pageTransitionsTheme.builders[TargetPlatform.android] ?? const ZoomPageTransitionsBuilder();
+    return t.copyWith(
+      splashFactory: InkRipple.splashFactory,
+      splashColor: C.pressOverlay,
+      pageTransitionsTheme: PageTransitionsTheme(builders: {
+        ...t.pageTransitionsTheme.builders,
+        TargetPlatform.android: RevealPageTransitionsBuilder(base),
+      }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Cavey Player',
         navigatorKey: navigatorKey,
+        scaffoldMessengerKey: messengerKey,
         debugShowCheckedModeBanner: false,
         // На телефоне нужна видимая реакция на касание, в десктопной теме её нет
-        theme: buildTheme().copyWith(splashFactory: InkRipple.splashFactory, splashColor: C.pressOverlay),
+        theme: _theme(),
         builder: (ctx, child) {
           final mq = MediaQuery.of(ctx);
           // Очень крупный системный шрифт ломает вёрстку плеера: ограничиваем
@@ -56,7 +94,7 @@ class CaveyAndroid extends StatelessWidget {
               Backdrop(
                 services: services,
                 // Плеер живёт над всеми страницами: экран под ним уменьшается целиком, вместе с открытым альбомом
-                child: PlayerHost(services: services, navigatorKey: navigatorKey, child: child ?? const SizedBox.shrink()),
+                child: child ?? const SizedBox.shrink(),
               ),
               LaunchMorph(services: services),
             ]),

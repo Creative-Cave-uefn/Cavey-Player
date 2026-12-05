@@ -41,156 +41,102 @@ class MiniBarSpot {
   static bool compact = false;
 }
 
-void showPlayer(BuildContext context, MobileServices services) => PlayerHost.open();
-
-/// Держит плеер поверх всех страниц приложения и уменьшает экран под ним
-class PlayerHost extends StatefulWidget {
-  const PlayerHost({super.key, required this.services, required this.navigatorKey, required this.child});
-  final MobileServices services;
-  final GlobalKey<NavigatorState> navigatorKey;
-  final Widget child;
-
-  static _PlayerHostState? _state;
-  static void open() => _state?._open();
-
-  /// Открытый плеер свернуть и дождаться конца анимации
-  static Future<void> close() => _state?._sheet.currentState?.collapse() ?? Future<void>.value();
-
-  static NavigatorState? get appNavigator => _state?.widget.navigatorKey.currentState;
-
-  @override
-  State<PlayerHost> createState() => _PlayerHostState();
+/// Плеер — обычная страница поверх приложения (как раньше), без своего навигатора: так у него есть
+/// Material, кнопка «Назад» и меню трека работают как везде. Прозрачная: под ней видно приложение,
+/// а сам бар растёт в плеер уже внутри неё
+void showPlayer(BuildContext context, MobileServices services) {
+  if (services.player.current == null || playerShown.value) return;
+  HapticFeedback.selectionClick();
+  playerShown.value = true;
+  Navigator.of(context, rootNavigator: true).push(_PlayerRoute(services));
 }
 
-class _PlayerHostState extends State<PlayerHost> {
-  bool shown = false;
-  final GlobalKey<_PlayerSheetState> _sheet = GlobalKey();
-  Route<void>? _guard;
+class _PlayerRoute extends PageRoute<void> {
+  _PlayerRoute(this.services);
+  final MobileServices services;
+  final GlobalKey<_PlayerSheetState> sheet = GlobalKey();
 
   @override
-  void initState() {
-    super.initState();
-    PlayerHost._state = this;
+  bool get opaque => false;
+  @override
+  Color? get barrierColor => null;
+  @override
+  String? get barrierLabel => null;
+  @override
+  bool get maintainState => true;
+  @override
+  Duration get transitionDuration => Duration.zero;
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
+
+  void _closed() {
+    playerReveal.value = 0;
+    playerShown.value = false;
+    if (isActive) navigator?.removeRoute(this);
   }
 
   @override
   void dispose() {
-    if (PlayerHost._state == this) PlayerHost._state = null;
+    playerReveal.value = 0;
+    playerShown.value = false;
     super.dispose();
   }
 
-  void _open() {
-    if (widget.services.player.current == null) return;
-    if (shown) return;
-    HapticFeedback.selectionClick();
-    setState(() => shown = true);
-    playerShown.value = true;
-    // Кнопка «Назад» в Android: невидимая страница поверх приложения ловит её и сворачивает плеер
-    final guard = PageRouteBuilder<void>(
-      opaque: false,
-      barrierColor: null,
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (_, __, ___) => PopScope(
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) => PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _sheet.currentState?.handleBack();
+          if (!didPop) sheet.currentState?.handleBack();
         },
-        child: const SizedBox.shrink(),
-      ),
-    );
-    _guard = guard;
-    widget.navigatorKey.currentState?.push(guard);
-  }
-
-  void _closed() {
-    final g = _guard;
-    _guard = null;
-    if (g != null && g.isActive) widget.navigatorKey.currentState?.removeRoute(g);
-    playerReveal.value = 0;
-    playerShown.value = false;
-    if (mounted) setState(() => shown = false);
-  }
+        child: Material(
+          type: MaterialType.transparency,
+          child: DefaultTextStyle(
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.white),
+            child: PlayerSheet(key: sheet, services: services, onClosed: _closed),
+          ),
+        ),
+      );
 
   @override
-  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-        // Экран под плеером. Дерево не меняется, пока плеер закрыт, иначе страницы пересоздались бы
-        ValueListenableBuilder<double>(
-          valueListenable: playerReveal,
-          // Экран под плеером рисуется один раз и дальше только уменьшается как картинка
-          child: RepaintBoundary(child: widget.child),
-          builder: (context, q0, child) {
-            final q = q0.clamp(0.0, 1.0);
-            final double r = 22.0 * math.min(1.0, q * 4);
-            return Transform(
-              alignment: Alignment.topCenter,
-              transform: Matrix4.translationValues(0, 10 * q, 0)..scale(1 - 0.1 * q, 1 - 0.1 * q, 1),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(r),
-                clipBehavior: q > 0 ? Clip.antiAlias : Clip.none,
-                child: Stack(fit: StackFit.expand, children: [
-                  child!,
-                  IgnorePointer(child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.3 * q))),
-                ]),
-              ),
-            );
-          },
-        ),
-        // Вокруг уменьшенного экрана — чёрное поле
-        IgnorePointer(
-          child: ValueListenableBuilder<double>(
-            valueListenable: playerReveal,
-            builder: (_, q, __) => CustomPaint(painter: _FramePainter(q.clamp(0.0, 1.0))),
-          ),
-        ),
-        if (shown)
-          Positioned.fill(
-            // Свой навигатор: меню трека, таймер и подсказки открываются поверх плеера, а не под ним
-            // Плеер живёт вне страниц приложения, поэтому свой Material над его навигатором: без него текст
-            // рисуется красным с жёлтым подчёркиванием, а кнопки с откликом падают с «No Material widget found».
-            // Над навигатором — чтобы его получили и меню трека, таймер, плашка «к альбому»
-            child: Material(
-              type: MaterialType.transparency,
-              child: DefaultTextStyle(
-                style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.white),
-                child: Navigator(
-                  onGenerateRoute: (_) => PageRouteBuilder<void>(
-                    opaque: false,
-                    transitionDuration: Duration.zero,
-                    pageBuilder: (_, __, ___) => Material(
-                      type: MaterialType.transparency,
-                      child: PlayerSheet(key: _sheet, services: widget.services, onClosed: _closed),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ]);
+  Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) => child;
 }
 
-class _FramePainter extends CustomPainter {
-  _FramePainter(this.q);
-  final double q;
+/// Переход страниц приложения: обычный переход Android, а поверх — экран под плеером. Пока плеер
+/// раскрывается, страница уменьшается до 90%, опускается на 10 px и скругляет углы, как в Apple Music.
+/// Плеер сам — не такая страница, поэтому его это не касается
+class RevealPageTransitionsBuilder extends PageTransitionsBuilder {
+  const RevealPageTransitionsBuilder(this.base);
+  final PageTransitionsBuilder base;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (q <= 0) return;
-    final s = 1 - 0.1 * q;
-    final w = size.width * s;
-    final inner = RRect.fromRectAndRadius(
-      Rect.fromLTWH((size.width - w) / 2, 10 * q, w, size.height * s),
-      Radius.circular(22 * math.min(1.0, q * 4)),
-    );
-    final path = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(Offset.zero & size)
-      ..addRRect(inner);
-    canvas.drawPath(path, Paint()..color = Color.fromRGBO(0, 0, 0, math.min(1.0, q * 3)));
-  }
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
+      PlayerReveal(child: base.buildTransitions(route, context, animation, secondaryAnimation, child));
+}
+
+/// Обёртка страницы под плеером. Дерево не меняется, пока плеер закрыт: иначе страница пересоздавалась бы
+class PlayerReveal extends StatelessWidget {
+  const PlayerReveal({super.key, required this.child});
+  final Widget child;
 
   @override
-  bool shouldRepaint(_FramePainter old) => old.q != q;
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+        valueListenable: playerReveal,
+        // Страница рисуется один раз, а дальше только уменьшается как готовая картинка
+        child: RepaintBoundary(child: child),
+        builder: (context, q0, child) {
+          final q = q0.clamp(0.0, 1.0);
+          final double r = 22.0 * math.min(1.0, q * 4);
+          return Transform(
+            alignment: Alignment.topCenter,
+            transform: Matrix4.translationValues(0, 10 * q, 0)..scale(1 - 0.1 * q, 1 - 0.1 * q, 1),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(r),
+              clipBehavior: q > 0 ? Clip.antiAlias : Clip.none,
+              child: child,
+            ),
+          );
+        },
+      );
 }
 
 /// Сам плеер: контейнер, который растёт из бара, обложка, текст и очередь
@@ -273,7 +219,8 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   void _finish() {
     if (!closing) return;
     closing = false;
-    widget.onClosed();
+    // Страницу убираем после кадра, а не из обработчика анимации, которая её же и двигает
+    WidgetsBinding.instance.addPostFrameCallback((_) => widget.onClosed());
     _closedDone?.complete();
     _closedDone = null;
   }
@@ -292,11 +239,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   }
 
   void handleBack() {
-    // Сначала закрываем то, что открыто поверх плеера: меню трека, таймер
-    final inner = Navigator.maybeOf(context);
-    if (inner != null && inner.canPop()) {
-      inner.pop();
-    } else if (ly.value > 0.5) {
+    if (ly.value > 0.5) {
       springTo(ly, 0, response: 0.42, damping: 0.9, reduce: reduce);
     } else {
       collapse();
@@ -390,9 +333,10 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
         ),
       ),
     );
-    if (pick == null) return;
+    if (pick == null || !mounted) return;
+    final nav = Navigator.of(context, rootNavigator: true);
     await collapse();
-    PlayerHost.appNavigator?.push(MaterialPageRoute<void>(
+    nav.push(MaterialPageRoute<void>(
         builder: (_) => CollectionPage(services: s, title: pick.title, tracks: pick.tracks, cover: pick.cover)));
   }
 

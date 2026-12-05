@@ -52,6 +52,12 @@ Future<void> _main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   await AppLog.init();
+  // Ошибки интерфейса — в журнал, а в тестовых сборках ещё и на экран
+  FlutterError.onError = (d) {
+    FlutterError.presentError(d);
+    AppLog.error('Интерфейс', d.exception, d.stack);
+    CaveyAndroid.reportUiError(d.exceptionAsString());
+  };
   final ambient = MobileAmbient.init();
 
   try {
