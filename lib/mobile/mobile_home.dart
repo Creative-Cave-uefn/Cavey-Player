@@ -1759,37 +1759,48 @@ class _TrackCoverState extends State<TrackCover> {
 
 /// Обложка на всю ширину: снизу растворяется в фон, как в Apple Music
 class FadeCover extends StatelessWidget {
-  const FadeCover({super.key, required this.services, required this.track, required this.width, required this.height, this.file});
+  const FadeCover({super.key, required this.services, required this.track, required this.width, required this.height, this.file, this.fade});
   final MobileServices services;
   final Track track;
   final String? file;
   final double width;
   final double height;
 
+  /// Сила растворения низа (1 — полное). При закрытии страницы в плитку оно гаснет сразу,
+  /// чтобы обложка садилась на место чистой, без куска градиента
+  final Animation<double>? fade;
+
   @override
   Widget build(BuildContext context) {
     final side = math.max(width, height);
+    final img = RepaintBoundary(
+      child: OverflowBox(
+        alignment: Alignment.topCenter,
+        minWidth: 0,
+        minHeight: 0,
+        maxWidth: side,
+        maxHeight: side,
+        child: TrackCover(services: services, track: track, file: file, size: side, radius: 0, fullscreen: true, animate: true),
+      ),
+    );
+    Widget masked(double f) => f <= 0.001
+        ? img
+        : ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (r) => LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black, Colors.black, Colors.black.withValues(alpha: 1 - f)],
+              stops: const [0, 0.58, 1],
+            ).createShader(r),
+            child: img,
+          );
+    final a = fade;
     return ClipRect(
       child: SizedBox(
         width: width,
         height: height,
-        child: ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (r) => const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.black, Colors.black, Colors.transparent],
-            stops: [0, 0.58, 1],
-          ).createShader(r),
-          child: OverflowBox(
-            alignment: Alignment.topCenter,
-            minWidth: 0,
-            minHeight: 0,
-            maxWidth: side,
-            maxHeight: side,
-            child: TrackCover(services: services, track: track, file: file, size: side, radius: 0, fullscreen: true, animate: true),
-          ),
-        ),
+        child: a == null ? masked(1) : AnimatedBuilder(animation: a, builder: (_, __) => masked(a.value.clamp(0.0, 1.0))),
       ),
     );
   }
@@ -1886,13 +1897,17 @@ class CollectionPage extends StatelessWidget {
     final spot = coverSpot(MediaQuery.sizeOf(context), MediaQuery.paddingOf(context));
     final coverH = width * 1.13;
     final titleTop = spot.wide ? coverH - 52 : spot.rect.bottom + 18;
-    final heroH = titleTop + 94 + 50 + 12;
     // Пока страница раскрывается из плитки, видна только обложка; кнопки, название и список проявляются
     // в конце пути (и при закрытии гаснут первыми) — обложка садится в плитку чистой
     final route = ModalRoute.of(context);
     final Animation<double> chrome = route?.animation == null
         ? kAlwaysCompleteAnimation
         : CurvedAnimation(parent: route!.animation!, curve: const Interval(0.55, 1.0), reverseCurve: const Interval(0.6, 1.0));
+    // Растворение низа обложки: при открытии есть сразу (как было), при закрытии исчезает
+    // за первые кадры, ещё до того как обложка подлетит к плитке
+    final Animation<double> fadeIn = route?.animation == null
+        ? kAlwaysCompleteAnimation
+        : CurvedAnimation(parent: route!.animation!, curve: const Threshold(0.0), reverseCurve: const Interval(0.88, 1.0));
     var totalMs = 0;
     for (final t in tracks) {
       totalMs += t.durationMs ?? 0;
@@ -1919,11 +1934,13 @@ class CollectionPage extends StatelessWidget {
             final fav = al != null ? lib.isFavAlbum(al) : (ar != null ? lib.isFavArtist(ar.key) : false);
             return CustomScrollView(cacheExtent: kCoverLookahead, slivers: [
               SliverToBoxAdapter(
-                child: SizedBox(
-                  height: heroH,
-                  child: Stack(children: [
+                // Шапка идёт столбцом: длинное название в две строки сдвигает кнопки вниз, а не наезжает на них
+                child: Column(children: [
+                  SizedBox(
+                  height: titleTop,
+                  child: Stack(clipBehavior: Clip.none, children: [
                     if (c != null && spot.wide)
-                      Positioned(top: 0, left: 0, right: 0, height: coverH, child: FadeCover(services: services, track: c, file: coverFile, width: width, height: coverH)),
+                      Positioned(top: 0, left: 0, right: 0, height: coverH, child: FadeCover(services: services, track: c, file: coverFile, width: width, height: coverH, fade: fadeIn)),
                     if (c != null && !spot.wide)
                       Positioned.fromRect(
                         rect: spot.rect,
@@ -1979,10 +1996,10 @@ class CollectionPage extends StatelessWidget {
                         ),
                       )),
                     ),
-                    Positioned(
-                      left: 20,
-                      right: 20,
-                      top: titleTop,
+                  ]),
+                  ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: FadeTransition(opacity: chrome, child: Column(children: [
                         Text(title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: display(26)),
                         if (sub.isNotEmpty)
@@ -2000,11 +2017,8 @@ class CollectionPage extends StatelessWidget {
                         ),
                       ])),
                     ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: titleTop + 94,
-                      child: FadeTransition(
+                    const SizedBox(height: 14),
+                    FadeTransition(
                         opacity: chrome,
                         // Как в Apple Music: две равные кнопки «Слушать» и «Перемешать», серые с жёлтым текстом,
                         // сердечко рядом
@@ -2033,9 +2047,8 @@ class CollectionPage extends StatelessWidget {
                           ]),
                         ),
                       ),
-                    ),
+                    const SizedBox(height: 12),
                   ]),
-                ),
               ),
               SliverToBoxAdapter(
                 child: Container(margin: const EdgeInsets.symmetric(horizontal: 18), height: 1, color: const Color(0x1AFFFFFF)),
