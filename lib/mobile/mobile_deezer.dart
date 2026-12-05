@@ -73,6 +73,12 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
     } finally { if (mounted) setState(() => _busy = false); }
   }
 
+  // Explicit local-file test path. No Deezer credentials or stream access.
+  Future<void> _testLocalImport() async {
+    if (_busy) return;
+    await showAddMusic(context, s);
+  }
+
   Future<void> _openOfficial() async {
     try {
       if (!await launchUrl(widget.link.uri, mode: LaunchMode.externalApplication) && mounted) {
@@ -127,6 +133,8 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                       }),
                 ],
                 OutlinedButton.icon(onPressed: () => showAddMusic(context, s), icon: const Icon(Icons.upload_file_rounded), label: const Text('Импортировать свой аудиофайл')),
+                OutlinedButton.icon(onPressed: _busy ? null : _testLocalImport,
+                  icon: const Icon(Icons.science_outlined), label: const Text('Тестовый источник: локальный файл')),
                 if (catalog.tracks.length == 1) TextButton.icon(
                   onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(
                     services: s, initialInput: '${catalog.tracks.first.artist} ${catalog.tracks.first.title}',
