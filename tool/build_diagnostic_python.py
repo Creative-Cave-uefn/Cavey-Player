@@ -37,8 +37,15 @@ def build(output):
                     p = PurePosixPath(name)
                     if p.is_absolute() or ".." in p.parts or "\\" in name:
                         raise ValueError("Invalid wheel path")
-                    if p.parts[0].endswith(".data") or p.suffix.lower() in (".so", ".dll", ".pyd", ".dylib", ".pth"):
-                        raise ValueError("Unsupported wheel layout or native file: " + name)
+                    if p.parts[0].endswith(".data"):
+                        # Wheels may ship command-line tools and manual pages.
+                        # Neither is needed by the fixed in-process diagnostic.
+                        if (p.parts[1:4] == ("data", "share", "man")
+                                or p.parts[1:2] == ("scripts",)):
+                            continue
+                        raise ValueError("Unsupported wheel data layout: " + name)
+                    if p.suffix.lower() in (".so", ".dll", ".pyd", ".dylib", ".pth"):
+                        raise ValueError("Unsupported native file: " + name)
                     if name in entries:
                         raise ValueError("Duplicate wheel entry: " + name)
                     entries[name] = archive.read(info)
