@@ -25,6 +25,10 @@ class MobileAmbient extends StatefulWidget {
   /// Сколько сейчас открыто фонов-накладок
   static final ValueNotifier<int> overlays = ValueNotifier(0);
 
+  /// Как фон ведёт себя, пока играет музыка: live — пятна плывут, soft — всё стоит,
+  /// reactive — стоит, а оттенок чуть смещается
+  static final ValueNotifier<String> mode = ValueNotifier('live');
+
   /// Чей цвет брать для фона. Если не задан — играющий сейчас трек (страница альбома задаёт обложку альбома)
   final Track? track;
 
@@ -38,6 +42,8 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
   static final Expando<ui.Image> _blob = Expando();
 
   final ValueNotifier<double> _clock = ValueNotifier(0);
+  final ValueNotifier<double> _hue = ValueNotifier(0);
+  double _rt = 0;
   Ticker? _ticker;
   Duration _last = Duration.zero;
   double _speed = 0.8;
@@ -60,6 +66,7 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     } else {
       MobileAmbient.overlays.addListener(_updateTicker);
     }
+    MobileAmbient.mode.addListener(_updateTicker);
     _ticker = createTicker(_onTick)..start();
     _sync();
   }
@@ -79,9 +86,11 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     } else {
       MobileAmbient.overlays.removeListener(_updateTicker);
     }
+    MobileAmbient.mode.removeListener(_updateTicker);
     _retry?.cancel();
     _ticker?.dispose();
     _clock.dispose();
+    _hue.dispose();
     super.dispose();
   }
 
@@ -102,7 +111,9 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     final paused = !widget.services.player.playing && _settled;
     if (widget.services.player.playing) _settled = false;
     final covered = !widget.overlay && MobileAmbient.overlays.value > 0;
-    final mute = _hidden || paused || covered;
+    final reduce = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+    final still = MobileAmbient.mode.value == 'soft' || reduce;
+    final mute = _hidden || paused || covered || still;
     if (t.muted != mute) {
       t.muted = mute;
       if (!mute) _last = Duration.zero;
@@ -116,7 +127,13 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     final playing = widget.services.player.playing;
     final target = playing ? 1.0 : 0.0;
     _speed += (target - _speed) * math.min(1.0, dt * 0.8);
-    _clock.value += math.min(dt, 0.1) * _speed;
+    if (MobileAmbient.mode.value == 'reactive') {
+      // Пятна стоят, оттенок чуть гуляет вместе с музыкой: без вспышек, не больше 11°
+      _rt += math.min(dt, 0.1) * _speed;
+      _hue.value = 7 * math.sin(_rt * 0.9) + 4 * math.sin(_rt * 2.3);
+    } else {
+      _clock.value += math.min(dt, 0.1) * _speed;
+    }
     if (!playing && _speed < 0.03) {
       _settled = true;
       _updateTicker();
@@ -229,7 +246,7 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
               ? const _BrandGlow(key: ValueKey('brand'))
               : CustomPaint(
                   key: ValueKey(img),
-                  painter: _LivingPainter(img, _blob[img] ?? img, _clock),
+                  painter: _LivingPainter(img, _blob[img] ?? img, _clock, _hue),
                   child: const SizedBox.expand(),
                 ),
         ),
@@ -266,10 +283,22 @@ class _BrandGlow extends StatelessWidget {
 }
 
 class _LivingPainter extends CustomPainter {
-  _LivingPainter(this.base, this.blob, this.clock) : super(repaint: clock);
+  _LivingPainter(this.base, this.blob, this.clock, this.hue) : super(repaint: Listenable.merge([clock, hue]));
   final ui.Image base;
   final ui.Image blob;
   final ValueListenable<double> clock;
+  final ValueListenable<double> hue;
+
+  /// Поворот оттенка на [deg] градусов (стандартная матрица, яркость сохраняется)
+  static List<double> _hueMatrix(double deg) {
+    final r = deg * math.pi / 180, c = math.cos(r), s = math.sin(r);
+    return [
+      0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0, 0,
+      0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0, 0,
+      0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0, 0,
+      0, 0, 0, 1, 0,
+    ];
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -278,6 +307,8 @@ class _LivingPainter extends CustomPainter {
     final m = math.max(w, h);
     final c = size.center(Offset.zero);
     final paint = Paint()..filterQuality = FilterQuality.medium;
+    final hv = hue.value;
+    if (hv.abs() > 0.05) paint.colorFilter = ColorFilter.matrix(_hueMatrix(hv));
 
     void layer(ui.Image img, double rot, Offset off, double scale, double alpha) {
       canvas.save();

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../config.dart';
@@ -24,15 +25,20 @@ import 'mobile_system.dart';
 import 'mobile_updater.dart';
 import 'mobile_youtube_page.dart';
 
+part 'mobile_player.dart';
+
 /// Android-версия в том же «стеклянном» стиле, что и Windows: тёмная основа, под всем —
 /// размытая обложка текущего трека, панели — матовое стекло, жёлтый акцент.
 class CaveyAndroid extends StatelessWidget {
   const CaveyAndroid({super.key, required this.services});
   final MobileServices services;
 
+  static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Cavey Player',
+        navigatorKey: navigatorKey,
         debugShowCheckedModeBanner: false,
         // На телефоне нужна видимая реакция на касание, в десктопной теме её нет
         theme: buildTheme().copyWith(splashFactory: InkRipple.splashFactory, splashColor: C.pressOverlay),
@@ -41,7 +47,11 @@ class CaveyAndroid extends StatelessWidget {
           // Очень крупный системный шрифт ломает вёрстку плеера: ограничиваем
           return MediaQuery(
             data: mq.copyWith(textScaler: mq.textScaler.clamp(maxScaleFactor: 1.2)),
-            child: Backdrop(services: services, child: child ?? const SizedBox.shrink()),
+            child: Backdrop(
+              services: services,
+              // Плеер живёт над всеми страницами: экран под ним уменьшается целиком, вместе с открытым альбомом
+              child: PlayerHost(services: services, navigatorKey: navigatorKey, child: child ?? const SizedBox.shrink()),
+            ),
           );
         },
         home: AnimatedBuilder(
@@ -242,8 +252,17 @@ class MobileShell extends StatefulWidget {
   State<MobileShell> createState() => _MobileShellState();
 }
 
-class _MobileShellState extends State<MobileShell> {
+class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin {
   int tab = 7;
+
+  /// Смена вкладки: прошлая гаснет и уходит в сторону, новая проявляется с другой стороны
+  int? prevTab;
+  int tabDir = 1;
+  late final AnimationController tabT = AnimationController.unbounded(vsync: this, value: 1)..addListener(() => setState(() {}));
+
+  /// Подсветка на нижней панели едет к вкладке пружиной (значение — позиция на панели)
+  late final AnimationController pill = AnimationController.unbounded(vsync: this)..addListener(() => setState(() {}));
+  bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   /// Нижняя панель свёрнута: при прокрутке вниз остаются кнопка активной вкладки, плеер и поиск
   bool dockCollapsed = false;
@@ -279,6 +298,7 @@ class _MobileShellState extends State<MobileShell> {
   @override
   void initState() {
     super.initState();
+    loadPlayerLook(s);
     _loadHotbar();
     // Сообщения библиотеки (загрузка, ошибки сохранения) — внизу экрана
     _messages = s.library.messages.stream.listen(toast);
@@ -302,6 +322,8 @@ class _MobileShellState extends State<MobileShell> {
     PhoneBridge.onSharedText = null;
     PhoneBridge.onSharedFiles = null;
     PhoneBridge.onWidgetAction = null;
+    tabT.dispose();
+    pill.dispose();
     searchCtl.dispose();
     super.dispose();
   }
@@ -319,6 +341,8 @@ class _MobileShellState extends State<MobileShell> {
               tab = v.first;
               visited.add(tab);
             }
+            final at = v.indexOf(tab);
+            if (at >= 0) pill.value = at.toDouble();
           });
         }
       }
@@ -327,6 +351,8 @@ class _MobileShellState extends State<MobileShell> {
 
   Future<void> saveHotbar(List<int> v) async {
     setState(() => hotbar = v);
+    final at = v.indexOf(tab);
+    if (at >= 0) pill.value = at.toDouble();
     try {
       await s.store.writeJson('hotbar.json', v);
     } catch (_) {}
@@ -397,11 +423,37 @@ class _MobileShellState extends State<MobileShell> {
   void selectTab(int i) {
     if (i == tab) return;
     HapticFeedback.selectionClick();
+    final from = hotbar.indexOf(tab), to = hotbar.indexOf(i);
     setState(() {
+      prevTab = tab;
+      tabDir = (to < 0 || from < 0) ? 1 : (to > from ? 1 : -1);
       tab = i;
       dockCollapsed = false;
       visited.add(i);
     });
+    tabT.value = 0;
+    springTo(tabT, 1, response: 0.3, reduce: reduceMotion);
+    if (to >= 0) springTo(pill, to.toDouble(), response: 0.38, damping: 0.8, reduce: reduceMotion);
+  }
+
+  /// Вкладка в стопке: видна только текущая и, пока идёт смена, прошлая
+  Widget tabLayer(int i) {
+    if (!visited.contains(i)) return const SizedBox.shrink();
+    final tp = tabT.value.clamp(0.0, 1.0);
+    final on = i == tab;
+    final was = i == prevTab && tp < 1;
+    final double opacity = on ? ((tp - 0.15) / 0.85).clamp(0.0, 1.0) : (was ? (1 - tp * 2.5).clamp(0.0, 1.0) : 0.0);
+    final double dx = on ? tabDir * 18 * (1 - tp) : (was ? -tabDir * 18 * tp : 0.0);
+    return Offstage(
+      offstage: !(on || was),
+      child: TickerMode(
+        enabled: on || was,
+        child: IgnorePointer(
+          ignoring: !on,
+          child: Opacity(opacity: opacity, child: Transform.translate(offset: Offset(dx, 0), child: tabPage(i))),
+        ),
+      ),
+    );
   }
 
   Widget signInStrip() => Padding(
@@ -460,8 +512,8 @@ class _MobileShellState extends State<MobileShell> {
                     }
                     return false;
                   },
-                  child: IndexedStack(index: tab, children: [
-                    for (var i = 0; i < 8; i++) tabPage(i),
+                  child: Stack(fit: StackFit.expand, children: [
+                    for (var i = 0; i < 8; i++) Positioned.fill(key: ValueKey('tab$i'), child: tabLayer(i)),
                   ]),
                 ),
               ),
@@ -516,7 +568,26 @@ class _MobileShellState extends State<MobileShell> {
                 height: 64,
                 child: Padding(
                   padding: const EdgeInsets.all(5),
-                  child: Row(children: [for (final i in hotbar) navItem(i)]),
+                  child: LayoutBuilder(builder: (context, c) {
+                    final cell = c.maxWidth / math.max(1, hotbar.length);
+                    final at = hotbar.indexOf(tab);
+                    // На ходу подсветка чуть растягивается: чем быстрее едет, тем шире
+                    final stretch = math.min(22.0, pill.velocity.abs() * 5);
+                    return Stack(children: [
+                      Positioned(
+                        left: pill.value * cell - stretch / 2,
+                        top: 0,
+                        bottom: 0,
+                        width: cell + stretch,
+                        child: AnimatedOpacity(
+                          opacity: at >= 0 ? 1 : 0,
+                          duration: const Duration(milliseconds: 160),
+                          child: const DecoratedBox(decoration: BoxDecoration(color: Color(0x2EFFFFFF), borderRadius: BorderRadius.all(Radius.circular(27)))),
+                        ),
+                      ),
+                      Row(children: [for (final i in hotbar) navItem(i)]),
+                    ]);
+                  }),
                 ),
               ),
             ),
@@ -555,10 +626,7 @@ class _MobileShellState extends State<MobileShell> {
         child: InkWell(
           customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
           onTap: () => selectTab(i),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(color: on ? const Color(0x2EFFFFFF) : Colors.transparent, borderRadius: BorderRadius.circular(27)),
+          child: SizedBox.expand(
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Badge(
                 isLabelVisible: badge,
@@ -762,6 +830,7 @@ class _MobileShellState extends State<MobileShell> {
     return ListView(children: [
       header('Профиль и настройки'),
       tile(Icons.tune_rounded, 'Панель вкладок', 'Какие вкладки показывать внизу и в каком порядке', openHotbar),
+      tile(Icons.wallpaper_rounded, 'Плеер', 'Обложка квадратом или во всю ширину, поведение фона', () => openPage(PlayerLookPage(services: s))),
       tile(Icons.new_releases_outlined, 'Новинки', 'Свежие релизы ваших исполнителей', () => openPage(NewReleasesPage(services: s))),
       tile(Icons.account_circle_outlined, 'Моя страница', 'Статистика, любимые треки, плейлисты', () => openPage(UserPage(services: s, email: s.library.me ?? ''))),
       tile(Icons.groups_outlined, 'Компания', 'Друзья, чарт недели, лента, уведомления', () => openPage(CompanyPage(services: s)), dot: unread > 0),
@@ -1425,6 +1494,8 @@ class _TrackCoverState extends State<TrackCover> {
             ? Image.memory(b,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
+                // GIF-обложка в списке декодируется сразу в размер плитки: все кадры, но маленькие
+                cacheWidth: widget.fullscreen ? null : (widget.size * MediaQuery.devicePixelRatioOf(context)).round().clamp(32, 2048).toInt(),
                 filterQuality: widget.fullscreen ? FilterQuality.high : FilterQuality.low,
                 errorBuilder: (_, __, ___) => const _CoverPlaceholder())
             : const _CoverPlaceholder(),
@@ -2034,110 +2105,6 @@ class ProfileTab extends StatelessWidget {
 
 // ───────────────────────────── плеер ─────────────────────────────
 
-void showPlayer(BuildContext context, MobileServices services) {
-  Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
-    opaque: false,
-    barrierColor: null,
-    transitionDuration: const Duration(milliseconds: 340),
-    // Закрытие анимирует сама шторка (она едет за пальцем), поэтому у маршрута оно мгновенное
-    reverseTransitionDuration: Duration.zero,
-    pageBuilder: (_, anim, __) => PlayerSheet(services: services, anim: anim),
-    transitionsBuilder: (_, __, ___, child) => child,
-  ));
-}
-
-/// Плеер — шторка: выезжает снизу, закруглённые углы, тянется за пальцем и уезжает вниз.
-/// Позади видно предыдущий экран, он затемняется.
-class PlayerSheet extends StatefulWidget {
-  const PlayerSheet({super.key, required this.services, required this.anim});
-  final MobileServices services;
-  final Animation<double> anim;
-  @override
-  State<PlayerSheet> createState() => _PlayerSheetState();
-}
-
-class _PlayerSheetState extends State<PlayerSheet> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
-  double _dy = 0;
-  double _from = 0;
-  double _to = 0;
-  bool _closing = false;
-  double _h = 800;
-
-  @override
-  void initState() {
-    super.initState();
-    _c.addListener(() => setState(() => _dy = _from + (_to - _from) * Curves.easeOutCubic.transform(_c.value)));
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  Future<void> close() async {
-    if (_closing) return;
-    _closing = true;
-    final nav = Navigator.of(context, rootNavigator: true);
-    _from = _dy;
-    _to = _h;
-    await _c.forward(from: 0);
-    if (nav.mounted) nav.pop();
-  }
-
-  void _end(double v) {
-    if (_closing) return;
-    if (v > 700 || _dy > _h * 0.25) {
-      close();
-    } else {
-      _from = _dy;
-      _to = 0;
-      _c.forward(from: 0);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    _h = MediaQuery.sizeOf(context).height;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) close();
-      },
-      child: AnimatedBuilder(
-        animation: widget.anim,
-        builder: (context, _) {
-          final open = Curves.easeOutCubic.transform(widget.anim.value);
-          final shown = (1 - _dy / _h).clamp(0.0, 1.0);
-          return Stack(children: [
-            Positioned.fill(child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.6 * open * shown))),
-            Positioned.fill(
-              child: Transform.translate(
-              offset: Offset(0, (1 - open) * _h + _dy),
-              child: GestureDetector(
-                onVerticalDragUpdate: (d) {
-                  if (_closing) return;
-                  _c.stop();
-                  setState(() => _dy = (_dy + d.delta.dy).clamp(0.0, _h));
-                },
-                onVerticalDragEnd: (d) => _end(d.primaryVelocity ?? 0),
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(38)),
-                  child: ColoredBox(
-                    color: C.bg,
-                    child: Backdrop(services: widget.services, overlay: true, child: FullPlayer(services: widget.services, onClose: close)),
-                  ),
-                ),
-              ),
-            )),
-          ]);
-        },
-      ),
-    );
-  }
-}
-
 /// Куда перейти из плеера
 class _GoTarget {
   _GoTarget(this.title, this.tracks, this.cover);
@@ -2264,7 +2231,12 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
     if (t == null) return const SizedBox.shrink();
     final h = compact ? 56.0 : 60.0;
     final coverW = compact ? 88.0 : 108.0;
-    return Glass(
+    // Плеер раскрывается из того места, где сейчас стоит бар, и сворачивается в него же
+    WidgetsBinding.instance.addPostFrameCallback((_) => _report());
+    return ValueListenableBuilder<bool>(
+      valueListenable: playerShown,
+      builder: (_, shown, child) => Opacity(opacity: shown ? 0 : 1, child: child),
+      child: Glass(
       blur: true,
       radius: 30,
       color: C.glass,
@@ -2273,7 +2245,10 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
         height: h,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: onOpen,
+          onTap: () {
+            _report();
+            onOpen();
+          },
           // Свайп влево/вправо — следующий/предыдущий трек (содержимое едет за пальцем), вверх — открыть плеер
           onHorizontalDragStart: (_) {
             _back.stop();
@@ -2282,7 +2257,10 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
           onHorizontalDragUpdate: (d) => setState(() => _dx += d.delta.dx),
           onHorizontalDragEnd: (d) => _end(d.primaryVelocity ?? 0),
           onVerticalDragEnd: (d) {
-            if ((d.primaryVelocity ?? 0) < -300) onOpen();
+            if ((d.primaryVelocity ?? 0) < -300) {
+              _report();
+              onOpen();
+            }
           },
           child: Transform.translate(
             offset: Offset(_dx, 0),
@@ -2360,482 +2338,18 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
           ),
         ),
       ),
-    );
-  }
-}
-
-class FullPlayer extends StatefulWidget {
-  const FullPlayer({super.key, required this.services, required this.onClose});
-  final MobileServices services;
-  final Future<void> Function() onClose;
-  @override
-  State<FullPlayer> createState() => _FullPlayerState();
-}
-
-class _FullPlayerState extends State<FullPlayer> {
-  MobileServices get services => widget.services;
-  bool lyrics = false;
-  final GlobalKey _nameKey = GlobalKey();
-
-  /// Нажатие на название/артиста: плашка перехода к артисту или альбому
-  Future<void> goMenu(Track t) async {
-    final box = _nameKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    final rect = box.localToGlobal(Offset.zero) & box.size;
-    final nav = Navigator.of(context, rootNavigator: true);
-    final pick = await showGeneralDialog<_GoTarget>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Закрыть',
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 160),
-      pageBuilder: (_, __, ___) => _GoMenu(rect: rect, track: t, library: services.library),
-      transitionBuilder: (_, a, __, child) => FadeTransition(
-        opacity: a,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.92, end: 1).animate(CurvedAnimation(parent: a, curve: Curves.easeOut)),
-          alignment: Alignment.topLeft,
-          child: child,
-        ),
-      ),
-    );
-    if (pick == null) return;
-    await widget.onClose();
-    nav.push(MaterialPageRoute<void>(
-        builder: (_) => CollectionPage(services: services, title: pick.title, tracks: pick.tracks, cover: pick.cover)));
-  }
-
-  static String time(Duration d) {
-    final seconds = d.inSeconds.clamp(0, 999999);
-    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-  }
-
-  void queue(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: C.panel,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(38))),
-      clipBehavior: Clip.antiAlias,
-      builder: (_) => FractionallySizedBox(heightFactor: 0.94, child: QueueSheet(services: services)),
+    ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.transparent,
-        body: GestureDetector(
-          child: AnimatedBuilder(
-            animation: Listenable.merge([services.player, services.library, services.cache, services.wave]),
-            builder: (context, __) {
-              final p = services.player;
-              final t = p.current;
-              if (t == null) return const Center(child: Text('Ничего не играет'));
-              final topPad = MediaQuery.paddingOf(context).top;
-              final body = SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Column(children: [
-                    if (lyrics) ...[
-                      const SizedBox(height: 22),
-                      // Текст песни: сверху маленькая обложка; нажатие на неё возвращает к большой обложке
-                      Row(children: [
-                        GestureDetector(
-                          onTap: () => setState(() => lyrics = false),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 18, offset: Offset(0, 8))],
-                            ),
-                            child: TrackCover(services: services, track: t, size: 66, radius: 12),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => goMenu(t),
-                            child: Column(key: _nameKey, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 2),
-                              Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 15)),
-                            ]),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        _RoundBtn(
-                            onTap: () => services.library.toggleLike(t.id),
-                            icon: Icon(services.library.isLiked(t.id) ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                size: 21, color: services.library.isLiked(t.id) ? C.accent : Colors.white)),
-                        const SizedBox(width: 8),
-                        _RoundBtn(
-                            onTap: () => showTrackMenu(context, services, t, onToast: (m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)))),
-                            icon: const Icon(Icons.more_horiz_rounded, size: 22, color: Colors.white)),
-                      ]),
-                      const SizedBox(height: 8),
-                      Expanded(child: LyricsView(services: services, track: t)),
-                    ] else ...[
-                      const SizedBox(height: 26),
-                      // Свернуть · «Из альбома …» · меню трека
-                      Row(children: [
-                        _RoundBtn(onTap: () => widget.onClose(), icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28, color: Colors.white)),
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => goMenu(t),
-                            child: Column(children: [
-                              Text(t.album.isEmpty ? 'СЕЙЧАС ИГРАЕТ' : 'ИЗ АЛЬБОМА',
-                                  style: const TextStyle(fontSize: 11, letterSpacing: 0.8, fontWeight: FontWeight.w600, color: Color(0xA6FFFFFF))),
-                              if (t.album.isNotEmpty)
-                                Text(t.displayAlbum, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                            ]),
-                          ),
-                        ),
-                        _RoundBtn(
-                            onTap: () => showTrackMenu(context, services, t, onToast: (m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)))),
-                            icon: const Icon(Icons.more_horiz_rounded, size: 24, color: Colors.white)),
-                      ]),
-                      Expanded(
-                        child: LayoutBuilder(builder: (context, box) {
-                          final side = math.min(box.maxWidth, box.maxHeight - 24).clamp(120.0, 520.0).toDouble();
-                          return Center(
-                            child: SwipeCover(
-                              services: services,
-                              track: t,
-                              size: side,
-                              onNext: p.next,
-                              onPrevious: p.previous,
-                              onLike: () => services.library.toggleLike(t.id),
-                              liked: services.library.isLiked(t.id),
-                            ),
-                          );
-                        }),
-                      ),
-                      // Название, исполнитель, «любимое»
-                      Row(children: [
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => goMenu(t),
-                            child: Column(key: _nameKey, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(t.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: Colors.white)),
-                              const SizedBox(height: 2),
-                              Text(t.displayArtist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 17, color: Color(0xC7FFFFFF))),
-                            ]),
-                          ),
-                        ),
-                        if (services.wave.active) ...[
-                          const SizedBox(width: 8),
-                          _RoundBtn(
-                              onTap: services.wave.dislike,
-                              icon: const Icon(Icons.thumb_down_alt_outlined, size: 21, color: Colors.white)),
-                          const SizedBox(width: 8),
-                          _RoundBtn(
-                              onTap: services.wave.upvote,
-                              icon: Icon(services.wave.isUpvoted(t.id) ? Icons.thumb_up_alt_rounded : Icons.thumb_up_alt_outlined,
-                                  size: 21, color: services.wave.isUpvoted(t.id) ? C.accent : Colors.white)),
-                        ],
-                        const SizedBox(width: 8),
-                        _RoundBtn(
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              services.library.toggleLike(t.id);
-                            },
-                            icon: Icon(services.library.isLiked(t.id) ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                size: 23, color: services.library.isLiked(t.id) ? C.accent : Colors.white)),
-                      ]),
-                      const SizedBox(height: 18),
-                      ValueListenableBuilder<Duration>(
-                        valueListenable: p.position,
-                        builder: (_, position, __) {
-                          final max = p.duration.inMilliseconds.toDouble();
-                          final value = max <= 0 ? 0.0 : position.inMilliseconds.toDouble().clamp(0.0, max).toDouble();
-                          final ms = t.durationMs ?? p.duration.inMilliseconds;
-                          final kbps = ms > 0 && t.size > 0 ? (t.size * 8 / ms).round() : 0;
-                          const small = TextStyle(color: Color(0xA6FFFFFF), fontSize: 12, fontWeight: FontWeight.w500, fontFeatures: [ui.FontFeature.tabularFigures()]);
-                          return Column(children: [
-                            _FlatBar(
-                              value: max <= 0 ? 0 : value / max,
-                              onChanged: max <= 0 ? null : (v) => p.seek(Duration(milliseconds: (v * max).round())),
-                            ),
-                            const SizedBox(height: 8),
-                            Stack(alignment: Alignment.center, children: [
-                              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                                Text(time(position), style: small),
-                                Text('−${time(p.duration - position < Duration.zero ? Duration.zero : p.duration - position)}', style: small),
-                              ]),
-                              if (kbps > 0) Text('$kbps кбит/с', style: small),
-                            ]),
-                          ]);
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      // Перемешать · назад · пуск · вперёд · повтор
-                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        IconButton(
-                          tooltip: p.shuffle ? 'Не перемешивать' : 'Перемешать',
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            p.toggleShuffle();
-                          },
-                          icon: Icon(Icons.shuffle_rounded, size: 24, color: p.shuffle ? C.accent : const Color(0xA6FFFFFF)),
-                        ),
-                        SizedBox(
-                          width: 64,
-                          height: 64,
-                          child: IconButton(
-                              tooltip: 'Предыдущий',
-                              padding: EdgeInsets.zero,
-                              onPressed: p.previous,
-                              icon: const Icon(Icons.skip_previous_rounded, size: 46, color: Colors.white)),
-                        ),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: C.accent,
-                            boxShadow: const [BoxShadow(color: Color(0x59000000), blurRadius: 24, offset: Offset(0, 10))],
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () {
-                                HapticFeedback.lightImpact();
-                                p.toggle();
-                              },
-                              child: SizedBox(
-                                  width: 78,
-                                  height: 78,
-                                  child: Icon(p.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 44, color: C.accentInk)),
-                            ),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 64,
-                          height: 64,
-                          child: IconButton(
-                              tooltip: 'Следующий',
-                              padding: EdgeInsets.zero,
-                              onPressed: p.next,
-                              icon: const Icon(Icons.skip_next_rounded, size: 46, color: Colors.white)),
-                        ),
-                        IconButton(
-                          tooltip: switch (p.repeat) {
-                            RepeatSetting.off => 'Повторять всё',
-                            RepeatSetting.all => 'Повторять трек',
-                            RepeatSetting.one => 'Не повторять',
-                          },
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            p.cycleRepeat();
-                          },
-                          icon: Icon(p.repeat == RepeatSetting.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                              size: 24, color: p.repeat == RepeatSetting.off ? const Color(0xA6FFFFFF) : C.accent),
-                        ),
-                      ]),
-                      const SizedBox(height: 18),
-                      // Текст · устройство вывода · таймер сна · очередь
-                      DecoratedBox(
-                        decoration: BoxDecoration(color: const Color(0x38000000), borderRadius: BorderRadius.circular(22)),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                            _BarBtn(icon: Icons.lyrics_outlined, label: 'Текст', onTap: () => setState(() => lyrics = true)),
-                            const Flexible(child: _OutputPill()),
-                            AnimatedBuilder(
-                              animation: SleepTimer.of(p),
-                              builder: (context, _) {
-                                final timer = SleepTimer.of(p);
-                                return _BarBtn(
-                                  icon: Icons.bedtime_outlined,
-                                  label: timer.active ? timer.label : 'Таймер',
-                                  on: timer.active,
-                                  onTap: () => showSleepTimer(context, timer),
-                                );
-                              },
-                            ),
-                            _BarBtn(icon: Icons.queue_music_rounded, label: 'Очередь', onTap: () => queue(context)),
-                          ]),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                  ]),
-                ),
-              );
-              return Stack(children: [
-                body,
-                // Ручка шторки: потянуть вниз или нажать — закрыть
-                Positioned(
-                  top: topPad + 6,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onClose,
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 40, vertical: 8),
-                        child: SizedBox(width: 54, height: 5, child: DecoratedBox(decoration: BoxDecoration(color: Color(0x73FFFFFF), borderRadius: BorderRadius.all(Radius.circular(3))))),
-                      ),
-                    ),
-                  ),
-                ),
-              ]);
-            },
-          ),
-        ),
-      );
-}
-
-/// Обложка в плеере: тянется за пальцем влево и вправо (следующий / предыдущий трек),
-/// двойное касание — в любимое (сердце коротко появляется поверх)
-class SwipeCover extends StatefulWidget {
-  const SwipeCover({
-    super.key,
-    required this.services,
-    required this.track,
-    required this.size,
-    required this.onNext,
-    required this.onPrevious,
-    required this.onLike,
-    required this.liked,
-  });
-  final MobileServices services;
-  final Track track;
-  final double size;
-  final Future<void> Function() onNext;
-  final Future<void> Function() onPrevious;
-  final VoidCallback onLike;
-  final bool liked;
-
-  @override
-  State<SwipeCover> createState() => _SwipeCoverState();
-}
-
-class _SwipeCoverState extends State<SwipeCover> with TickerProviderStateMixin {
-  late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
-  late final AnimationController _heart = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
-  double _dx = 0;
-  double _from = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _back.addListener(() => setState(() => _dx = _from * (1 - Curves.easeOutCubic.transform(_back.value))));
+  void _report() {
+    if (!mounted || playerReveal.value > 0) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return;
+    final r = box.localToGlobal(Offset.zero) & box.size;
+    MiniBarSpot.rect = Rect.fromLTRB(r.left + margin.left, r.top + margin.top, r.right - margin.right, r.bottom - margin.bottom);
+    MiniBarSpot.compact = compact;
   }
-
-  @override
-  void didUpdateWidget(SwipeCover old) {
-    super.didUpdateWidget(old);
-    // Трек сменился, пока обложка была отведена: новая въезжает с той стороны, куда уводили старую
-    if (old.track.id != widget.track.id && _dx.abs() > 1) {
-      _from = -_dx.sign * widget.size * 0.35;
-      _back.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _back.dispose();
-    _heart.dispose();
-    super.dispose();
-  }
-
-  void _end(DragEndDetails d) {
-    final v = d.primaryVelocity ?? 0;
-    final far = _dx.abs() > widget.size * 0.28;
-    if ((far && _dx < 0) || v < -500) {
-      HapticFeedback.selectionClick();
-      unawaited(widget.onNext());
-    } else if ((far && _dx > 0) || v > 500) {
-      HapticFeedback.selectionClick();
-      unawaited(widget.onPrevious());
-    }
-    _from = _dx;
-    _back.forward(from: 0);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final side = widget.size;
-    final tilt = (_dx / side).clamp(-1.0, 1.0);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragStart: (_) => _back.stop(),
-      onHorizontalDragUpdate: (d) => setState(() => _dx += d.delta.dx),
-      onHorizontalDragEnd: _end,
-      onDoubleTap: () {
-        HapticFeedback.mediumImpact();
-        if (!widget.liked) widget.onLike();
-        _heart.forward(from: 0);
-      },
-      child: Transform.translate(
-        offset: Offset(_dx, 0),
-        child: Transform.rotate(
-          angle: tilt * 0.06,
-          child: Opacity(
-            opacity: (1 - tilt.abs() * 0.5).clamp(0.3, 1.0),
-            child: Stack(alignment: Alignment.center, children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: const [BoxShadow(color: Color(0x73000000), blurRadius: 40, offset: Offset(0, 18))],
-                ),
-                child: TrackCover(services: widget.services, track: widget.track, size: side, radius: 16, fullscreen: true),
-              ),
-              AnimatedBuilder(
-                animation: _heart,
-                builder: (_, __) {
-                  final v = _heart.value;
-                  if (v == 0 || v == 1) return const SizedBox.shrink();
-                  final scale = v < 0.3 ? Curves.easeOutBack.transform(v / 0.3) : 1.0;
-                  final alpha = v < 0.6 ? 1.0 : (1 - (v - 0.6) / 0.4);
-                  return Opacity(
-                    opacity: alpha.clamp(0.0, 1.0),
-                    child: Transform.scale(scale: scale, child: Icon(Icons.favorite_rounded, size: side * 0.28, color: C.accent)),
-                  );
-                },
-              ),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Кнопка нижнего ряда плеера: значок и подпись
-class _BarBtn extends StatelessWidget {
-  const _BarBtn({required this.icon, required this.label, required this.onTap, this.on = false});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool on;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: SizedBox(
-          width: 72,
-          height: 52,
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, size: 22, color: on ? C.accent : const Color(0xD9FFFFFF)),
-            const SizedBox(height: 3),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: on ? C.accent : const Color(0xD9FFFFFF))),
-          ]),
-        ),
-      );
 }
 
 /// Таймер сна: 15, 30, 45, 60 минут или до конца трека
@@ -2872,43 +2386,6 @@ Future<void> showSleepTimer(BuildContext context, SleepTimer timer) => showModal
         );
       },
     );
-
-/// Круглая стеклянная кнопка плеера (44 px)
-class _RoundBtn extends StatelessWidget {
-  const _RoundBtn({required this.onTap, required this.icon});
-  final VoidCallback onTap;
-  final Widget icon;
-  @override
-  Widget build(BuildContext context) => Material(
-        color: const Color(0x24FFFFFF),
-        shape: const CircleBorder(),
-        child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 44, height: 44, child: Center(child: icon))),
-      );
-}
-
-/// Плоский ползунок из макета: 6 px, без бегунка, белый на светлом фоне
-class _FlatBar extends StatelessWidget {
-  const _FlatBar({required this.value, required this.onChanged});
-  final double value;
-  final ValueChanged<double>? onChanged;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 22,
-        child: SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 6,
-            activeTrackColor: const Color(0xB8FFFFFF),
-            inactiveTrackColor: const Color(0x33FFFFFF),
-            disabledActiveTrackColor: const Color(0xB8FFFFFF),
-            disabledInactiveTrackColor: const Color(0x33FFFFFF),
-            thumbShape: SliderComponentShape.noThumb,
-            overlayShape: SliderComponentShape.noOverlay,
-            trackShape: const RoundedRectSliderTrackShape(),
-          ),
-          child: Slider(value: value.clamp(0.0, 1.0), onChanged: onChanged),
-        ),
-      );
-}
 
 /// Куда сейчас идёт звук: наушники, колонка или динамик телефона
 class _OutputPill extends StatefulWidget {
@@ -3080,7 +2557,7 @@ class _TrackMenu extends StatelessWidget {
                       ]),
                     ),
                     if ((track.durationMs ?? 0) > 0)
-                      Text(_FullPlayerState.time(Duration(milliseconds: track.durationMs!)), style: const TextStyle(fontSize: 14, color: Color(0xB8FFFFFF))),
+                      Text(_PlayerSheetState.time(Duration(milliseconds: track.durationMs!)), style: const TextStyle(fontSize: 14, color: Color(0xB8FFFFFF))),
                   ]),
                 ),
                 const SizedBox(height: 14),
@@ -3311,7 +2788,7 @@ class QueueSheet extends StatelessWidget {
                             ]),
                           ),
                           if ((t.durationMs ?? 0) > 0)
-                            Text(_FullPlayerState.time(Duration(milliseconds: t.durationMs!)), style: const TextStyle(fontSize: 13, color: Color(0x9EFFFFFF))),
+                            Text(_PlayerSheetState.time(Duration(milliseconds: t.durationMs!)), style: const TextStyle(fontSize: 13, color: Color(0x9EFFFFFF))),
                           SizedBox(
                             width: 32,
                             height: 32,
