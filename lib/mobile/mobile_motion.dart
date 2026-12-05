@@ -100,8 +100,6 @@ class ZoomPageRoute<T> extends PageRoute<T> {
         final r = Rect.lerp(from, target, t)!;
         final s = r.width / size.width;
         final rad = ui.lerpDouble(source == null ? 22 : radius, sheet ? 22 : 0, t)!;
-        // Содержимое проявляется в первой трети пути, пока плитка ещё маленькая
-        final o = source == null ? 1.0 : (t / 0.35).clamp(0.0, 1.0);
         return Stack(children: [
           Positioned.fromRect(
             rect: r,
@@ -118,7 +116,11 @@ class ZoomPageRoute<T> extends PageRoute<T> {
                   alignment: Alignment.topLeft,
                   child: Transform.translate(
                     offset: Offset(0, -top),
-                    child: Opacity(opacity: o, child: RepaintBoundary(child: child)),
+                    // Под страницей своя подложка: нижняя страница не просвечивает и не накладывается на эту
+                    child: Stack(fit: StackFit.expand, children: [
+                      if (!sheet) const AmbientHole(),
+                      RepaintBoundary(child: child),
+                    ]),
                   ),
                 ),
               ),

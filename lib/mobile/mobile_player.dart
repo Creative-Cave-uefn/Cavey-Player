@@ -146,17 +146,21 @@ class _PlayerHostState extends State<PlayerHost> {
         if (shown)
           Positioned.fill(
             // Свой навигатор: меню трека, таймер и подсказки открываются поверх плеера, а не под ним
-            child: Navigator(
-              onGenerateRoute: (_) => PageRouteBuilder<void>(
-                opaque: false,
-                transitionDuration: Duration.zero,
-                // Плеер живёт вне страниц приложения, поэтому свой Material: без него текст рисуется красным
-                // с жёлтым подчёркиванием, а кнопки с откликом на касание падают с ошибкой
-                pageBuilder: (_, __, ___) => Material(
-                  type: MaterialType.transparency,
-                  child: DefaultTextStyle(
-                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.white),
-                    child: PlayerSheet(key: _sheet, services: widget.services, onClosed: _closed),
+            // Плеер живёт вне страниц приложения, поэтому свой Material над его навигатором: без него текст
+            // рисуется красным с жёлтым подчёркиванием, а кнопки с откликом падают с «No Material widget found».
+            // Над навигатором — чтобы его получили и меню трека, таймер, плашка «к альбому»
+            child: Material(
+              type: MaterialType.transparency,
+              child: DefaultTextStyle(
+                style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.white),
+                child: Navigator(
+                  onGenerateRoute: (_) => PageRouteBuilder<void>(
+                    opaque: false,
+                    transitionDuration: Duration.zero,
+                    pageBuilder: (_, __, ___) => Material(
+                      type: MaterialType.transparency,
+                      child: PlayerSheet(key: _sheet, services: widget.services, onClosed: _closed),
+                    ),
                   ),
                 ),
               ),

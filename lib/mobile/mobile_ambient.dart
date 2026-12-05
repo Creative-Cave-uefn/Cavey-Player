@@ -447,3 +447,14 @@ class _Hole extends CustomPainter {
   @override
   bool shouldRepaint(_Hole old) => false;
 }
+
+
+/// Подложка страницы, которая растёт поверх другой (переход из плитки, лист): с нативным фоном
+/// вырезает дыру до него, иначе — тёмная основа. Так нижняя страница не просвечивает сквозь верхнюю
+class AmbientHole extends StatelessWidget {
+  const AmbientHole({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      MobileAmbient.native ? const CustomPaint(painter: _Hole(), child: SizedBox.expand()) : const ColoredBox(color: C.bg);
+}
