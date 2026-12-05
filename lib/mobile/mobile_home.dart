@@ -2380,6 +2380,20 @@ class _PixelProgress extends StatefulWidget {
   State<_PixelProgress> createState() => _PixelProgressState();
 }
 
+class _BarPainter extends CustomPainter {
+  _BarPainter(this.value);
+  final double value;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (value <= 0) return;
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width * value, size.height), Paint()..color = C.accent);
+  }
+
+  @override
+  bool shouldRepaint(_BarPainter old) => old.value != value;
+}
+
 class _PixelProgressState extends State<_PixelProgress> {
   double _width = 0;
   int _px = -1;
@@ -2411,12 +2425,24 @@ class _PixelProgressState extends State<_PixelProgress> {
     setState(() => _px = px);
   }
 
+  // Полоска рисуется сама (без LinearProgressIndicator и без пересборки) в своём слое: при прокрутке
+  // и пересборке нижней панели она не мигает и не прыгает между старым и новым значением
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
-        _width = c.maxWidth;
-        _px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor();
-        return LinearProgressIndicator(value: _fraction, minHeight: 2, color: C.accent, backgroundColor: Colors.transparent);
-      });
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: LayoutBuilder(builder: (context, c) {
+          _width = c.maxWidth;
+          return CustomPaint(size: Size(c.maxWidth, 2), painter: _BarPainter(_shown()));
+        }),
+      );
+
+  /// Доля, которую показываем: обновляется по пикселям (не чаще раза в секунду при мелких сдвигах)
+  double _shown() {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    if (_px < 0 || _width <= 0) {
+      _px = (_fraction * _width * dpr).floor();
+    }
+    return _width <= 0 ? 0 : (_px / (_width * dpr)).clamp(0.0, 1.0);
+  }
 }
 
 class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateMixin {

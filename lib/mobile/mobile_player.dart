@@ -176,7 +176,10 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) springTo(p, 1, response: 0.34, reduce: reduce);
     });
-    art.value = s.player.playing ? 1 : 0.8;
+    // Состояние паузы запоминаем сразу: иначе плеер, открытый на паузе, после пуска оставлял обложку
+    // уменьшенной (как на паузе) — и это было видно, например, при выходе из текста
+    _wasPlaying = s.player.playing;
+    art.value = _wasPlaying ? 1 : 0.8;
   }
 
   @override
@@ -188,7 +191,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     super.dispose();
   }
 
-  bool _wasPlaying = true;
+  late bool _wasPlaying;
   String? _shownId;
   void _playerChanged() {
     if (s.player.current == null) {
@@ -824,6 +827,17 @@ class _ElasticSeekState extends State<_ElasticSeek> with TickerProviderStateMixi
   double? dragValue;
   double width = 1;
 
+  // Куда перемотали: держим это место, пока плеер не дошёл до него сам. Иначе после отпускания
+  // полоса на миг возвращалась на старое место (позиция от движка приходит чуть позже)
+  double? pending;
+  DateTime pendingAt = DateTime(2000);
+
+  void _seekTo(double f) {
+    pending = f;
+    pendingAt = DateTime.now();
+    widget.onSeek!(f);
+  }
+
   bool get reduce => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   @override
@@ -843,7 +857,9 @@ class _ElasticSeekState extends State<_ElasticSeek> with TickerProviderStateMixi
   @override
   Widget build(BuildContext context) {
     final a = active.value.clamp(0.0, 1.2);
-    final v = dragValue ?? widget.value;
+    final p = pending;
+    if (p != null && ((widget.value - p).abs() < 0.01 || DateTime.now().difference(pendingAt) > const Duration(milliseconds: 1500))) pending = null;
+    final v = dragValue ?? pending ?? widget.value;
     final inset = 9 * (1 - a.clamp(0.0, 1.0));
     final st = stretch.value;
     final hgt = 6 + 6 * a - st.abs() * 0.3;
@@ -863,12 +879,12 @@ class _ElasticSeekState extends State<_ElasticSeek> with TickerProviderStateMixi
             ? null
             : (_) {
                 final f = dragValue;
-                if (f != null) widget.onSeek!(f);
+                if (f != null) _seekTo(f);
                 setState(() => dragValue = null);
                 springTo(active, 0, response: 0.35, damping: 0.7, reduce: reduce);
                 springTo(stretch, 0, response: 0.3, damping: 0.6, reduce: reduce);
               },
-        onTapUp: widget.onSeek == null ? null : (d) => widget.onSeek!((d.localPosition.dx / width).clamp(0.0, 1.0)),
+        onTapUp: widget.onSeek == null ? null : (d) => setState(() => _seekTo((d.localPosition.dx / width).clamp(0.0, 1.0))),
         child: Column(children: [
           SizedBox(
             height: 28,
