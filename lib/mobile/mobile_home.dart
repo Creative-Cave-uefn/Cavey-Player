@@ -66,7 +66,9 @@ class CaveyAndroid extends StatelessWidget {
   /// для Android, но под открытым плеером страница уменьшается (RevealPageTransitionsBuilder)
   static ThemeData _theme() {
     final t = buildTheme();
-    final base = t.pageTransitionsTheme.builders[TargetPlatform.android] ?? const ZoomPageTransitionsBuilder();
+    // Как в iOS: новая страница въезжает справа поверх старой (без прозрачности — подложка работает),
+    // назад — свайпом от левого края, страница идёт за пальцем
+    const base = CupertinoPageTransitionsBuilder();
     return t.copyWith(
       splashFactory: InkRipple.splashFactory,
       splashColor: C.pressOverlay,

@@ -108,6 +108,7 @@ class ZoomPageRoute<T> extends PageRoute<T> {
         final closingNow = animation.status == AnimationStatus.reverse;
         final t = closingNow ? 1 - ease.transform(1 - v) : ease.transform(v);
         final done = t >= 0.999;
+        final o = closingNow ? (t / 0.35).clamp(0.0, 1.0) : 1.0;
         final top = sheet ? MediaQuery.paddingOf(context).top + 10 : 0.0;
         final target = Rect.fromLTWH(0, top, size.width, size.height - top);
         final from = source ?? Rect.fromLTWH(0, size.height, size.width, size.height - top);
@@ -129,7 +130,9 @@ class ZoomPageRoute<T> extends PageRoute<T> {
                 child: Transform.scale(
                   scale: s,
                   alignment: Alignment.topLeft,
-                  child: Transform.translate(offset: Offset(0, -top), child: page),
+                  // При закрытии страница в конце пути растворяется в плитку: обложка садится на место,
+                  // а кнопки и подписи страницы гаснут, и нет момента «остановилась и исчезла»
+                  child: Opacity(opacity: o, child: Transform.translate(offset: Offset(0, -top), child: page)),
                 ),
               ),
             ),

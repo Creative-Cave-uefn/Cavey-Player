@@ -108,9 +108,19 @@ class RevealPageTransitionsBuilder extends PageTransitionsBuilder {
   const RevealPageTransitionsBuilder(this.base);
   final PageTransitionsBuilder base;
 
+  // Под каждой страницей своя подложка (дыра до нативного фона): новая страница закрывает старую
+  // с первого кадра, и в конце перехода нижний слой не промигивает
   @override
   Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
-      PlayerReveal(child: base.buildTransitions(route, context, animation, secondaryAnimation, child));
+      PlayerReveal(
+        child: base.buildTransitions(
+          route,
+          context,
+          animation,
+          secondaryAnimation,
+          Stack(fit: StackFit.expand, children: [const AmbientHole(), child]),
+        ),
+      );
 }
 
 /// Обёртка страницы под плеером. Дерево не меняется, пока плеер закрыт: иначе страница пересоздавалась бы
@@ -377,10 +387,16 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
       ),
     );
     final barLayer = RepaintBoundary(child: _barContent(t, compact, stripW));
-    final regularLayer = RepaintBoundary(
+    final topLayer = RepaintBoundary(
       child: AnimatedBuilder(
         animation: Listenable.merge([ly, s.library, s.wave]),
         builder: (_, __) => _regular(t, w, h, top, bottom, controlsBottom, ly.value.clamp(0.0, 1.0), wide),
+      ),
+    );
+    final controlsLayer = RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: Listenable.merge([ly, s.library, s.wave]),
+        builder: (_, __) => _regular(t, w, h, top, bottom, controlsBottom, ly.value.clamp(0.0, 1.0), wide, controlsOnly: true),
       ),
     );
 
@@ -465,16 +481,21 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                   ),
                 // Содержимое плеера во весь экран. Строится с первого кадра (невидимым), а не на середине
                 // раскрытия: иначе вся сборка плеера приходилась на кадр посреди анимации и она дёргалась
-                Positioned(
+                // Шапка и текст/очередь есть только в режиме текста: в обычном режиме слоя нет вовсе
+                if (lv > 0)
+                  Positioned(
                     left: 0,
                     top: 0,
                     width: w,
                     height: h,
-                    child: IgnorePointer(
-                      ignoring: pv < 0.9 || closing,
-                      child: Opacity(opacity: regO, child: Transform.translate(offset: Offset(0, (1 - pc) * 60), child: regularLayer)),
-                    ),
+                    child: IgnorePointer(ignoring: pv < 0.9 || closing, child: Opacity(opacity: regO, child: topLayer)),
                   ),
+                Positioned(
+                  left: 24,
+                  right: 24,
+                  bottom: controlsBottom - (1 - pc) * 60,
+                  child: IgnorePointer(ignoring: pv < 0.9 || closing, child: Opacity(opacity: regO, child: controlsLayer)),
+                ),
               ]),
             ),
           ),
@@ -502,7 +523,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.horizontal(left: Radius.circular(rl), right: Radius.circular(rr)),
-                        boxShadow: wide || pc < 0.5
+                        boxShadow: wide || pc < 0.99 || p.isAnimating || off.isAnimating
                             ? null
                             : [BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.35 * pc), blurRadius: 40 * (artScale - 0.6), offset: Offset(0, 12 * artScale))],
                       ),
@@ -597,7 +618,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   }
 
   /// Плеер во весь экран: шапка режима текста, текст или очередь, блок управления внизу
-  Widget _regular(Track t, double w, double h, double top, double bottom, double controlsBottom, double lv, bool wide) {
+  Widget _regular(Track t, double w, double h, double top, double bottom, double controlsBottom, double lv, bool wide, {bool controlsOnly = false}) {
     final pl = s.player;
     final liked = s.library.isLiked(t.id);
     final likeBtn = _PressCircle(
@@ -617,7 +638,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     );
     final panelTop = top + 104;
     final panelBottom = controlsBottom + controlsHFor(lv);
-    return Stack(children: [
+    final topParts = <Widget>[
       // Шапка режима текста и очереди: рядом с маленькой обложкой
       if (lv > 0)
         Positioned(
@@ -662,12 +683,10 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
             ),
           ),
         ),
-      // Блок управления
-      Positioned(
-        left: 24,
-        right: 24,
-        bottom: controlsBottom,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+    ];
+    // Блок управления — отдельным слоем своего размера: при раскрытии плеера прозрачность меняется только
+    // у него, а не у целого экрана (слой прозрачности во весь экран на каждом кадре и давал рывки)
+    final controls = Column(mainAxisSize: MainAxisSize.min, children: [
             // Название и звезда: в режиме текста уезжают в шапку
             ClipRect(
               child: Align(
@@ -752,9 +771,8 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                 child: Icon(Icons.queue_music_rounded, size: 24, color: lv > 0.5 && panel == _Panel.queue ? const Color(0xFF1A1A1A) : const Color(0xC0FFFFFF)),
               ),
             ]),
-          ]),
-      ),
-    ]);
+          ]);
+    return controlsOnly ? controls : Stack(children: topParts);
   }
 
   /// Высота блока управления: в режиме текста строка с названием уходит в шапку
