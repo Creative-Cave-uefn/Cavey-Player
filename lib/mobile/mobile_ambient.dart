@@ -170,6 +170,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
   Uint8List? _bannerBytes;
   String? _bannerFile;
   VoidCallback? _bannerWake;
+  VoidCallback? _cancelBannerWait;
   bool _manualRefresh = false;
   String _profileStage = 'Ожидание изображения';
   late final ValueNotifier<bool> _profileWaiting = ValueNotifier(_isProfile && (widget.source?.files.isNotEmpty ?? false));
@@ -283,7 +284,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     if (widget.source?.files.isNotEmpty ?? false) widget.services.covers.removeListener(_coversChanged);
     _stack.remove(this);
     _seq++;
-    _bannerWake?.call();
+    _cancelBannerWait?.call();
     _retry?.cancel();
     _timer?.cancel();
     if (!MobileAmbient.native) {
@@ -393,6 +394,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       if (!mounted || _syncingFiles || widget.source?.key != source.key ||
           !identical(_owner, this) || !_needsFileRefresh(source)) return;
       _attempts = 0;
+      if (_isProfile) _profileWaiting.value = true;
       unawaited(_sync(retry: true));
     });
   }
@@ -617,6 +619,8 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     }
     covers.addListener(check);
     _bannerWake = check;
+    void cancel() { if (!done.isCompleted) done.complete(null); }
+    _cancelBannerWait = cancel;
     try {
       unawaited(covers.forFile(id, px: source.filePx, fullscreen: true).then<void>((bytes) {
         if (bytes != null && !done.isCompleted) done.complete(bytes);
@@ -626,6 +630,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     } finally {
       covers.removeListener(check);
       if (identical(_bannerWake, check)) _bannerWake = null;
+      if (identical(_cancelBannerWait, cancel)) _cancelBannerWait = null;
     }
   }
 
@@ -633,7 +638,13 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
       _cached('profile-art:$file', () async {
         final bytes = await _waitProfileBytes(source, file, wait: wait);
         if (bytes == null) return null;
-        final original = await _decode(bytes);
+        ui.Image? original;
+        try {
+          original = await _decode(bytes);
+        } catch (e) {
+          AppLog.warn('Ambient: profile first-frame decode failed', e);
+          return null;
+        }
         if (original == null) return null;
         final decoded = <ui.Image>[];
         try {
@@ -654,6 +665,9 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
           _profileColors[base] = (sourceColor: layers.sourceColor, textureColor: layers.textureColor);
           decoded.clear();
           return base;
+        } catch (e) {
+          AppLog.warn('Ambient: profile CPU texture preparation failed', e);
+          return null;
         } finally {
           original.dispose();
           for (final image in decoded) image.dispose();
@@ -742,6 +756,7 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     }
     _key = key;
     final seq = ++_seq;
+    _cancelBannerWait?.call();
     _retry?.cancel();
     bool valid() => mounted && seq == _seq;
     _syncingFiles = source?.files.isNotEmpty ?? false;
