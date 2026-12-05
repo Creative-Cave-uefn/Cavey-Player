@@ -542,6 +542,30 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         }
+        // Local metadata editing uses the same serialized Python worker.
+        MethodChannel(messenger, "cavey/local_audio_tags").setMethodCallHandler { call, result ->
+            if (call.method != "prepare") {
+                result.notImplemented()
+            } else if (youtubeBusy) {
+                result.error("busy", "Python runtime is busy", null)
+            } else {
+                val path = call.argument<String>("path") ?: ""
+                val tags = call.argument<String>("tags") ?: ""
+                val seconds = call.argument<Int>("expectedSeconds") ?: 0
+                val cover = call.argument<ByteArray>("cover")
+                youtubeBusy = true
+                youtubeExecutor.execute {
+                    try {
+                        val value = CaveyLocalAudio.prepare(applicationContext, path, tags, seconds, cover)
+                        runOnUiThread { youtubeBusy = false; result.success(value) }
+                    } catch (e: Exception) {
+                        runOnUiThread { youtubeBusy = false; result.error("local_audio_failed", e.javaClass.simpleName, null) }
+                    } catch (e: LinkageError) {
+                        runOnUiThread { youtubeBusy = false; result.error("runtime_linkage", e.javaClass.simpleName, null) }
+                    }
+                }
+            }
+        }
         val youtubeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cavey/youtube")
         youtubeChannel.setMethodCallHandler { call, result ->
             when (call.method) {

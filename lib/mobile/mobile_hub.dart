@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 
 import '../core/library.dart';
 import '../core/deezer_catalog_link.dart';
+import '../core/web_info.dart';
+import 'mobile_catalog_import.dart';
 import '../core/models.dart';
 import '../core/track_tags.dart';
 import '../mobile_main.dart';
@@ -1106,15 +1108,16 @@ class _StorageBar extends StatelessWidget {
 
 /// Шторка «Добавить музыку»: файлы с телефона на Диск и скачивание по ссылке.
 /// [link] и [files] приходят из «Поделиться» в другом приложении
-Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files}) =>
+Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files, WebTrack? catalogTrack}) =>
     // Лист растёт из жёлтого плюса; из «Поделиться» (кнопки не было) — выезжает снизу
-    Navigator.of(context).push(zoomableRoute<void>(AddMusicSheet(services: s, link: link, files: files), sheet: true));
+    Navigator.of(context).push(zoomableRoute<void>(AddMusicSheet(services: s, link: link, files: files, catalogTrack: catalogTrack), sheet: true));
 
 class AddMusicSheet extends StatefulWidget {
-  const AddMusicSheet({super.key, required this.services, this.link, this.files});
+  const AddMusicSheet({super.key, required this.services, this.link, this.files, this.catalogTrack});
   final MobileServices services;
   final String? link;
   final List<String>? files;
+  final WebTrack? catalogTrack;
   @override
   State<AddMusicSheet> createState() => _AddMusicSheetState();
 }
@@ -1123,6 +1126,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
   late final TextEditingController _link = TextEditingController(text: widget.link ?? '');
   String? _folder;
   String? _error;
+  bool _preparingCatalog = false;
 
   MobileServices get s => widget.services;
 
@@ -1143,10 +1147,46 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
   }
 
   Future<void> _pick() async {
-    HapticFeedback.selectionClick();
-    final paths = await PhoneBridge.pickAudio();
-    if (paths.isEmpty) return;
-    await _upload(paths);
+    if (_preparingCatalog || s.library.upload.running) return;
+    final catalog = widget.catalogTrack;
+    if (catalog == null) {
+      HapticFeedback.selectionClick();
+      final paths = await PhoneBridge.pickAudio();
+      if (paths.isEmpty || !mounted) return;
+      await _upload(paths);
+      return;
+    }
+    final folder = _folder;
+    if (folder == null) {
+      setState(() => _error = 'В библиотеке нет папки для загрузки');
+      return;
+    }
+    final hub = s.settings.hubId;
+    setState(() { _preparingCatalog = true; _error = null; });
+    List<String> selected = [];
+    String? prepared;
+    try {
+      selected = await PhoneBridge.pickAudio();
+      if (selected.isEmpty || !mounted) return;
+      if (selected.length != 1) throw const FormatException('Выберите один MP3 или FLAC для этой записи');
+      prepared = await MobileCatalogImport.prepare(selected.single, catalog);
+      if (!mounted) return;
+      if (hub != s.settings.hubId || folder != _folder ||
+          !s.library.data.sources.any((item) => item.id == folder) || s.library.upload.running) {
+        throw const FormatException('Папка или состояние библиотеки изменились. Повторите импорт.');
+      }
+      await s.library.uploadFiles([prepared], folder);
+    } on FormatException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось подготовить локальный аудиофайл.');
+    } finally {
+      // Only delete the private picker copies and our prepared output.
+      for (final path in {...selected, if (prepared != null) prepared}) {
+        try { await File(path).delete(); } catch (_) {}
+      }
+      if (mounted) setState(() => _preparingCatalog = false);
+    }
   }
 
   Future<void> _upload(List<String> paths) async {
@@ -1212,18 +1252,19 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                 child: Container(width: 40, height: 5, decoration: BoxDecoration(color: const Color(0x59FFFFFF), borderRadius: BorderRadius.circular(3))),
               ),
               const SizedBox(height: 14),
-              Text('Добавить музыку', style: display(22, weight: FontWeight.w700)),
+              Text(widget.catalogTrack == null ? 'Добавить музыку' : 'Импорт с тегами Deezer', style: display(22, weight: FontWeight.w700)),
+              if (widget.catalogTrack != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${widget.catalogTrack!.artist} — ${widget.catalogTrack!.title}\nВыберите собственную запись этого трека. Теги будут записаны в копию, не в исходный файл.', style: const TextStyle(color: C.muted))),
               const SizedBox(height: 16),
               _card(
-                onTap: up.running ? null : _pick,
+                onTap: up.running || _preparingCatalog ? null : _pick,
                 child: Row(children: [
                   _badge(Icons.upload_rounded, filled: true),
                   const SizedBox(width: 14),
-                  const Expanded(
+                  Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Загрузить с телефона', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                      SizedBox(height: 2),
-                      Text('MP3, FLAC, M4A, OGG и другие. Можно выбрать несколько', style: TextStyle(fontSize: 13, color: C.muted)),
+                      Text(_preparingCatalog ? 'Подготовка аудио…' : 'Загрузить с телефона', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(widget.catalogTrack == null ? 'MP3, FLAC, M4A, OGG и другие. Можно выбрать несколько' : 'Один MP3 / FLAC · теги и обложка', style: const TextStyle(fontSize: 13, color: C.muted)),
                     ]),
                   ),
                 ]),

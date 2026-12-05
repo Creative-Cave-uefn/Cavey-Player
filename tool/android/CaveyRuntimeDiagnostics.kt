@@ -72,21 +72,7 @@ object CaveyRuntimeDiagnostics {
                 val payload = if (background) {
                     JSONObject(scope.callAttr("get", "run_background").call().toString())
                 } else {
-                    // Stable private zip, keyed by APK update time. Imported modules
-                    // may retain __path__ references after the diagnostics return.
-                    val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-                    val deps = File(context.codeCacheDir, "cavey-diag-dependencies-" + stamp + ".zip")
-                    if (!deps.exists()) {
-                        val temp = File(context.codeCacheDir, deps.name + ".part")
-                        try {
-                            context.assets.open("cavey_diagnostics/dependencies.zip").use { input ->
-                                temp.outputStream().use { output -> input.copyTo(output) }
-                            }
-                            check(temp.renameTo(deps))
-                        } finally {
-                            temp.delete()
-                        }
-                    }
+                    val deps = CaveyLocalAudio.dependencies(context)
                     JSONObject(scope.callAttr("get", "run").call(scratch.absolutePath, deps.absolutePath).toString())
                 }
                 if (background) {

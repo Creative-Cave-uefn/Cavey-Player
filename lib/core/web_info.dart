@@ -106,8 +106,12 @@ class WebTrack {
 
   /// Популярность трека в Deezer (0, если неизвестна)
   final int rank;
+  final int trackNumber;
+  final String releaseDate;
+  final String albumArtist;
   const WebTrack(this.id, this.title, this.artist, this.preview, this.seconds, this.link,
-      {this.artistId = 0, this.albumId = 0, this.album = '', this.cover = '', this.disc = 1, this.rank = 0});
+      {this.artistId = 0, this.albumId = 0, this.album = '', this.cover = '', this.disc = 1, this.rank = 0,
+      this.trackNumber = 0, this.releaseDate = '', this.albumArtist = ''});
 
   /// Из ответа Deezer; [album] — если трек пришёл в составе альбома
   static WebTrack fromDeezer(Map x, {Map? album}) {
@@ -126,6 +130,9 @@ class WebTrack {
       cover: '${al?['cover_medium'] ?? al?['cover_big'] ?? ''}',
       disc: (x['disk_number'] as num?)?.toInt() ?? 1,
       rank: (x['rank'] as num?)?.toInt() ?? 0,
+      trackNumber: (x['track_position'] as num?)?.toInt() ?? 0,
+      releaseDate: '${al?['release_date'] ?? x['release_date'] ?? ''}',
+      albumArtist: al?['artist'] is Map ? '${(al!['artist'] as Map)['name'] ?? ''}' : '',
     );
   }
 }

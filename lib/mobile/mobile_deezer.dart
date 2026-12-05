@@ -108,12 +108,6 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
     }
   }
 
-  // Explicit local-file test path. No Deezer credentials or stream access.
-  Future<void> _testLocalImport() async {
-    if (_busy) return;
-    await showAddMusic(context, s);
-  }
-
   Future<void> _openOfficial() async {
     try {
       if (!await launchUrl(widget.link.uri, mode: LaunchMode.externalApplication) && mounted) {
@@ -191,8 +185,9 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                     dz.error!, style: const TextStyle(color: C.danger, fontSize: 12))),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(onPressed: () => showAddMusic(context, s), icon: const Icon(Icons.upload_file_rounded), label: const Text('Импортировать свой аудиофайл')),
-                OutlinedButton.icon(onPressed: _busy ? null : _testLocalImport,
-                  icon: const Icon(Icons.science_outlined), label: const Text('Тестовый источник: локальный файл')),
+                if (catalog.tracks.length == 1)
+                  OutlinedButton.icon(onPressed: _busy ? null : () => showAddMusic(context, s, catalogTrack: catalog.tracks.single),
+                    icon: const Icon(Icons.audio_file_rounded), label: const Text('Импортировать с тегами Deezer')),
                 if (catalog.tracks.length == 1) TextButton.icon(
                   onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(
                     services: s, initialInput: '${catalog.tracks.first.artist} ${catalog.tracks.first.title}',
@@ -234,7 +229,13 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                 }),
             ],
             SliverList.builder(itemCount: catalog.tracks.length,
-              itemBuilder: (_, i) => WebTrackTile(services: s, track: catalog.tracks[i])),
+              itemBuilder: (_, i) => Row(children: [
+                Expanded(child: WebTrackTile(services: s, track: catalog.tracks[i])),
+                IconButton(tooltip: 'Импортировать свой файл с тегами',
+                  icon: const Icon(Icons.audio_file_rounded),
+                  onPressed: () => showAddMusic(context, s, catalogTrack: catalog.tracks[i])),
+                const SizedBox(width: 8),
+              ])),
           ],
         );
       });
