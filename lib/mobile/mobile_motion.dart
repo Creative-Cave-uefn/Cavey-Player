@@ -11,6 +11,10 @@ class ZoomSource {
   static double radius = 12;
   static DateTime at = DateTime(2000);
 
+  /// Обложка, которая перелетит из плитки на страницу (альбом, плейлист)
+  static Track? track;
+  static MobileServices? services;
+
   /// Источник свежий (касание только что было) — с него и раскрываемся
   static Rect? take() {
     final r = rect;
@@ -18,24 +22,34 @@ class ZoomSource {
     rect = null;
     return r;
   }
+
+  static ({Track track, MobileServices services})? takeCover() {
+    final t = track, s = services;
+    track = null;
+    services = null;
+    return t == null || s == null ? null : (track: t, services: s);
+  }
 }
 
 /// Запомнить элемент как точку, из которой откроется страница
 /// [cover] — квадрат обложки внутри элемента (отступ и сторона): страница раскрывается из обложки,
 /// а не из всей плитки с подписью, и при закрытии садится ровно на неё
-void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.zero, double? cover}) {
+void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.zero, double? cover, Track? track, MobileServices? services}) {
   final box = context.findRenderObject();
   if (box is! RenderBox || !box.attached || !box.hasSize) return;
   final at = box.localToGlobal(inset);
   ZoomSource.rect = cover == null ? box.localToGlobal(Offset.zero) & box.size : Rect.fromLTWH(at.dx, at.dy, cover, cover);
   ZoomSource.radius = radius;
   ZoomSource.at = DateTime.now();
+  ZoomSource.track = track;
+  ZoomSource.services = services;
 }
 
 /// Страница раскрывается из места касания, если оно было; иначе обычный переход
 Route<T> zoomableRoute<T>(Widget page, {bool sheet = false}) {
   final r = ZoomSource.take();
-  if (r != null) return ZoomPageRoute<T>(source: r, radius: ZoomSource.radius, sheet: sheet, builder: (_) => page);
+  final c = ZoomSource.takeCover();
+  if (r != null) return ZoomPageRoute<T>(source: r, radius: ZoomSource.radius, sheet: sheet, cover: c, builder: (_) => page);
   if (sheet) return ZoomPageRoute<T>(source: null, radius: 22, sheet: true, builder: (_) => page);
   return MaterialPageRoute<T>(builder: (_) => page);
 }
@@ -43,8 +57,13 @@ Route<T> zoomableRoute<T>(Widget page, {bool sheet = false}) {
 /// Страница, которая растёт из прямоугольника [source] (плитки, аватара, кнопки) до полного экрана
 /// или до листа ([sheet]) и сжимается в него обратно. Если источника нет — лист выезжает снизу.
 class ZoomPageRoute<T> extends PageRoute<T> {
-  ZoomPageRoute({required this.builder, required this.source, this.radius = 12, this.sheet = false});
+  ZoomPageRoute({required this.builder, required this.source, this.radius = 12, this.sheet = false, this.cover});
   final WidgetBuilder builder;
+
+  /// Обложка, которая сама перелетает из плитки в шапку альбома и обратно — как в Apple Music и на ПК.
+  /// Страница растёт вслед за ней; место обложки в плитке закрыто страницей, а при закрытии обложка
+  /// садится ровно в него, без растворения
+  final ({Track track, MobileServices services})? cover;
   final Rect? source;
   final double radius;
   final bool sheet;
@@ -101,46 +120,106 @@ class ZoomPageRoute<T> extends PageRoute<T> {
       child: page,
       builder: (context, page) {
         final size = MediaQuery.sizeOf(context);
+        final w = size.width;
         const ease = Cubic(0.32, 0.72, 0, 1);
         final v = animation.value;
-        // Открытие: быстро трогается и долго мягко доезжает. Закрытие: то же в обратную сторону —
-        // сразу уходит быстро и мягко садится в плитку (а не медленно трогается, как было)
+        // Открытие: быстро трогается и мягко доезжает. Закрытие: то же в обратную сторону —
+        // сразу уходит быстро и мягко садится в плитку
         final closingNow = animation.status == AnimationStatus.reverse;
         final t = closingNow ? 1 - ease.transform(1 - v) : ease.transform(v);
         final done = t >= 0.999;
-        final o = closingNow ? (t / 0.35).clamp(0.0, 1.0) : 1.0;
         final top = sheet ? MediaQuery.paddingOf(context).top + 10 : 0.0;
-        final target = Rect.fromLTWH(0, top, size.width, size.height - top);
-        final from = source ?? Rect.fromLTWH(0, size.height, size.width, size.height - top);
-        final r = done ? target : Rect.lerp(from, target, t)!;
-        final s = done ? 1.0 : r.width / size.width;
+        final target = Rect.fromLTWH(0, top, w, size.height - top);
+        final from = source ?? Rect.fromLTWH(0, size.height, w, size.height - top);
+        final clip = done ? target : Rect.lerp(from, target, t)!;
         final rad = done ? (sheet ? 22.0 : 0.0) : ui.lerpDouble(source == null ? 22 : radius, sheet ? 22 : 0, t)!;
-        return Stack(children: [
-          Positioned.fromRect(
-            rect: r,
-            child: ClipRRect(
-              borderRadius: sheet ? BorderRadius.vertical(top: Radius.circular(rad)) : BorderRadius.circular(rad),
-              clipBehavior: done && !sheet ? Clip.none : Clip.antiAlias,
-              child: OverflowBox(
-                alignment: Alignment.topLeft,
-                minWidth: size.width,
-                maxWidth: size.width,
-                minHeight: size.height,
-                maxHeight: size.height,
-                child: Transform.scale(
-                  scale: s,
-                  alignment: Alignment.topLeft,
-                  // При закрытии страница в конце пути растворяется в плитку: обложка садится на место,
-                  // а кнопки и подписи страницы гаснут, и нет момента «остановилась и исчезла»
-                  child: Opacity(opacity: o, child: Transform.translate(offset: Offset(0, -top), child: page)),
-                ),
+        final c = cover;
+        // Где страница и какого масштаба. С обложкой — так, чтобы обложка страницы (шапка альбома:
+        // квадрат 1,13 ширины по центру сверху) совпадала с летящей обложкой
+        double s;
+        Offset origin;
+        Rect? fly;
+        if (c != null && !sheet && source != null) {
+          final art = Rect.fromLTWH(-(w * 1.13 - w) / 2, 0, w * 1.13, w * 1.13);
+          fly = done ? art : Rect.lerp(source, art, t)!;
+          s = fly.width / art.width;
+          origin = Offset(fly.left - art.left * s, fly.top);
+        } else {
+          s = done ? 1.0 : clip.width / w;
+          origin = Offset(clip.left, clip.top - top * s);
+        }
+        final pageInClip = Positioned.fromRect(
+          rect: clip,
+          child: ClipRRect(
+            borderRadius: sheet ? BorderRadius.vertical(top: Radius.circular(rad)) : BorderRadius.circular(rad),
+            clipBehavior: done && !sheet ? Clip.none : Clip.antiAlias,
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minWidth: w,
+              maxWidth: w,
+              minHeight: size.height,
+              maxHeight: size.height,
+              child: Transform(
+                transform: Matrix4.translationValues(origin.dx - clip.left, origin.dy - clip.top, 0)..scale(s, s, 1),
+                child: page,
               ),
             ),
           ),
+        );
+        if (fly == null || done) return Stack(children: [pageInClip]);
+        // Летящая обложка поверх страницы: в начале и в конце пути она ровно на месте обложки в плитке,
+        // а наверху — ровно как шапка альбома (растворение снизу появляется по ходу)
+        final fade = ui.lerpDouble(1.0, 0.58, t)!;
+        final coverRad = ui.lerpDouble(radius, 0, t)!;
+        Widget art = ClipRRect(
+          borderRadius: BorderRadius.circular(coverRad),
+          child: SizedBox.expand(
+            child: FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: TrackCover(services: c!.services, track: c.track, size: w, radius: 0, fullscreen: true),
+            ),
+          ),
+        );
+        if (fade < 0.999) {
+          art = ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (r) => LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: const [Colors.black, Colors.black, Colors.transparent],
+              stops: [0, fade, 1],
+            ).createShader(r),
+            child: art,
+          );
+        }
+        return Stack(children: [
+          pageInClip,
+          Positioned.fromRect(rect: fly.intersect(clip.inflate(1)), child: IgnorePointer(child: _CoverCrop(full: fly, shown: fly.intersect(clip.inflate(1)), child: art))),
         ]);
       },
     ));
   }
+}
+
+/// Обложка целиком размером [full], видна только её часть [shown] (внутри границ растущей страницы)
+class _CoverCrop extends StatelessWidget {
+  const _CoverCrop({required this.full, required this.shown, required this.child});
+  final Rect full;
+  final Rect shown;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          minWidth: full.width,
+          maxWidth: full.width,
+          minHeight: full.height,
+          maxHeight: full.height,
+          child: Transform.translate(offset: full.topLeft - shown.topLeft, child: child),
+        ),
+      );
 }
 
 /// Лист закрывается смахиванием вниз: едет за пальцем, отпустил дальше четверти или быстро — закрылся

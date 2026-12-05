@@ -164,7 +164,7 @@ class ShelfAlbum extends StatelessWidget {
         width: size,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTapDown: (_) => markZoom(context, cover: size),
+          onTapDown: (_) => markZoom(context, cover: size, track: album.coverTrack, services: services),
           onTap: () => openTracksPage(context, services, album.title, album.tracks, cover: album.coverTrack),
           onLongPress: () {
             HapticFeedback.mediumImpact();
