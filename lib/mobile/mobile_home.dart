@@ -16,7 +16,8 @@ import '../core/covers.dart' show CoverService;
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/player.dart' show PlayerController, RepeatSetting;
-import '../core/social.dart' show Member;
+import '../core/social.dart' show Member, formatListened;
+import '../core/wrapped.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_ambient.dart';
@@ -33,6 +34,7 @@ import 'mobile_youtube_page.dart';
 part 'mobile_motion.dart';
 part 'mobile_player.dart';
 part 'mobile_settings.dart';
+part 'mobile_extras.dart';
 
 /// Android-версия в том же «стеклянном» стиле, что и Windows: тёмная основа, под всем —
 /// размытая обложка текущего трека, панели — матовое стекло, жёлтый акцент.
@@ -468,6 +470,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         _AccountDestination.releases => NewReleasesPage(services: s),
         _AccountDestination.company => CompanyPage(services: s),
         _AccountDestination.downloads => DownloadedPage(services: s),
+        _AccountDestination.wrapped => _MobileWrappedPage(services: s),
       };
       await nav.push(MaterialPageRoute<void>(builder: (_) => page));
     } finally {
@@ -3007,6 +3010,15 @@ class _TrackMenu extends StatelessWidget {
                             onToast?.call('Добавлено в «${pick.name}»');
                           }
                         }),
+                        if (p.current?.id == track.id)
+                          item(Icons.bedtime_outlined, 'Таймер сна', () async {
+                            final route = ModalRoute.of(context);
+                            close();
+                            if (route != null) await route.completed;
+                            if (nav.mounted) await nav.push(MaterialPageRoute<void>(
+                              builder: (_) => _SleepTimerPage(services: services),
+                            ));
+                          }),
                         if (album != null && track.album.isNotEmpty)
                           item(Icons.album_rounded, 'Открыть альбом', () => openCollection(album.title, album.tracks, album.coverTrack)),
                         if (artist != null)

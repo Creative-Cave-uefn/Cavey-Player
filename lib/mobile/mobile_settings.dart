@@ -3,7 +3,7 @@ part of 'mobile_home.dart';
 // Центр аккаунта — действия; настройки — отдельная иерархия страниц.
 // Ни одна страница настроек не подписана на позицию плеера.
 
-enum _AccountDestination { profile, settings, releases, company, downloads }
+enum _AccountDestination { profile, settings, releases, company, downloads, wrapped }
 
 class _AccountSheet extends StatelessWidget {
   const _AccountSheet({required this.services});
@@ -68,6 +68,8 @@ class _AccountSheet extends StatelessWidget {
               ),
               KitRow(title: 'Скачано', leading: const _SettingsIcon(Icons.download_done_rounded),
                   onTap: () => choose(_AccountDestination.downloads)),
+              KitRow(title: 'Итоги года', leading: const _SettingsIcon(Icons.bar_chart_rounded),
+                  onTap: () => choose(_AccountDestination.wrapped)),
             ]),
           ]),
         ),
@@ -164,6 +166,18 @@ class _MobileSettingsPageState extends State<_MobileSettingsPage> {
             await widget.onOpenHotbar();
             if (mounted) setState(() {});
           },
+        ),
+      ]),
+      const KitSection('Воспроизведение'),
+      KitGroup(glass: true, children: [
+        AnimatedBuilder(
+          animation: s.sleepTimer,
+          builder: (_, __) => KitRow(
+            title: 'Таймер сна',
+            leading: const _SettingsIcon(Icons.bedtime_outlined),
+            value: s.sleepTimer.active ? 'Активен' : 'Выкл.',
+            onTap: () => _open(_SleepTimerPage(services: s)),
+          ),
         ),
       ]),
       const KitSection('Данные и память'),

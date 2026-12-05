@@ -28,6 +28,7 @@ import 'core/social.dart';
 import 'core/wave.dart';
 import 'core/web_info.dart';
 import 'mobile/mobile_ambient.dart';
+import 'mobile/mobile_sleep_timer.dart';
 import 'mobile/mobile_auth.dart';
 import 'mobile/mobile_home.dart';
 import 'mobile/mobile_updater.dart';
@@ -94,6 +95,15 @@ class MobileServices {
   final WaveService wave;
   final MobileYoutubeService youtube;
   final JamController jam;
+  late final MobileSleepTimer sleepTimer = MobileSleepTimer(
+    pause: () async {
+      if (player.current != null) {
+        await player.pause();
+        player.onUserAction?.call();
+      }
+    },
+    canPause: () => !jam.active,
+  );
 
   MobileServices._(this.store, this.settings, this.accounts, this.drive,
       this.library, this.covers, this.cache, this.player, this.updater,
