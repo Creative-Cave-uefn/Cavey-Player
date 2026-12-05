@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Знак Cavey для системной заставки Android 12+: круг рисует система (iconBackgroundColor), здесь только две части знака.
+     Значок 240dp, видимый круг 160dp: знак в середине, как первый кадр приложения -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="240dp"
+    android:viewportWidth="1536"
+    android:viewportHeight="1536">
+    <group android:translateX="256" android:translateY="256">
+        <path android:fillColor="#E8CD4B" android:pathData="M372,162 L616,394 L512,474 L372,352 Z" />
+        <path android:fillColor="#E8CD4B" android:pathData="M372,676 L674,446 L772,532 L372,858 Z" />
+    </group>
+</vector>

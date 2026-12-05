@@ -120,7 +120,7 @@ class _PlayerHostState extends State<PlayerHost> {
           child: widget.child,
           builder: (context, q0, child) {
             final q = q0.clamp(0.0, 1.0);
-            final r = 22 * math.min(1.0, q * 4);
+            final double r = 22.0 * math.min(1.0, q * 4);
             return Transform(
               alignment: Alignment.topCenter,
               transform: Matrix4.translationValues(0, 10 * q, 0)..scale(1 - 0.1 * q, 1 - 0.1 * q, 1),
@@ -392,7 +392,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final t = s.player.current;
     if (t == null) return const SizedBox.shrink();
     double L(double a, double b, double k) => a + (b - a) * k;
-    Rect LR(Rect a, Rect b, double k) => Rect.fromLTRB(L(a.left, b.left, k), L(a.top, b.top, k), L(a.right, b.right, k), L(a.bottom, b.bottom, k));
+    Rect lr(Rect a, Rect b, double k) => Rect.lerp(a, b, k)!;
 
     final pv = p.value, pc = pv.clamp(0.0, 1.0);
     final o = off.value;
@@ -403,7 +403,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final stripW = compact ? 88.0 : 108.0;
 
     // Контейнер: бар ↔ весь экран
-    final box = LR(bar, Offset.zero & size, pv).translate(0, o * pc);
+    final box = lr(bar, Offset.zero & size, pv).translate(0, o * pc);
     final radius = full ? 0.0 : L(30, 38, pc);
 
     // Нижний блок управления: высота нужна, чтобы обложка в квадрате не налезала на него
@@ -413,9 +413,9 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final sqSide = math.max(160.0, math.min(w - 48, h - top - 64 - controlsH - controlsBottom - 16));
     final Rect sq = wide ? Rect.fromLTWH(0, 0, w, math.min(w * 1.3, h * 0.62)) : Rect.fromLTWH((w - sqSide) / 2, top + 52, sqSide, sqSide);
     final small = Rect.fromLTWH(24, top + 30, 56, 56);
-    final target = LR(sq, small, lv);
+    final target = lr(sq, small, lv);
     final strip = Rect.fromLTWH(bar.left, bar.top, stripW, bar.height);
-    final artRect = LR(strip, target, pv).translate(0, o * pc);
+    final artRect = lr(strip, target, pv).translate(0, o * pc);
     final rTarget = L(wide ? 0 : 12, 8, lv);
     final rl = L(30, rTarget, pc), rr = L(0, rTarget, pc);
     final hFade = L(0.5, 1.0, math.min(1.0, pc * 1.6));
@@ -1156,4 +1156,134 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
       ]),
     );
   }
+}
+
+// ───────────────────────────── запуск ─────────────────────────────
+
+/// Первый кадр приложения повторяет системную заставку Android: чёрный фон, тёмный круг, жёлтый знак.
+/// Дальше круг растягивается ровно в стекло мини-плеера, части знака складываются в его кнопку
+/// (пауза или пуск), вокруг проявляется Главная, а заставка гаснет — под ней уже настоящий бар.
+class LaunchMorph extends StatefulWidget {
+  const LaunchMorph({super.key, required this.services});
+  final MobileServices services;
+
+  @override
+  State<LaunchMorph> createState() => _LaunchMorphState();
+}
+
+class _LaunchMorphState extends State<LaunchMorph> with TickerProviderStateMixin {
+  // Только при холодном запуске: если процесс жив, заставки нет
+  static bool _played = false;
+  late bool active = !_played;
+  late final AnimationController morph = AnimationController(vsync: this, duration: const Duration(milliseconds: 650));
+  late final AnimationController fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
+  Rect? target;
+  bool compact = false;
+  bool playing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _played = true;
+    if (active) unawaited(_run());
+  }
+
+  @override
+  void dispose() {
+    morph.dispose();
+    fade.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run() async {
+    final start = DateTime.now();
+    // Ждём, пока встанет мини-плеер с прошлым треком; нет трека — заставка просто гаснет
+    while (mounted) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final waited = DateTime.now().difference(start).inMilliseconds;
+      final hasTrack = widget.services.player.current != null;
+      if (hasTrack && MiniBarSpot.rect != null) break;
+      if (waited > 1500 || (!hasTrack && waited > 700)) break;
+    }
+    if (!mounted) return;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    target = widget.services.player.current != null ? MiniBarSpot.rect : null;
+    compact = MiniBarSpot.compact;
+    playing = widget.services.player.playing;
+    if (target != null && !reduce) await morph.forward();
+    if (!mounted) return;
+    await fade.forward();
+    if (mounted) setState(() => active = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!active) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: Listenable.merge([morph, fade]),
+        builder: (_, __) => CustomPaint(
+          size: Size.infinite,
+          painter: _LaunchPainter(
+            t: const Cubic(0.32, 0.72, 0, 1).transform(morph.value),
+            fade: fade.value,
+            target: target,
+            compact: compact,
+            playing: playing,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LaunchPainter extends CustomPainter {
+  _LaunchPainter({required this.t, required this.fade, required this.target, required this.compact, required this.playing});
+  final double t;
+  final double fade;
+  final Rect? target;
+  final bool compact;
+  final bool playing;
+
+  static const _a = [Offset(372, 162), Offset(616, 394), Offset(512, 474), Offset(372, 352)];
+  static const _b = [Offset(372, 676), Offset(674, 446), Offset(772, 532), Offset(372, 858)];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final alpha = 1 - fade;
+    if (alpha <= 0) return;
+    final c = size.center(Offset.zero);
+    Offset logo(Offset p) => c + (p - const Offset(512, 512)) * (160 / 1024);
+    final tgt = target;
+    // Экран вокруг: чёрный, гаснет во второй половине
+    final bg = (1 - ((t - 0.4) / 0.6).clamp(0.0, 1.0)) * alpha;
+    if (bg > 0) canvas.drawRect(Offset.zero & size, Paint()..color = Color.fromRGBO(0, 0, 0, bg));
+    final circle = Rect.fromCircle(center: c, radius: 80);
+    final box = tgt == null ? circle : Rect.lerp(circle, tgt, t)!;
+    final r = tgt == null ? 80.0 : 80 + (tgt.height / 2 - 80) * t;
+    final cap = Color.lerp(const Color(0xFF242424), const Color(0xF01E1E22), t)!;
+    canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(r)), Paint()..color = cap.withValues(alpha: cap.a * alpha));
+    // Части знака → кнопка мини-плеера: две полоски паузы или две половины треугольника пуска
+    List<Offset> icon(List<Offset> pts) {
+      if (tgt == null) return pts.map(logo).toList();
+      final cx = tgt.right - (compact ? 8 : 10) - (compact ? 0 : 46) - 23;
+      final cy = tgt.center.dy;
+      return [for (final p in pts) Offset(cx + (p.dx - 12) * 1.25, cy + (p.dy - 12) * 1.25)];
+    }
+    final a1 = icon(playing ? const [Offset(6, 5), Offset(10, 5), Offset(10, 19), Offset(6, 19)] : const [Offset(8, 6), Offset(18.5, 12), Offset(8, 12), Offset(8, 12)]);
+    final b1 = icon(playing ? const [Offset(14, 5), Offset(18, 5), Offset(18, 19), Offset(14, 19)] : const [Offset(8, 12), Offset(18.5, 12), Offset(8, 18), Offset(8, 18)]);
+    final ink = Color.lerp(const Color(0xFFE8CD4B), Colors.white, t)!.withValues(alpha: alpha);
+    for (final (from, to) in [(_a, a1), (_b, b1)]) {
+      final path = Path();
+      for (var i = 0; i < 4; i++) {
+        final p = Offset.lerp(logo(from[i]), to[i], tgt == null ? 0 : t)!;
+        i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+      }
+      path.close();
+      canvas.drawPath(path, Paint()..color = ink);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LaunchPainter old) => old.t != t || old.fade != fade || old.target != target;
 }

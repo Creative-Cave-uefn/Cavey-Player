@@ -47,11 +47,14 @@ class CaveyAndroid extends StatelessWidget {
           // Очень крупный системный шрифт ломает вёрстку плеера: ограничиваем
           return MediaQuery(
             data: mq.copyWith(textScaler: mq.textScaler.clamp(maxScaleFactor: 1.2)),
-            child: Backdrop(
-              services: services,
-              // Плеер живёт над всеми страницами: экран под ним уменьшается целиком, вместе с открытым альбомом
-              child: PlayerHost(services: services, navigatorKey: navigatorKey, child: child ?? const SizedBox.shrink()),
-            ),
+            child: Stack(fit: StackFit.expand, children: [
+              Backdrop(
+                services: services,
+                // Плеер живёт над всеми страницами: экран под ним уменьшается целиком, вместе с открытым альбомом
+                child: PlayerHost(services: services, navigatorKey: navigatorKey, child: child ?? const SizedBox.shrink()),
+              ),
+              LaunchMorph(services: services),
+            ]),
           );
         },
         home: AnimatedBuilder(

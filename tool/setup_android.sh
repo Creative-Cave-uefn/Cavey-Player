@@ -135,9 +135,14 @@ mkdir -p android/app/src/main/kotlin/app/cavey/cave_player
 cp tool/android/MainActivity.kt android/app/src/main/kotlin/app/cavey/cave_player/MainActivity.kt
 cp tool/android/CaveyWidgets.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyWidgets.kt
 # Виджеты, значки уведомления: разметка и картинки
-for d in drawable layout xml; do
+for d in drawable layout xml values-v31; do
   mkdir -p "android/app/src/main/res/$d"
   cp tool/android/res/$d/*.xml "android/app/src/main/res/$d/"
+done
+# Заставка до Android 12: чёрный фон и знак по центру (как первый кадр приложения)
+for d in drawable drawable-v21; do
+  mkdir -p "android/app/src/main/res/$d"
+  cp tool/android/launch_background.xml "android/app/src/main/res/$d/launch_background.xml"
 done
 mkdir -p "$HOME/.gradle/init.d"
 cp tool/android/signing.init.gradle "$HOME/.gradle/init.d/cavey-signing.gradle"
