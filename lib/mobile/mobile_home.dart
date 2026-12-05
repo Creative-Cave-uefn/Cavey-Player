@@ -7,6 +7,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'still_image.dart';
 import '../config.dart';
 import '../core/covers.dart' show CoverService;
 import '../core/library.dart';
@@ -72,8 +73,9 @@ class Backdrop extends StatelessWidget {
       ]);
 }
 
-/// Матовая панель. Размытие того, что под ней, дорогое (фон живой и перерисовывается), поэтому оно только у
-/// плавающих панелей поверх контента ([blur]); карточки в списках — просто полупрозрачные
+/// Матовая панель. Живого размытия того, что под ней, нет: фон и так размыт, а размывать его заново на каждом
+/// его кадре стоило до четверти процессора. Плавающие панели поверх контента ([blur]) вместо этого плотнее,
+/// чтобы текст читался над списками; карточки в списках — просто полупрозрачные
 class Glass extends StatelessWidget {
   const Glass({super.key, required this.child, this.radius = 0, this.color = C.glassLight, this.margin, this.blur = false});
   final Widget child;
@@ -85,15 +87,16 @@ class Glass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(radius);
+    final fill = blur && color.a < 0.93 ? color.withValues(alpha: 0.93) : color;
     final box = DecoratedBox(
-      decoration: BoxDecoration(color: color, borderRadius: r, border: Border.all(color: C.line, width: 0.6)),
+      decoration: BoxDecoration(color: fill, borderRadius: r, border: Border.all(color: C.line, width: 0.6)),
       child: child,
     );
     return Padding(
       padding: margin ?? EdgeInsets.zero,
       child: ClipRRect(
         borderRadius: r,
-        child: blur ? BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22), child: box) : box,
+        child: box,
       ),
     );
   }
@@ -1429,7 +1432,19 @@ class _TrackCoverState extends State<TrackCover> {
   /// Сервис обложек сообщил, что можно пробовать снова (после сбоя сети или отменённой загрузки):
   /// пустая обложка запрашивает картинку ещё раз, иначе она так и оставалась бы пустой
   void _retry() {
-    if (!mounted || sharp || waiting != null) return;
+    if (!mounted || sharp) return;
+    if (waiting != null) {
+      // Картинка готова: берём её из кэша сервиса, не дожидаясь ответа своего запроса — тот мог
+      // уйти в общий запрос другой плитки и ответить заметно позже (плитки висели пустыми до 10 с)
+      final b = widget.services.covers.peek(widget.track, px: px);
+      if (b == null) return;
+      _stopWaiting();
+      setState(() {
+        bytes = b;
+        sharp = true;
+      });
+      return;
+    }
     if (widget.file == null && !widget.services.covers.wants(widget.track)) return;
     setState(load);
   }
@@ -1519,11 +1534,12 @@ class _TrackCoverState extends State<TrackCover> {
         width: widget.size,
         height: widget.size,
         child: b != null
-            ? Image.memory(b,
-                fit: BoxFit.cover,
+            ? Image(
+                // Только первый кадр: анимированная обложка иначе перерисовывала бы весь экран.
                 // В списке декодируем сразу под размер ячейки: даже если пришла большая копия,
                 // телефон не раскладывает в память картинку на 3000 пикселей ради квадрата в 50
-                cacheWidth: widget.fullscreen || px <= 0 ? null : px,
+                image: stillImage(b, cacheWidth: widget.fullscreen || px <= 0 ? null : px),
+                fit: BoxFit.cover,
                 gaplessPlayback: true,
                 filterQuality: widget.fullscreen ? FilterQuality.high : FilterQuality.low,
                 errorBuilder: (_, __, ___) => const _CoverPlaceholder())
@@ -2320,6 +2336,56 @@ class MiniPlayer extends StatefulWidget {
 }
 
 /// Мини-плеер: содержимое едет за пальцем, как карточка; отпустил дальше трети — следующий / предыдущий трек
+/// Полоска прогресса мини-плеера. Движок присылает позицию десятки раз в секунду, а каждый кадр Flutter стоит
+/// процессора: перерисовываем полоску не чаще раза в секунду и только если она сдвинулась на пиксель.
+/// Перемотку и смену трека (скачок больше нескольких пикселей) показываем сразу
+class _PixelProgress extends StatefulWidget {
+  const _PixelProgress({required this.player});
+  final PlayerController player;
+
+  @override
+  State<_PixelProgress> createState() => _PixelProgressState();
+}
+
+class _PixelProgressState extends State<_PixelProgress> {
+  double _width = 0;
+  int _px = -1;
+  final Stopwatch _since = Stopwatch()..start();
+
+  double get _fraction {
+    final p = widget.player;
+    final total = p.duration.inMilliseconds;
+    return total <= 0 ? 0 : (p.position.value.inMilliseconds / total).clamp(0.0, 1.0).toDouble();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.player.position.addListener(_moved);
+  }
+
+  @override
+  void dispose() {
+    widget.player.position.removeListener(_moved);
+    super.dispose();
+  }
+
+  void _moved() {
+    final px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor();
+    if (px == _px) return;
+    if ((px - _px).abs() <= 8 && _since.elapsedMilliseconds < 1000) return;
+    _since.reset();
+    setState(() => _px = px);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
+        _width = c.maxWidth;
+        _px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor();
+        return LinearProgressIndicator(value: _fraction, minHeight: 2, color: C.accent, backgroundColor: Colors.transparent);
+      });
+}
+
 class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateMixin {
   late final AnimationController _back = AnimationController(vsync: this, duration: const Duration(milliseconds: 240));
   double _dx = 0;
@@ -2445,15 +2511,7 @@ class _MiniPlayerState extends State<MiniPlayer> with SingleTickerProviderStateM
               left: 26,
               right: 26,
               bottom: 0,
-              child: ValueListenableBuilder<Duration>(
-                valueListenable: p.position,
-                builder: (_, pos, __) => LinearProgressIndicator(
-                  value: p.duration.inMilliseconds <= 0 ? 0 : (pos.inMilliseconds / p.duration.inMilliseconds).clamp(0.0, 1.0).toDouble(),
-                  minHeight: 2,
-                  color: C.accent,
-                  backgroundColor: Colors.transparent,
-                ),
-              ),
+              child: _PixelProgress(player: p),
             ),
           ]),
           ),

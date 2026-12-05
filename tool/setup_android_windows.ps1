@@ -147,6 +147,9 @@ New-Item -ItemType Directory -Path $src -Force | Out-Null
 Remove-Item 'android/app/src/main/java/app/cavey/cave_player/MainActivity.java' -ErrorAction SilentlyContinue
 Copy-Item 'tool/android/MainActivity.kt' (Join-Path $src 'MainActivity.kt') -Force
 Copy-Item 'tool/android/CaveyWidgets.kt' (Join-Path $src 'CaveyWidgets.kt') -Force
+Copy-Item 'tool/android/CaveyAmbient.kt' (Join-Path $src 'CaveyAmbient.kt') -Force
+Copy-Item 'tool/android/CaveyNet.kt' (Join-Path $src 'CaveyNet.kt') -Force
+Copy-Item 'tool/android/CaveyAudio.kt' (Join-Path $src 'CaveyAudio.kt') -Force
 # Виджеты, значки уведомления: разметка и картинки
 foreach ($d in @('drawable', 'layout', 'xml')) {
     $dest = "android/app/src/main/res/$d"
@@ -172,6 +175,19 @@ if (-not $text.Contains($artifact)) {
     } else {
         $text += $nl + '// Android YouTube audio backend' + $nl + 'dependencies {' + $nl +
             ("    implementation '{0}'" -f $artifact) + $nl + '}' + $nl
+    }
+    [System.IO.File]::WriteAllText((Join-Path $root $gradle), $text)
+}
+
+# Android audio engine (tool/android/CaveyAudio.kt): Media3 ExoPlayer
+$media3 = 'androidx.media3:media3-exoplayer:1.4.1'
+$text = Get-Content $gradle -Raw -Encoding UTF8
+if (-not $text.Contains($media3)) {
+    $nl = [Environment]::NewLine
+    if ($gradle.EndsWith('.kts')) {
+        $text += $nl + '// Android audio engine' + $nl + 'dependencies {' + $nl + ('    implementation("{0}")' -f $media3) + $nl + '}' + $nl
+    } else {
+        $text += $nl + '// Android audio engine' + $nl + 'dependencies {' + $nl + ("    implementation '{0}'" -f $media3) + $nl + '}' + $nl
     }
     [System.IO.File]::WriteAllText((Join-Path $root $gradle), $text)
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import 'log.dart';
 
@@ -58,7 +59,9 @@ class NtfyChannel {
 
   Future<void> _loop() async {
     while (!_stopped) {
-      final client = http.Client();
+      // Потоковый клиент Dart, а не нативный (см. NativeHttpClient): ответ ntfy не кончается,
+      // события идут строками в открытом соединении. Простаивающее соединение почти ничего не стоит
+      final client = IOClient();
       _client = client;
       try {
         final since = _lastId == null ? 'since=0s' : 'since=$_lastId';

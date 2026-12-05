@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'still_image.dart';
 import '../core/models.dart';
 import '../core/social.dart';
 import '../mobile_main.dart';
@@ -88,7 +89,12 @@ class _MobileAvatarState extends State<MobileAvatar> {
         width: widget.size,
         height: widget.size,
         child: b != null
-            ? Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => _letter(name))
+            ? Image(
+                // Аватар маленький: незачем держать в памяти картинку в полном размере; анимацию не играем
+                image: stillImage(b, cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round()),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => _letter(name))
             : _letter(name),
       ),
     );
@@ -667,7 +673,7 @@ class _BannerState extends State<_Banner> {
       height: 250 + top,
       child: Stack(fit: StackFit.expand, children: [
         if (b != null)
-          Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink())
+          Image(image: stillImage(b), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink())
         else
           DecoratedBox(
             decoration: BoxDecoration(

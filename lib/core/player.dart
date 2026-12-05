@@ -3,7 +3,6 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:media_kit/media_kit.dart' show MPVLogLevel, Media, NativePlayer, Player, PlayerConfiguration;
 
 import 'audio_cache.dart';
 import 'automix.dart';
@@ -11,6 +10,7 @@ import 'auth.dart';
 import 'crossfade.dart';
 import 'drive.dart';
 import 'library.dart';
+import 'audio_engine.dart';
 import 'log.dart';
 import 'models.dart';
 import 'store.dart';
@@ -90,10 +90,10 @@ class PlayerController extends ChangeNotifier {
   final AccountManager accounts;
   final Settings settings;
   final AudioCache cache;
-  Player _p = _newPlayer();
+  AudioEngine _p = _newPlayer();
 
   /// Второй проигрыватель для плавного перехода: на нём включается следующий трек, пока затихает текущий
-  Player? _q;
+  AudioEngine? _q;
 
   /// Панель с текстом песни открыта
   final ValueNotifier<bool> lyricsOpen = ValueNotifier(false);
@@ -176,6 +176,21 @@ class PlayerController extends ChangeNotifier {
     });
   }
 
+  /// Телефон: движок присылает позицию десятки раз в секунду, и каждое сообщение будило всех слушателей
+  /// (статус друзьям, уведомление, полоска). Время для текстов и караоке всё равно досчитывает [now] по часам,
+  /// поэтому хватает пяти обновлений в секунду; перемотку, смену трека и паузу пропускаем сразу
+  final Stopwatch _positionGap = Stopwatch()..start();
+
+  bool _takePosition(Duration d) {
+    if (!Platform.isAndroid || !playing) return true;
+    final step = (d - position.value).inMilliseconds;
+    if (step < 0 || step > 1000 || _positionGap.elapsedMilliseconds >= 200) {
+      _positionGap.reset();
+      return true;
+    }
+    return false;
+  }
+
   // ---------- общие «часы» воспроизведения ----------
 
   final Stopwatch _clock = Stopwatch()..start();
@@ -205,52 +220,32 @@ class PlayerController extends ChangeNotifier {
     return _clockPos + ahead;
   }
 
-  /// Проигрыватель с нашими настройками звука; предупреждения движка (mpv) идут в журнал
-  static Player _newPlayer() {
-    final p = Player(configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
-    var logged = 0;
-    var window = DateTime.now();
-    p.stream.log.listen((l) {
-      // Сбойный файл может сыпать одинаковыми предупреждениями: не больше 20 строк в минуту
-      final now = DateTime.now();
-      if (now.difference(window) > const Duration(minutes: 1)) {
-        window = now;
-        logged = 0;
-      }
-      if (++logged <= 20) AppLog.info('mpv ${l.level} [${l.prefix}] ${l.text.trim()}');
-    });
-    if (Platform.isAndroid) unawaited(_tuneAndroidAudio(p));
-    return p;
-  }
+  /// Звуковой движок: mpv на ПК, ExoPlayer на Android (см. [AudioEngine])
+  static AudioEngine _newPlayer() => AudioEngine.create();
 
-  /// media_kit на Android включает вывод OpenSL ES с буфером около 30 мс: при любой нагрузке на телефон
-  /// звуку не хватает данных, и он трещит. Родной для Android вывод AudioTrack (в mpv он есть,
-  /// OpenSL ES остаётся запасным), а запас декодированного звука — полсекунды вместо 0,2
-  static Future<void> _tuneAndroidAudio(Player p) async {
-    try {
-      final n = p.platform as NativePlayer;
-      await n.setProperty('ao', 'audiotrack,opensles');
-      await n.setProperty('audio-buffer', '0.5');
-      // media_kit просит кэш на диске, но не говорит где: на Android mpv на каждом треке писал
-      // «Failed to create file cache». Буфер в памяти (32 МБ) треку хватает с запасом
-      await n.setProperty('cache-on-disk', 'no');
-      // Какой вывод на самом деле заработал (AudioTrack мог не подняться) — видно в журнале
-      await p.stream.playing.firstWhere((v) => v);
-      await Future<void>.delayed(const Duration(seconds: 1));
-      AppLog.info('Звук: вывод ${await n.getProperty('current-ao')}, буфер ${await n.getProperty('audio-buffer')} с');
-    } catch (e) {
-      AppLog.warn('Настройки звука mpv', e);
-    }
+  DateTime? _recoveredAt;
+
+  /// Трек оборвался посреди воспроизведения. На Android он играет прямо с Диска, и после долгой паузы
+  /// токен в заголовке мог истечь, а соединение — закрыться: открываем трек заново со свежим токеном
+  /// на том же месте. Не чаще раза в полминуты, чтобы по-настоящему сломанный файл не зациклил плеер
+  void _recover(Track t) {
+    final last = _recoveredAt;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 30)) return;
+    _recoveredAt = DateTime.now();
+    final at = position.value;
+    final resume = playing || !_userPaused;
+    AppLog.info('«${t.title}» оборвался на ${at.inSeconds} с — открываю заново');
+    unawaited(_open(at: at, play: resume));
   }
 
   /// Подписывается на события проигрывателя [p] (и отписывается от прежнего)
-  void _bind(Player p) {
+  void _bind(AudioEngine p) {
     for (final s in _subs) {
       s.cancel();
     }
     _subs.clear();
     _subs.add(p.stream.position.listen((d) {
-      if (_resumeAt == null) position.value = d;
+      if (_resumeAt == null && _takePosition(d)) position.value = d;
       if (d > Duration.zero && duration > Duration.zero) _lastFrac = (d.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0).toDouble();
       _maybeCrossfade(d);
     }));
@@ -280,7 +275,11 @@ class PlayerController extends ChangeNotifier {
       // Ошибка в первые секунды трека — файл не открылся: идём дальше (Г3)
       final t = current;
       final opened = _openedAt;
-      if (t != null && opened != null && DateTime.now().difference(opened) < const Duration(seconds: 10)) _skipBroken(t);
+      if (t != null && opened != null && DateTime.now().difference(opened) < const Duration(seconds: 10)) {
+        _skipBroken(t);
+      } else if (t != null && Platform.isAndroid) {
+        _recover(t);
+      }
     }));
   }
 
@@ -608,7 +607,8 @@ class PlayerController extends ChangeNotifier {
   /// Трек скоро могут включить: заранее скачиваем его начало и конец и открываем
   /// соединение с Диском. Для сохранённых на компьютере ничего не нужно.
   void warmUp(Track t) {
-    if (cache.has(t.id)) return;
+    // На Android трек играет без прокси (см. [_mediaFor]) — заранее скачанное начало не пригодится
+    if (cache.has(t.id) || Platform.isAndroid) return;
     _proxy.warmUp();
     unawaited(_proxy
         .prefetch(t.id, size: t.size, version: t.modified, token: () async => accounts.token(await lib.accessFor(t.source)))
@@ -705,7 +705,7 @@ class PlayerController extends ChangeNotifier {
   Timer? _fadeTimer;
   double _inGain = 1;
   double _outGain = 1;
-  Player? _outgoing;
+  AudioEngine? _outgoing;
 
   // ---------- ровная громкость ----------
 
@@ -1009,9 +1009,15 @@ class PlayerController extends ChangeNotifier {
   void invalidateStream(String id) => _proxy.invalidate(id);
 
   /// Что открывать в проигрывателе: сохранённый трек играет с диска, остальные — потоком с Google Диска через прокси
-  Future<Media> _mediaFor(Track t) async {
+  Future<EngineMedia> _mediaFor(Track t) async {
     final local = cache.fileFor(t.id);
-    if (cache.has(t.id) && local.existsSync()) return Media(local.path);
+    if (cache.has(t.id) && local.existsSync()) return EngineMedia(local.path);
+    if (Platform.isAndroid) {
+      // ExoPlayer сам качает с Диска своим (нативным) сетевым стеком. Через прокси байты шли бы через
+      // Dart, где расшифровка защищённого соединения нагружает главный поток и тормозит интерфейс
+      final token = await accounts.token(await lib.accessFor(t.source));
+      return EngineMedia(DriveApi.mediaUrl(t.id).toString(), headers: {'Authorization': 'Bearer $token'});
+    }
     try {
       final url = await _proxy.register(
         t.id,
@@ -1019,12 +1025,12 @@ class PlayerController extends ChangeNotifier {
         version: t.modified,
         token: () async => accounts.token(await lib.accessFor(t.source)),
       );
-      return Media(url.toString());
+      return EngineMedia(url.toString());
     } catch (e) {
       // Прокси не запустился — по-старому, напрямую с Диска
       AppLog.warn('Прокси стриминга недоступен', e);
       final token = await accounts.token(await lib.accessFor(t.source));
-      return Media(DriveApi.mediaUrl(t.id).toString(), httpHeaders: {'Authorization': 'Bearer $token'});
+      return EngineMedia(DriveApi.mediaUrl(t.id).toString(), headers: {'Authorization': 'Bearer $token'});
     }
   }
 

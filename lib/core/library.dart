@@ -632,9 +632,14 @@ class LibraryController extends ChangeNotifier {
     final bytes = await drive.download(email, settings.libFileId!);
     if (bytes.isEmpty) return (LibraryData(), bytes);
     // И6: разбор большого JSON — в фоновом потоке, чтобы интерфейс не дёргался
-    final parsed = bytes.length > 200000 ? await compute(_decodeJson, bytes) : _decodeJson(bytes);
-    return (LibraryData.fromJson(parsed), bytes);
+    // Разбор и сборка библиотеки (7 тысяч треков) — целиком в фоновом потоке: готовые данные
+    // возвращаются без копирования, а не разобранный JSON, который потом собирался в главном
+    final data = bytes.length > 200000 ? await compute(_decodeLibrary, bytes) : _decodeLibrary(bytes);
+    return (data, bytes);
   }
+
+  static LibraryData _decodeLibrary(Uint8List bytes) => LibraryData.fromJson(_decodeJson(bytes));
+  static String _encodeLibrary(LibraryData d) => jsonEncode(d.toJson());
 
   static dynamic _decodeJson(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
 
@@ -844,7 +849,7 @@ class LibraryController extends ChangeNotifier {
             continue;
           }
           final saved = await drive.updateFileWithVersion(
-              email, settings.libFileId!, jsonEncode(latest.toJson()));
+              email, settings.libFileId!, await compute(_encodeLibrary, latest));
           modified = saved.$1;
           writtenVersion = saved.$2;
           // The user may have switched libraries while the PATCH was waiting.
@@ -1600,7 +1605,19 @@ class LibraryController extends ChangeNotifier {
   }
 
   /// Последние добавленные на Диск треки, новые сверху
+  /// Считается один раз на версию библиотеки: раньше главная сортировала 7 тысяч треков
+  /// при каждой перерисовке
   List<Track> get recent {
+    _rebuild();
+    if (_recentVersion == _version && _recent != null) return _recent!;
+    _recentVersion = _version;
+    return _recent = List.unmodifiable(_computeRecent());
+  }
+
+  List<Track>? _recent;
+  int _recentVersion = -1;
+
+  List<Track> _computeRecent() {
     final list = List.of(allTracks);
     String when(Track t) => t.added.isNotEmpty ? t.added : t.modified;
     list.sort((a, b) {

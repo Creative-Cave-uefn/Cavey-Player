@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import '../core/models.dart';
 import '../mobile_main.dart';
@@ -28,18 +28,38 @@ class MobileAmbient extends StatefulWidget {
   /// Чей цвет брать для фона. Если не задан — играющий сейчас трек (страница альбома задаёт обложку альбома)
   final Track? track;
 
+  /// Фон рисует Android под прозрачным Flutter (CaveyAmbient.kt): слои двигает система, а Flutter не
+  /// перерисовывает весь экран на каждом кадре фона. Здесь только готовятся картинки
+  static bool native = false;
+  static const _channel = MethodChannel('cavey/ambient');
+
+  /// Есть ли нативный фон (в старой нативной части его нет — тогда фон рисует Flutter, как раньше)
+  static Future<void> init() async {
+    try {
+      native = await _channel.invokeMethod<bool>('ping') ?? false;
+    } catch (_) {
+      native = false;
+    }
+  }
+
   @override
   State<MobileAmbient> createState() => _MobileAmbientState();
 }
 
-class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+
+
+class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserver {
   static final Map<String, ui.Image> _cache = {};
   static final List<String> _order = [];
-  static final Expando<ui.Image> _blob = Expando();
+  static final Expando<List<ui.Image>> _blobs = Expando();
 
   final ValueNotifier<double> _clock = ValueNotifier(0);
-  Ticker? _ticker;
-  Duration _last = Duration.zero;
+  /// Часы фона: таймер на 15 раз в секунду, а не Ticker. Ticker будит движок на каждом кадре экрана
+  /// (до 120 в секунду), и Flutter каждый раз заново собирает и растрирует всю сцену — даже когда фон
+  /// пропускает кадр. Это съедало процессор на главном экране, пока играет музыка
+  Timer? _timer;
+  final Stopwatch _watch = Stopwatch();
+  bool _running = false;
   double _speed = 0.8;
   bool _hidden = false;
   bool _settled = false;
@@ -50,17 +70,30 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
   Timer? _retry;
   int _attempts = 0;
 
+  /// Открытые фоны по порядку: виден последний (страница поверх страницы)
+  static final List<_MobileAmbientState> _stack = [];
+  static final Expando<List<Uint8List>> _png = Expando();
+  static Object? _shown = const Object();
+  static bool? _sentPlaying;
+
   @override
   void initState() {
     super.initState();
     widget.services.player.addListener(_changed);
+    if (MobileAmbient.native) {
+      _stack.add(this);
+      _sendPlaying();
+      _sync();
+      _push();
+      return;
+    }
     WidgetsBinding.instance.addObserver(this);
     if (widget.overlay) {
       MobileAmbient.overlays.value++;
     } else {
       MobileAmbient.overlays.addListener(_updateTicker);
     }
-    _ticker = createTicker(_onTick)..start();
+    _updateTicker();
     _sync();
   }
 
@@ -72,15 +105,24 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     widget.services.player.removeListener(_changed);
+    if (MobileAmbient.native) {
+      final top = _stack.isNotEmpty && identical(_stack.last, this);
+      _stack.remove(this);
+      _retry?.cancel();
+      _clock.dispose();
+      super.dispose();
+      if (top && _stack.isNotEmpty) _stack.last._push();
+      return;
+    }
+    WidgetsBinding.instance.removeObserver(this);
     if (widget.overlay) {
       MobileAmbient.overlays.value--;
     } else {
       MobileAmbient.overlays.removeListener(_updateTicker);
     }
     _retry?.cancel();
-    _ticker?.dispose();
+    _timer?.cancel();
     _clock.dispose();
     super.dispose();
   }
@@ -93,26 +135,78 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
 
   void _changed() {
     _sync();
-    _updateTicker();
+    if (MobileAmbient.native) {
+      _sendPlaying();
+    } else {
+      _updateTicker();
+    }
+  }
+
+  void _sendPlaying() {
+    final on = widget.services.player.playing;
+    if (_sentPlaying == on) return;
+    _sentPlaying = on;
+    MobileAmbient._channel.invokeMethod('playing', on).catchError((_) => null);
+  }
+
+  void _setImage(ui.Image? img) {
+    setState(() => _image = img);
+    _push();
+  }
+
+  /// Отдать свою картинку нативному фону, если этот фон сейчас сверху
+  Future<void> _push() async {
+    if (!MobileAmbient.native || !mounted || _stack.isEmpty || !identical(_stack.last, this)) return;
+    final img = _image;
+    final key = img == null ? null : _key;
+    if (identical(_shown, img) && img != null) return;
+    List<Uint8List>? images;
+    if (img != null) {
+      images = _png[img];
+      if (images == null) {
+        final layers = [img, ...?_blobs[img]];
+        final out = <Uint8List>[];
+        for (final l in layers) {
+          final b = await l.toByteData(format: ui.ImageByteFormat.png);
+          if (b == null) return;
+          out.add(b.buffer.asUint8List());
+        }
+        images = _png[img] = out;
+      }
+      if (!mounted || !identical(_image, img) || !identical(_stack.last, this)) return;
+    } else if (_image == null && _key != null) {
+      return; // обложка ещё грузится: пусть пока виден прежний фон
+    }
+    _shown = img;
+    MobileAmbient._channel.invokeMethod('show', {'key': key, 'images': images}).catchError((_) => null);
   }
 
   void _updateTicker() {
-    final t = _ticker;
-    if (t == null) return;
+    if (!mounted || MobileAmbient.native) return;
     final paused = !widget.services.player.playing && _settled;
     if (widget.services.player.playing) _settled = false;
     final covered = !widget.overlay && MobileAmbient.overlays.value > 0;
     final mute = _hidden || paused || covered;
-    if (t.muted != mute) {
-      t.muted = mute;
-      if (!mute) _last = Duration.zero;
+    if (_running == !mute) return;
+    _running = !mute;
+    _timer?.cancel();
+    _timer = null;
+    if (_running) {
+      _watch
+        ..reset()
+        ..start();
+      // 15 кадров в секунду: движение медленное, разницы почти не видно
+      _timer = Timer.periodic(const Duration(microseconds: 1000000 ~/ 15), (_) => _onTick());
+    } else {
+      _watch.stop();
     }
   }
 
-  void _onTick(Duration elapsed) {
-    final dt = (elapsed - _last).inMicroseconds / 1e6;
-    if (dt < 1 / 15) return; // 15 кадров в секунду: движение медленное, разницы почти не видно
-    _last = elapsed;
+  void _onTick() {
+    final dt = _watch.elapsedMicroseconds / 1e6;
+    _watch
+      ..reset()
+      ..start();
     final playing = widget.services.player.playing;
     final target = playing ? 1.0 : 0.0;
     _speed += (target - _speed) * math.min(1.0, dt * 0.8);
@@ -131,12 +225,12 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
     final seq = ++_seq;
     _retry?.cancel();
     if (t == null) {
-      if (mounted) setState(() => _image = null);
+      if (mounted) _setImage(null);
       return;
     }
     final hit = _cache[t.id];
     if (hit != null) {
-      setState(() => _image = hit);
+      _setImage(hit);
       return;
     }
     ui.Image? img;
@@ -151,7 +245,7 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
       if (_order.length > 16) _cache.remove(_order.removeAt(0));
     }
     if (!mounted || seq != _seq) return;
-    setState(() => _image = img);
+    _setImage(img);
     if (img == null && _attempts < 4) {
       // Обложка могла ещё не загрузиться: пробуем позже
       _attempts++;
@@ -166,36 +260,64 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
   }
 
   static Future<ui.Image?> _decode(Uint8List bytes) async {
-    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 64);
+    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96);
     final frame = await codec.getNextFrame();
     codec.dispose();
     return frame.image;
   }
 
-  static Future<ui.Image?> _blurred(ui.Image? src) async {
-    if (src == null) return null;
-    try {
-      const size = 288.0;
-      final rec = ui.PictureRecorder();
-      final canvas = Canvas(rec);
-      final paint = Paint()
-        ..filterQuality = FilterQuality.medium
-        ..imageFilter = ui.ImageFilter.blur(sigmaX: 30, sigmaY: 30, tileMode: TileMode.clamp);
-      canvas.drawImageRect(src, Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
-          const Rect.fromLTWH(-44, -44, size + 88, size + 88), paint);
-      final base = await rec.endRecording().toImage(size.toInt(), size.toInt());
-      // Пятно: края уходят в прозрачность, чтобы плавающие слои не имели видимых границ
-      final rec2 = ui.PictureRecorder();
-      final c2 = Canvas(rec2);
+  /// Насыщенность и контраст: после сильного размытия цвета сходятся к серому, здесь их возвращаем
+  static ColorFilter _vivid({double sat = 1.45, double contrast = 1.15}) {
+    const lr = 0.2126, lg = 0.7152, lb = 0.0722;
+    final k = contrast, o = 128 * (1 - contrast);
+    List<double> row(double r, double g, double b) => [k * r, k * g, k * b, 0, o];
+    return ColorFilter.matrix([
+      ...row(lr * (1 - sat) + sat, lg * (1 - sat), lb * (1 - sat)),
+      ...row(lr * (1 - sat), lg * (1 - sat) + sat, lb * (1 - sat)),
+      ...row(lr * (1 - sat), lg * (1 - sat), lb * (1 - sat) + sat),
+      0, 0, 0, 1, 0,
+    ]);
+  }
+
+  /// Размывает [part] картинки (доли 0..1) в квадрат [size]; [fade] — края уходят в прозрачность
+  static Future<ui.Image> _blurPart(ui.Image src, Rect part, {required double sigma, bool fade = false}) async {
+    const size = 288.0;
+    final w = src.width.toDouble(), h = src.height.toDouble();
+    final from = Rect.fromLTRB(part.left * w, part.top * h, part.right * w, part.bottom * h);
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec);
+    canvas.saveLayer(const Rect.fromLTWH(0, 0, size, size), Paint()..colorFilter = _vivid());
+    canvas.drawImageRect(
+        src,
+        from,
+        const Rect.fromLTWH(-44, -44, size + 88, size + 88),
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp));
+    canvas.restore();
+    if (fade) {
       const r = Rect.fromLTWH(0, 0, size, size);
-      c2.drawImage(base, Offset.zero, Paint());
-      c2.drawRect(
+      canvas.drawRect(
         r,
         Paint()
           ..blendMode = BlendMode.dstIn
           ..shader = RadialGradient(colors: _fadeColors(Colors.white), stops: _fadeStops()).createShader(r),
       );
-      _blob[base] = await rec2.endRecording().toImage(size.toInt(), size.toInt());
+    }
+    return rec.endRecording().toImage(size.toInt(), size.toInt());
+  }
+
+  /// Основа — вся обложка; пятна — разные её углы, у каждого свой цвет. Раньше все слои были одной и той же
+  /// картинкой, и фон сливался в один оттенок
+  static Future<ui.Image?> _blurred(ui.Image? src) async {
+    if (src == null) return null;
+    try {
+      final base = await _blurPart(src, const Rect.fromLTWH(0, 0, 1, 1), sigma: 26);
+      _blobs[base] = [
+        await _blurPart(src, const Rect.fromLTWH(0, 0, 0.55, 0.55), sigma: 18, fade: true),
+        await _blurPart(src, const Rect.fromLTWH(0.45, 0.45, 0.55, 0.55), sigma: 18, fade: true),
+        await _blurPart(src, const Rect.fromLTWH(0.45, 0, 0.55, 0.55), sigma: 18, fade: true),
+      ];
       return base;
     } catch (_) {
       return null;
@@ -216,6 +338,10 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
+    if (MobileAmbient.native) {
+      // Страница поверх другой стирает всё под собой до нативного фона — так нижние страницы не просвечивают
+      return widget.overlay ? const CustomPaint(painter: _Hole(), child: SizedBox.expand()) : const SizedBox.expand();
+    }
     final img = _image;
     return RepaintBoundary(
       child: Stack(fit: StackFit.expand, children: [
@@ -229,7 +355,7 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
               ? const _BrandGlow(key: ValueKey('brand'))
               : CustomPaint(
                   key: ValueKey(img),
-                  painter: _LivingPainter(img, _blob[img] ?? img, _clock),
+                  painter: _LivingPainter(img, _blobs[img] ?? [img, img, img], _clock),
                   child: const SizedBox.expand(),
                 ),
         ),
@@ -239,7 +365,7 @@ class _MobileAmbientState extends State<MobileAmbient> with SingleTickerProvider
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x59000000), Color(0x8C000000)],
+              colors: [Color(0x40000000), Color(0x8C000000)],
             ),
           ),
         ),
@@ -266,9 +392,9 @@ class _BrandGlow extends StatelessWidget {
 }
 
 class _LivingPainter extends CustomPainter {
-  _LivingPainter(this.base, this.blob, this.clock) : super(repaint: clock);
+  _LivingPainter(this.base, this.blobs, this.clock) : super(repaint: clock);
   final ui.Image base;
-  final ui.Image blob;
+  final List<ui.Image> blobs;
   final ValueListenable<double> clock;
 
   @override
@@ -277,7 +403,8 @@ class _LivingPainter extends CustomPainter {
     final w = size.width, h = size.height;
     final m = math.max(w, h);
     final c = size.center(Offset.zero);
-    final paint = Paint()..filterQuality = FilterQuality.medium;
+    // Картинки маленькие и только растягиваются: сглаживания low хватает, medium (с mip-уровнями) дороже
+    final paint = Paint()..filterQuality = FilterQuality.low;
 
     void layer(ui.Image img, double rot, Offset off, double scale, double alpha) {
       canvas.save();
@@ -292,11 +419,22 @@ class _LivingPainter extends CustomPainter {
 
     double breathe(double speed, double phase) => 1 + 0.12 * math.sin(t * speed + phase);
     layer(base, t * 0.16, Offset(math.sin(t * 0.33) * w * 0.1, math.cos(t * 0.27) * h * 0.1), 2.0 * breathe(0.4, 0), 0.9);
-    layer(blob, -t * 0.27 + 1.3, Offset(math.sin(t * 0.45 + 1) * w * 0.38, math.sin(t * 0.9 + 2) * h * 0.3), 1.2 * breathe(0.55, 1), 0.8);
-    layer(blob, t * 0.35 + 2.6, Offset(math.cos(t * 0.38 + 3) * w * 0.4, math.sin(t * 0.76) * h * 0.34), 0.95 * breathe(0.7, 2), 0.65);
-    layer(blob, t * 0.22 + 4.1, Offset(math.sin(t * 0.31 + 4) * w * 0.3, math.cos(t * 0.62 + 1) * h * 0.36), 0.75 * breathe(0.5, 3), 0.5);
+    layer(blobs[0], -t * 0.27 + 1.3, Offset(math.sin(t * 0.45 + 1) * w * 0.38, math.sin(t * 0.9 + 2) * h * 0.3), 1.2 * breathe(0.55, 1), 0.8);
+    layer(blobs[1], t * 0.35 + 2.6, Offset(math.cos(t * 0.38 + 3) * w * 0.4, math.sin(t * 0.76) * h * 0.34), 0.95 * breathe(0.7, 2), 0.75);
+    layer(blobs[2], t * 0.22 + 4.1, Offset(math.sin(t * 0.31 + 4) * w * 0.3, math.cos(t * 0.62 + 1) * h * 0.36), 0.75 * breathe(0.5, 3), 0.7);
   }
 
   @override
-  bool shouldRepaint(_LivingPainter old) => !identical(old.base, base) || !identical(old.blob, blob);
+  bool shouldRepaint(_LivingPainter old) => !identical(old.base, base) || !identical(old.blobs, blobs);
+}
+
+/// Прозрачная «дыра» до нативного фона: стирает то, что Flutter нарисовал под ней
+class _Hole extends CustomPainter {
+  const _Hole();
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRect(Offset.zero & size, Paint()..blendMode = BlendMode.clear);
+
+  @override
+  bool shouldRepaint(_Hole old) => false;
 }

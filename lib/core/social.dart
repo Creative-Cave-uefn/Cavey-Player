@@ -12,6 +12,7 @@ import '../config.dart';
 import 'drive.dart';
 import 'library.dart';
 import 'log.dart';
+import 'listen_ledger.dart';
 import 'models.dart';
 import 'notices.dart';
 import 'player.dart';
@@ -225,10 +226,8 @@ class SocialController extends ChangeNotifier {
   bool get loaded => _loadedMine;
 
   List<Map<String, dynamic>> _myEvents = [];
-  Map<String, Map<String, int>> _myPlays = {};
-  Map<String, int> _myTotals = {};
-  Map<String, Map<String, int>> _myTime = {};
-  Map<String, int> _myTimeTotals = {};
+  /// Свои прослушивания по устройствам; общий итог — [ListenLedger.total]
+  late final ListenLedger _ledger = ListenLedger(statsDevice.isNotEmpty ? statsDevice : (deviceId.isNotEmpty ? deviceId : 'pc'));
   String? _tickKey;
   Duration _tickPos = Duration.zero;
   Duration _tickHeard = Duration.zero;
@@ -288,6 +287,10 @@ class SocialController extends ChangeNotifier {
   /// Идентификатор этого устройства; приложение на телефоне задаёт свой, на ПК пусто
   static String deviceId = '';
 
+  /// Ключ устройства в учёте прослушиваний. На ПК [deviceId] пуст (он нужен только телефону для
+  /// «продолжить здесь»), поэтому у каждой установки свой постоянный ключ
+  static String statsDevice = '';
+
   /// Что играет на другом моём устройстве (того же аккаунта): по этому статусу телефон предлагает «продолжить здесь»
   NowPlaying? otherDevice;
 
@@ -326,20 +329,14 @@ class SocialController extends ChangeNotifier {
     } else {
       final step = listenStep(playing: player.playing, before: _tickPos, now: pos);
       if (step > Duration.zero) {
-        final ms = step.inMilliseconds;
-        final m = _myTime.putIfAbsent(_day(DateTime.now()), () => {});
-        m[t.id] = (m[t.id] ?? 0) + ms;
-        _myTimeTotals[t.id] = (_myTimeTotals[t.id] ?? 0) + ms;
+        _ledger.addTime(_day(DateTime.now()), t.id, step.inMilliseconds);
         _tickHeard += step;
       }
     }
     _tickPos = pos;
     if (_countedFor == key || _tickHeard < const Duration(seconds: 30)) return;
     _countedFor = key;
-    final day = _day(DateTime.now());
-    final m = _myPlays.putIfAbsent(day, () => {});
-    m[t.id] = (m[t.id] ?? 0) + 1;
-    _myTotals[t.id] = (_myTotals[t.id] ?? 0) + 1;
+    _ledger.addPlay(_day(DateTime.now()), t.id);
     _markDirty();
   }
 
@@ -373,8 +370,8 @@ class SocialController extends ChangeNotifier {
   Map<String, dynamic> _myJson() {
     // Прослушивания по дням храним 400 дней: этого хватает на статистику за неделю, месяц и год
     final cutoff = _day(DateTime.now().subtract(const Duration(days: 400)));
-    _myPlays.removeWhere((day, _) => day.compareTo(cutoff) < 0);
-    _myTime.removeWhere((day, _) => day.compareTo(cutoff) < 0);
+    _ledger.prune(cutoff);
+    final all = _ledger.total;
     return {
       'email': me,
       'name': lib.accounts.primary?.name ?? '',
@@ -382,11 +379,12 @@ class SocialController extends ChangeNotifier {
       'v': kAppVersion,
       'now': _myNow()?.toJson(),
       'events': _myEvents,
-      'plays': _myPlays,
-      'tc': _myTotals,
+      'plays': all.plays,
+      'tc': all.playTotals,
       'lv': kListenVersion,
-      'lt': _myTime,
-      'ltc': _myTimeTotals,
+      'lt': all.time,
+      'ltc': all.timeTotals,
+      'dv': _ledger.devicesJson(),
       'jam': jamInfo?.call(),
     };
   }
@@ -414,10 +412,7 @@ class SocialController extends ChangeNotifier {
     _fileOwner.clear();
     members.clear();
     _myEvents = [];
-    _myPlays = {};
-    _myTotals = {};
-    _myTime = {};
-    _myTimeTotals = {};
+    _ledger.clear();
   }
 
   void _forgetMyFile(String why) {
@@ -623,24 +618,9 @@ class SocialController extends ChangeNotifier {
       final known = {for (final e in _myEvents) '${e['at']}${e['k']}'};
       _myEvents = [...m.events.where((e) => !known.contains('${e['at']}${e['k']}')), ..._myEvents]
         ..sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
-      m.plays.forEach((day, tracks) {
-        final mine = _myPlays.putIfAbsent(day, () => {});
-        tracks.forEach((id, n) {
-          if ((mine[id] ?? 0) < n) mine[id] = n;
-        });
-      });
-      m.totals.forEach((id, n) {
-        if ((_myTotals[id] ?? 0) < n) _myTotals[id] = n;
-      });
-      m.time.forEach((day, tracks) {
-        final mine = _myTime.putIfAbsent(day, () => {});
-        tracks.forEach((id, n) {
-          if ((mine[id] ?? 0) < n) mine[id] = n;
-        });
-      });
-      m.timeTotals.forEach((id, n) {
-        if ((_myTimeTotals[id] ?? 0) < n) _myTimeTotals[id] = n;
-      });
+      // Прослушивания: у каждого устройства свои счётчики, итог — их сумма (см. ListenLedger)
+      final fresh = ((j['lv'] as num?)?.toInt() ?? 0) >= kListenVersion;
+      _ledger.merge(ListenCounts(m.plays, m.time, m.totals, m.timeTotals), fresh ? j['dv'] : null);
       _loadedMine = true;
       _refreshMe();
       return;

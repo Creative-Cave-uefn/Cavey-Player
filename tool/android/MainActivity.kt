@@ -8,12 +8,12 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import android.os.Environment
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
-import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
 import java.util.concurrent.Executors
 import java.util.Locale
 
@@ -133,10 +133,48 @@ class MainActivity : AudioServiceActivity() {
         if (fresh && widgetChannel != null) widgetChannel?.invokeMethod("action", a) else pendingWidgetAction = a
     }
 
+    // Экран 120 Гц: плееру хватает 60 — анимации интерфейса идут на 60 кадрах, а батарея и нагрев
+    // заметно меньше. В покое Flutter кадров не рисует вовсе (кроме медленного фона)
+    private fun capRefreshRate() {
+        if (Build.VERSION.SDK_INT < 23) return
+        try {
+            val d = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            d ?: return
+            val now = d.mode
+            val mode = d.supportedModes
+                .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+                .filter { it.refreshRate >= 59f }
+                .minByOrNull { it.refreshRate } ?: return
+            val attrs = window.attributes
+            attrs.preferredDisplayModeId = mode.modeId
+            attrs.preferredRefreshRate = mode.refreshRate
+            window.attributes = attrs
+        } catch (_: Exception) {}
+    }
+
+    private val ambient by lazy { CaveyAmbient(this) }
+
+    // Flutter рисует на прозрачной поверхности поверх окна, под ней виден нативный фон
+    override fun getTransparencyMode(): TransparencyMode = TransparencyMode.transparent
+
+    override fun onStart() {
+        super.onStart()
+        ambient.setShown(true)
+    }
+
+    override fun onStop() {
+        ambient.setShown(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         handleShare(intent, fresh = false)
         handleWidget(intent, fresh = false)
+        capRefreshRate()
+        // Живой фон — под прозрачным Flutter (см. CaveyAmbient)
+        val root = findViewById<android.widget.FrameLayout>(android.R.id.content)
+        root.addView(ambient, 0, android.widget.FrameLayout.LayoutParams(-1, -1))
         // Android 13+: без разрешения уведомление с кнопками плеера не покажется
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -160,6 +198,102 @@ class MainActivity : AudioServiceActivity() {
         return segments.size >= 2 && segments[0] in setOf("shorts", "live") && segments[1].isNotEmpty()
     }
 
+    /// Версия yt-dlp, вшитая в библиотеку, быстро устаревает: YouTube меняет защиту каждые несколько недель,
+    /// а библиотека обновляется редко и сама обновлять yt-dlp не умеет. Поэтому приложение скачивает
+    /// официальную сборку yt-dlp с GitHub (проверяя контрольную сумму из того же релиза) и подключает
+    /// её во встроенный Python вместо вшитой
+    private val ytDlpDir get() = File(filesDir, "yt-dlp")
+    private val ytDlpZip get() = File(ytDlpDir, "yt-dlp.zip")
+    @Volatile private var ytDlpActive: Long = 0L // lastModified подключённой сборки
+
+    private fun fetchText(url: String, limit: Int): ByteArray {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 20000
+        c.readTimeout = 60000
+        c.instanceFollowRedirects = true
+        try {
+            check(c.responseCode == 200) { "GitHub ответил ${c.responseCode}" }
+            val out = java.io.ByteArrayOutputStream()
+            c.inputStream.use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    check(out.size() <= limit) { "Слишком большой ответ" }
+                }
+            }
+            return out.toByteArray()
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /// Качает свежий yt-dlp, если своей копии нет, она старше [maxAgeMs] или [force]. true — копия обновилась
+    private fun refreshYtDlp(maxAgeMs: Long, force: Boolean): Boolean {
+        val zip = ytDlpZip
+        if (!force && zip.exists() && System.currentTimeMillis() - zip.lastModified() < maxAgeMs) return false
+        val base = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+        val sums = String(fetchText(base + "SHA2-256SUMS", 64 * 1024))
+        val want = sums.lineSequence().map { it.trim().split(Regex("\\s+")) }
+            .firstOrNull { it.size == 2 && it[1] == "yt-dlp" }?.get(0)?.lowercase(Locale.ROOT)
+            ?: throw IllegalStateException("В релизе yt-dlp нет контрольной суммы")
+        if (zip.exists() && sha256(zip.readBytes()) == want) {
+            zip.setLastModified(System.currentTimeMillis()) // та же версия: просто отмечаем проверку
+            return false
+        }
+        val bytes = fetchText(base + "yt-dlp", 64 * 1024 * 1024)
+        check(sha256(bytes) == want) { "Контрольная сумма yt-dlp не сошлась" }
+        ytDlpDir.mkdirs()
+        val tmp = File(ytDlpDir, "yt-dlp.zip.part")
+        tmp.writeBytes(bytes)
+        check(tmp.renameTo(zip) || (zip.delete() && tmp.renameTo(zip))) { "Не удалось сохранить yt-dlp" }
+        android.util.Log.i("CaveyYoutube", "скачан свежий yt-dlp, ${bytes.size} байт")
+        return true
+    }
+
+    /// Обработчик прогресса для yt-dlp: Python вызывает его методы напрямую
+    class YtProgress(private val cb: (Double, String) -> Unit) {
+        fun onProgress(percent: Double, line: String) = cb(percent, line)
+    }
+
+    /// Запуск yt-dlp своей обёрткой: библиотечная передаёт ему только часть параметров (например, не
+    /// умеет --js-runtimes). Аргументы — как в командной строке; ошибка yt-dlp приходит исключением
+    private fun runYtDlp(args: List<String>, progress: (Double, String) -> Unit) {
+        val py = com.chaquo.python.Python.getInstance()
+        val scope = py.getBuiltins().callAttr("dict")
+        py.getBuiltins().callAttr("exec", YT_RUNNER, scope)
+        val code = scope.callAttr("get", "run").call(args.toTypedArray(), YtProgress(progress)).toInt()
+        check(code == 0) { "yt-dlp завершился с кодом $code" }
+    }
+
+    private fun sha256(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b)
+        .joinToString("") { "%02x".format(it) }
+
+    /// Подключает скачанный yt-dlp во встроенный Python: ставит его первым в sys.path и выгружает уже
+    /// загруженные модули yt_dlp и обёртку библиотеки, чтобы следующий запуск импортировал их заново
+    private fun activateYtDlp() {
+        val zip = ytDlpZip
+        if (!zip.exists() || zip.lastModified() == ytDlpActive) return
+        val py = com.chaquo.python.Python.getInstance()
+        val sys = py.getModule("sys")
+        val path = sys["path"]!!
+        val p = zip.absolutePath
+        while (path.callAttr("__contains__", p).toBoolean()) path.callAttr("remove", p)
+        path.callAttr("insert", 0, p)
+        py.getModule("importlib").callAttr("invalidate_caches")
+        val modules = sys["modules"]!!
+        val names = py.getBuiltins().callAttr("list", modules.callAttr("keys")).asList()
+        for (n in names) {
+            val name = n.toString()
+            if (name == "yt_dlp" || name.startsWith("yt_dlp.") || name == "ytdlp_runner") modules.callAttr("pop", name, null)
+        }
+        // В zip-сборке есть и сам yt_dlp, и его zipimport-путь: проверяем, что подхватилась именно она
+        val version = py.getModule("yt_dlp.version")["__version__"].toString()
+        ytDlpActive = zip.lastModified()
+        android.util.Log.i("CaveyYoutube", "yt-dlp $version")
+    }
+
     private fun startYoutubeDownload(url: String, channel: MethodChannel, result: MethodChannel.Result) {
         if (!validYoutubeUrl(url)) {
             result.error("invalid_url", "Нужна HTTPS-ссылка на одно видео YouTube", null)
@@ -171,31 +305,61 @@ class MainActivity : AudioServiceActivity() {
         }
         youtubeBusy = true
         youtubeExecutor.execute {
+            var taskDir: File? = null
             try {
                 YtDlp.init(applicationContext)
                 val music = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir, "YouTube")
                 check(music.exists() || music.mkdirs()) { "Не удалось открыть папку Music/YouTube" }
                 // Keep song names clean: isolate each download in its own directory.
-                val taskDir = File(music, "download_${System.currentTimeMillis()}")
-                check(taskDir.mkdirs()) { "Не удалось создать папку загрузки" }
-                val template = File(taskDir, "%(title).100B.%(ext)s").absolutePath
-                val request = YtDlpRequest(url).setOutputTemplate(template)
-                    .addOption("--no-playlist")
-                    .addOption("--no-mtime")
-                    .addOption("--max-filesize", "250M")
-                    // The app's Drive library already recognizes M4A.
-                    // Do not mislabel WebM/Opus bytes as M4A.
-                    .addOption("-f", "bestaudio[ext=m4a]/best[ext=m4a]")
-                val response = YtDlp.execute(request) { percent, _, line ->
-                    runOnUiThread {
-                        channel.invokeMethod("progress", mapOf(
-                            "percent" to percent.toDouble(),
-                            "message" to if (line.length > 180) line.take(180) else line
-                        ))
+                val dir = File(music, "download_${System.currentTimeMillis()}")
+                check(dir.mkdirs()) { "Не удалось создать папку загрузки" }
+                taskDir = dir
+                val template = File(dir, "%(title).100B.%(ext)s").absolutePath
+                fun progress(percent: Double, message: String) = runOnUiThread {
+                    channel.invokeMethod("progress", mapOf(
+                        "percent" to percent,
+                        "message" to if (message.length > 180) message.take(180) else message
+                    ))
+                }
+                // Свежий yt-dlp раз в сутки; не вышло (нет сети до GitHub) — работаем с тем, что есть
+                try { refreshYtDlp(24L * 3600 * 1000, false) } catch (e: Exception) {
+                    android.util.Log.w("CaveyYoutube", "yt-dlp не обновился: ${e.message}")
+                }
+                activateYtDlp()
+                // YouTube отказал (HTTP 403) — значит, yt-dlp опять устарел: проверяем новый релиз и пробуем ещё раз
+                var retried = false
+                while (true) {
+                    val args = mutableListOf(
+                        "--no-playlist", "--no-mtime", "--max-filesize", "250M", "--newline",
+                        // The app's Drive library already recognizes M4A.
+                        // Do not mislabel WebM/Opus bytes as M4A.
+                        "-f", "bestaudio[ext=m4a]/best[ext=m4a]",
+                        "-o", template,
+                    )
+                    // JS-движок для задач YouTube (без него — 403): QuickJS лежит среди нативных библиотек
+                    val qjs = File(applicationInfo.nativeLibraryDir, "libqjs.so")
+                    if (qjs.canExecute()) args += listOf("--js-runtimes", "quickjs:${qjs.absolutePath}")
+                    else android.util.Log.w("CaveyYoutube", "QuickJS нет в сборке — YouTube может отказать")
+                    args += url
+                    try {
+                        runYtDlp(args) { percent, line -> progress(percent, line) }
+                        break
+                    } catch (error: Exception) {
+                        val refused = (error.message ?: "").let { it.contains("403") || it.contains("Forbidden") }
+                        if (!refused || retried) throw error
+                        retried = true
+                        progress(0.0, "YouTube отказал — проверяю обновление загрузчика…")
+                        val updated = try { refreshYtDlp(0, true) } catch (e: Exception) {
+                            android.util.Log.w("CaveyYoutube", "yt-dlp не обновился: ${e.message}")
+                            false
+                        }
+                        if (!updated) throw error
+                        activateYtDlp()
+                        dir.listFiles()?.forEach { it.delete() }
+                        progress(0.0, "Пробую ещё раз…")
                     }
                 }
-                check(response.isSuccess) { "yt-dlp завершился с кодом ${response.exitCode}" }
-                val file = taskDir.listFiles()
+                val file = dir.listFiles()
                     ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) == "m4a" && it.length() > 0L }
                     ?.maxByOrNull { it.lastModified() }
                     ?: throw IllegalStateException("Загрузчик не создал M4A файл")
@@ -203,6 +367,7 @@ class MainActivity : AudioServiceActivity() {
                     result.success(mapOf("path" to file.absolutePath, "size" to file.length()))
                 }
             } catch (error: Exception) {
+                taskDir?.deleteRecursively() // недокачанное не оставляем
                 runOnUiThread {
                     result.error("download_failed", error.message ?: "Не удалось скачать аудио", null)
                 }
@@ -217,6 +382,23 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         authChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cavey/auth")
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        CaveyNet.attach(MethodChannel(messenger, "cavey/net"))
+        CaveyAudio.attach(this, messenger)
+        MethodChannel(messenger, "cavey/ambient").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "show" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    ambient.show(call.argument<String>("key"), call.argument<List<ByteArray>>("images"))
+                    result.success(true)
+                }
+                "playing" -> {
+                    ambient.setPlaying(call.arguments as? Boolean ?: false)
+                    result.success(true)
+                }
+                "ping" -> result.success(true)
+                else -> result.notImplemented()
+            }
+        }
         filesChannel = MethodChannel(messenger, "cavey/files").also { ch ->
             ch.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -329,5 +511,24 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    companion object {
+        private const val YT_RUNNER = """
+import yt_dlp
+
+def run(argv, cb):
+    _, _, urls, opts = yt_dlp.parse_options(list(argv))
+    def hook(d):
+        if d.get('status') != 'downloading':
+            return
+        total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
+        done = d.get('downloaded_bytes') or 0
+        pct = done * 100.0 / total if total else 0.0
+        cb.onProgress(float(pct), '[download] %.1f%%' % pct)
+    opts['progress_hooks'] = [hook]
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.download(urls)
+"""
     }
 }

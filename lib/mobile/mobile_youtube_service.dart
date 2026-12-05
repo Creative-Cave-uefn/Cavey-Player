@@ -93,8 +93,20 @@ class MobileYoutubeService extends ChangeNotifier {
           file,
           sourceId: uploadFolderId,
           folderId: uploadFolderId,
+          uploadSource: 'youtube',
         );
-        status = 'Сохранено на телефоне и в общей библиотеке';
+        // Трек уже на Диске: копия на телефоне не нужна (каждая загрузка лежит в своей папке download_…).
+        // Если загрузку отложили (UploadDeferred), сюда не доходим — файл ждёт очереди
+        try {
+          final dir = file.parent;
+          if (dir.path.split(Platform.pathSeparator).last.startsWith('download_')) {
+            await dir.delete(recursive: true);
+          } else {
+            await file.delete();
+          }
+          lastFile = null;
+        } catch (_) {}
+        status = 'Сохранено в общей библиотеке';
       }
     } on PlatformException catch (e) {
       error = e.message ?? e.code;

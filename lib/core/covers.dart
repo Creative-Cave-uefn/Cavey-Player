@@ -473,9 +473,11 @@ class CoverService extends ChangeNotifier {
       // (строку прокрутили обратно и она подхватила эту же загрузку) — грузим сразу, а не отдаём пустоту
       if ((_interest[key] ?? 0) > 0) return _resolve(key, mk, bucket, fetch, gate);
       return null;
-    } catch (_) {
+    } catch (e) {
       // Нет сети или доступа: неудачу не запоминаем насовсем, пробуем снова через 5, 15, 60 секунд
       final n = (_failures[key] ?? 0) + 1;
+      // Первая неудача по картинке — в журнал: раньше пустые обложки не оставляли никакого следа
+      if (n == 1) AppLog.warn('Обложка $key (размер $bucket) не получилась', e);
       _failures[key] = n;
       final wait = Duration(seconds: n == 1 ? 5 : (n == 2 ? 15 : 60));
       _retryAt[key] = DateTime.now().add(wait);
