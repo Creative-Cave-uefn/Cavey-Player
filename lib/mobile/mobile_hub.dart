@@ -16,7 +16,8 @@ import 'mobile_youtube_service.dart';
 
 // Главная и Медиатека в духе Apple Music: быстрые плитки, полки, список разделов, шторка «Добавить музыку»
 
-void openPage(BuildContext context, Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+/// Страница раскрывается из плитки, которой коснулись (если коснулись), иначе обычный переход
+void openPage(BuildContext context, Widget page) => Navigator.of(context).push(zoomableRoute<void>(page));
 
 void openTracksPage(BuildContext context, MobileServices s, String title, List<Track> tracks, {Track? cover}) =>
     openPage(context, CollectionPage(services: s, title: title, tracks: tracks, cover: cover));
@@ -78,7 +79,9 @@ class HubHeader extends StatelessWidget {
         Semantics(
           button: true,
           label: 'Профиль и настройки',
-          child: GestureDetector(
+          child: Builder(
+            builder: (avatarCtx) => GestureDetector(
+            onTapDown: (_) => markZoom(avatarCtx, radius: 20),
             onTap: onProfile,
             child: Badge(
               isLabelVisible: services.updater.available != null,
@@ -91,6 +94,7 @@ class HubHeader extends StatelessWidget {
                 child: ClipOval(child: me.isEmpty ? const Icon(Icons.person_rounded, color: C.muted) : MobileAvatar(services: services, email: me, size: 36)),
               ),
             ),
+          ),
           ),
         ),
       ]),
@@ -114,6 +118,7 @@ class HeaderButton extends StatelessWidget {
           shape: const CircleBorder(),
           child: InkWell(
             customBorder: const CircleBorder(),
+            onTapDown: (_) => markZoom(context, radius: 22),
             onTap: () {
               HapticFeedback.selectionClick();
               onTap();
@@ -159,6 +164,7 @@ class ShelfAlbum extends StatelessWidget {
         width: size,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
+          onTapDown: (_) => markZoom(context),
           onTap: () => openTracksPage(context, services, album.title, album.tracks, cover: album.coverTrack),
           onLongPress: () {
             HapticFeedback.mediumImpact();
@@ -199,6 +205,7 @@ class QuickTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          onTapDown: (_) => markZoom(context, radius: 10),
           onTap: onTap,
           onLongPress: onLongPress,
           child: SizedBox(
@@ -291,10 +298,9 @@ class HomeTab extends StatelessWidget {
       ));
     }
 
-    return RefreshIndicator(
-      color: C.accent,
+    return CaveyRefresh(
       onRefresh: onRefresh,
-      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 24), children: [
         HubHeader(services: s, title: _greeting(), onProfile: onProfile),
         if (s.updater.available != null) UpdateBanner(updater: s.updater, onToast: onToast),
         HandoffCard(services: s),
@@ -412,14 +418,14 @@ class LibraryHub extends StatelessWidget {
             ]),
           ),
         );
-    return RefreshIndicator(
-      color: C.accent,
+    return CaveyRefresh(
       onRefresh: onRefresh,
-      child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 24), children: [
         HubHeader(services: s, title: 'Медиатека', onProfile: onProfile, actions: [
           HeaderButton(icon: Icons.add_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
         ]),
         const SizedBox(height: 6),
+        if (lib.allTracks.isEmpty) _EmptyLibrary(services: s),
         row(Icons.queue_music_rounded, 'Плейлисты', '${lib.visiblePlaylists.length}', PlaylistsPage(services: s)),
         row(Icons.mic_external_on_rounded, 'Исполнители', '${lib.artists.length}', ArtistsPage(services: s)),
         row(Icons.album_rounded, 'Альбомы', '${lib.albums.length}', AlbumsPage(services: s)),
@@ -728,15 +734,8 @@ class DownloadedPage extends StatelessWidget {
 /// Шторка «Добавить музыку»: файлы с телефона на Диск и скачивание по ссылке.
 /// [link] и [files] приходят из «Поделиться» в другом приложении
 Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: const Color(0xFF1B1E31),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      clipBehavior: Clip.antiAlias,
-      builder: (_) => AddMusicSheet(services: s, link: link, files: files),
-    );
+    // Лист растёт из жёлтого плюса; из «Поделиться» (кнопки не было) — выезжает снизу
+    Navigator.of(context).push(zoomableRoute<void>(AddMusicSheet(services: s, link: link, files: files), sheet: true));
 
 class AddMusicSheet extends StatefulWidget {
   const AddMusicSheet({super.key, required this.services, this.link, this.files});
@@ -971,4 +970,36 @@ bool fileExists(String p) {
   } catch (_) {
     return false;
   }
+}
+
+
+/// Пустая Медиатека: что здесь будет и как это сделать — одна главная кнопка и Волна друзей
+class _EmptyLibrary extends StatelessWidget {
+  const _EmptyLibrary({required this.services});
+  final MobileServices services;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+        decoration: BoxDecoration(color: const Color(0xFF1C1C1E), borderRadius: BorderRadius.circular(20)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Здесь будет твоя музыка', style: display(22, weight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          const Text('Загрузи треки с телефона или вставь ссылку. Всё, что загружено с компьютера под этим аккаунтом, появится само.',
+              style: TextStyle(fontSize: 15, height: 1.45, color: Color(0xBFEBEBF5))),
+          const SizedBox(height: 16),
+          Builder(
+            builder: (b) => FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: C.accent, foregroundColor: C.accentInk, minimumSize: const Size.fromHeight(48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              onPressed: () {
+                markZoom(b, radius: 12);
+                showAddMusic(context, services);
+              },
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Добавить музыку', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ]),
+      );
 }

@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../config.dart';
@@ -25,6 +26,7 @@ import 'mobile_system.dart';
 import 'mobile_updater.dart';
 import 'mobile_youtube_page.dart';
 
+part 'mobile_motion.dart';
 part 'mobile_player.dart';
 
 /// Android-версия в том же «стеклянном» стиле, что и Windows: тёмная основа, под всем —
@@ -261,10 +263,10 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   /// Смена вкладки: прошлая гаснет и уходит в сторону, новая проявляется с другой стороны
   int? prevTab;
   int tabDir = 1;
-  late final AnimationController tabT = AnimationController.unbounded(vsync: this, value: 1)..addListener(() => setState(() {}));
+  late final AnimationController tabT = AnimationController.unbounded(vsync: this, value: 1);
 
   /// Подсветка на нижней панели едет к вкладке пружиной (значение — позиция на панели)
-  late final AnimationController pill = AnimationController.unbounded(vsync: this)..addListener(() => setState(() {}));
+  late final AnimationController pill = AnimationController.unbounded(vsync: this);
   bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   /// Нижняя панель свёрнута: при прокрутке вниз остаются кнопка активной вкладки, плеер и поиск
@@ -364,8 +366,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   void openHotbar() => Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => HotbarSettingsPage(services: s, current: hotbar, onChanged: saveHotbar)));
 
-  void openProfile() => Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => SubPage(services: s, title: 'Профиль и настройки', child: Builder(builder: (_) => more()))));
+  // Профиль раскрывается из аватара, страницы альбомов — из плиток (см. markZoom)
+  void openProfile() => Navigator.of(context).push(zoomableRoute<void>(
+      SubPage(services: s, title: 'Профиль и настройки', child: Builder(builder: (_) => more()))));
 
   MobileServices get s => widget.services;
 
@@ -385,7 +388,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   Future<void> play(List<Track> tracks, int index) => playTracks(context, s, tracks, index);
 
   void openTracks(String title, List<Track> tracks, {Track? cover}) => Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => CollectionPage(services: s, title: title, tracks: tracks, cover: cover)));
+      .push(zoomableRoute<void>(CollectionPage(services: s, title: title, tracks: tracks, cover: cover)));
 
   Widget tabPage(int i) {
     if (!visited.contains(i)) return const SizedBox.shrink();
@@ -442,20 +445,29 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   /// Вкладка в стопке: видна только текущая и, пока идёт смена, прошлая
   Widget tabLayer(int i) {
     if (!visited.contains(i)) return const SizedBox.shrink();
-    final tp = tabT.value.clamp(0.0, 1.0);
-    final on = i == tab;
-    final was = i == prevTab && tp < 1;
-    final double opacity = on ? ((tp - 0.15) / 0.85).clamp(0.0, 1.0) : (was ? (1 - tp * 2.5).clamp(0.0, 1.0) : 0.0);
-    final double dx = on ? tabDir * 18 * (1 - tp) : (was ? -tabDir * 18 * tp : 0.0);
-    return Offstage(
-      offstage: !(on || was),
-      child: TickerMode(
-        enabled: on || was,
-        child: IgnorePointer(
-          ignoring: !on,
-          child: Opacity(opacity: opacity, child: Transform.translate(offset: Offset(dx, 0), child: tabPage(i))),
-        ),
-      ),
+    // Страница строится один раз; на каждом кадре смены меняются только прозрачность и сдвиг,
+    // а нарисованная картинка страницы берётся готовой (RepaintBoundary)
+    final page = RepaintBoundary(child: tabPage(i));
+    return AnimatedBuilder(
+      animation: tabT,
+      child: page,
+      builder: (_, child) {
+        final tp = tabT.value.clamp(0.0, 1.0);
+        final on = i == tab;
+        final was = i == prevTab && tp < 1;
+        final double opacity = on ? ((tp - 0.15) / 0.85).clamp(0.0, 1.0) : (was ? (1 - tp * 2.5).clamp(0.0, 1.0) : 0.0);
+        final double dx = on ? tabDir * 18 * (1 - tp) : (was ? -tabDir * 18 * tp : 0.0);
+        return Offstage(
+          offstage: !(on || was),
+          child: TickerMode(
+            enabled: on || was,
+            child: IgnorePointer(
+              ignoring: !on,
+              child: Opacity(opacity: opacity, child: Transform.translate(offset: Offset(dx, 0), child: child)),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -574,19 +586,20 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
                   child: LayoutBuilder(builder: (context, c) {
                     final cell = c.maxWidth / math.max(1, hotbar.length);
                     final at = hotbar.indexOf(tab);
-                    // На ходу подсветка чуть растягивается: чем быстрее едет, тем шире
-                    final stretch = math.min(22.0, pill.velocity.abs() * 5);
                     return Stack(children: [
-                      Positioned(
-                        left: pill.value * cell - stretch / 2,
-                        top: 0,
-                        bottom: 0,
-                        width: cell + stretch,
+                      // Перерисовывается только подсветка, а не вся панель и не страницы
+                      AnimatedBuilder(
+                        animation: pill,
                         child: AnimatedOpacity(
                           opacity: at >= 0 ? 1 : 0,
                           duration: const Duration(milliseconds: 160),
                           child: const DecoratedBox(decoration: BoxDecoration(color: Color(0x2EFFFFFF), borderRadius: BorderRadius.all(Radius.circular(27)))),
                         ),
+                        builder: (_, child) {
+                          // На ходу подсветка чуть растягивается: чем быстрее едет, тем шире
+                          final stretch = math.min(22.0, pill.velocity.abs() * 5);
+                          return Positioned(left: pill.value * cell - stretch / 2, top: 0, bottom: 0, width: cell + stretch, child: child!);
+                        },
                       ),
                       Row(children: [for (final i in hotbar) navItem(i)]),
                     ]);
@@ -812,7 +825,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     if (name != null && name.isNotEmpty) s.library.createPlaylist(name);
   }
 
-  void openPage(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  void openPage(Widget page) => Navigator.of(context).push(zoomableRoute<void>(page));
 
   Widget more() {
     final unread = s.social.notices.length;
@@ -1312,6 +1325,7 @@ class AlbumCard extends StatelessWidget {
           width: width,
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
+            onTapDown: (_) => markZoom(context, radius: 14),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),

@@ -117,7 +117,8 @@ class _PlayerHostState extends State<PlayerHost> {
         // Экран под плеером. Дерево не меняется, пока плеер закрыт, иначе страницы пересоздались бы
         ValueListenableBuilder<double>(
           valueListenable: playerReveal,
-          child: widget.child,
+          // Экран под плеером рисуется один раз и дальше только уменьшается как картинка
+          child: RepaintBoundary(child: widget.child),
           builder: (context, q0, child) {
             final q = q0.clamp(0.0, 1.0);
             final double r = 22.0 * math.min(1.0, q * 4);
@@ -210,9 +211,9 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   @override
   void initState() {
     super.initState();
-    for (final c in [p, off, ly, art, swipe]) {
-      c.addListener(_tick);
-    }
+    // На кадре анимации ничего не перестраивается целиком: AnimatedBuilder в build двигает готовые куски
+    p.addListener(_tick);
+    off.addListener(_tick);
     s.player.addListener(_playerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) springTo(p, 1, response: 0.34, reduce: reduce);
@@ -230,10 +231,17 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   }
 
   bool _wasPlaying = true;
+  String? _shownId;
   void _playerChanged() {
     if (s.player.current == null) {
       collapse();
       return;
+    }
+    // Трек или пауза сменились — перестраиваемся один раз (обложка, кнопка)
+    final id = '${s.player.current?.id}|${s.player.playing}';
+    if (id != _shownId) {
+      _shownId = id;
+      if (mounted) setState(() {});
     }
     final now = s.player.playing;
     if (now != _wasPlaying) {
@@ -247,7 +255,6 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   void _tick() {
     final q = p.value.clamp(0.0, 1.0) * math.max(0.0, 1 - off.value / _h);
     playerReveal.value = q;
-    setState(() {});
     if (closing && p.value <= 0.002 && !p.isAnimating) _finish();
   }
 
@@ -394,13 +401,39 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     double L(double a, double b, double k) => a + (b - a) * k;
     Rect lr(Rect a, Rect b, double k) => Rect.lerp(a, b, k)!;
 
+    // Тяжёлое строится один раз (на смену трека, паузы, режима), а на кадрах анимации только двигается.
+    // RepaintBoundary: нарисованная картинка берётся готовой, а не рисуется заново
+    final compact = MiniBarSpot.compact;
+    final stripW = compact ? 88.0 : 108.0;
+    final wide = playerCoverMode.value == 'full';
+    final controlsBottom = bottom + 18;
+    final bgLayer = RepaintBoundary(child: Backdrop(services: s, overlay: true, child: const SizedBox.expand()));
+    final coverImg = RepaintBoundary(
+      child: SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: TrackCover(services: s, track: t, size: w, radius: 0, fullscreen: true),
+        ),
+      ),
+    );
+    final barLayer = RepaintBoundary(child: _barContent(t, compact, stripW));
+    final regularLayer = RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: Listenable.merge([ly, s.library, s.wave]),
+        builder: (_, __) => _regular(t, w, h, top, bottom, controlsBottom, ly.value.clamp(0.0, 1.0), wide),
+      ),
+    );
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([p, off, ly, art, swipe]),
+      builder: (context, _) {
+
     final pv = p.value, pc = pv.clamp(0.0, 1.0);
     final o = off.value;
     final lv = ly.value.clamp(0.0, 1.0);
     final full = pv >= 0.999 && o.abs() < 0.5;
-    final compact = MiniBarSpot.compact;
     final bar = MiniBarSpot.rect ?? Rect.fromLTWH(12, h - bottom - 160, w - 24, 60);
-    final stripW = compact ? 88.0 : 108.0;
 
     // Контейнер: бар ↔ весь экран
     final box = lr(bar, Offset.zero & size, pv).translate(0, o * pc);
@@ -408,8 +441,6 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
 
     // Нижний блок управления: высота нужна, чтобы обложка в квадрате не налезала на него
     const controlsH = 252.0;
-    final controlsBottom = bottom + 18;
-    final wide = playerCoverMode.value == 'full';
     final sqSide = math.max(160.0, math.min(w - 48, h - top - 64 - controlsH - controlsBottom - 16));
     final Rect sq = wide ? Rect.fromLTWH(0, 0, w, math.min(w * 1.3, h * 0.62)) : Rect.fromLTWH((w - sqSide) / 2, top + 52, sqSide, sqSide);
     final small = Rect.fromLTWH(24, top + 30, 56, 56);
@@ -437,21 +468,19 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
             child: ClipRRect(
               borderRadius: BorderRadius.circular(radius),
               child: Stack(clipBehavior: Clip.none, children: [
-                // Стекло бара, под ним проявляется фон плеера
-                const Positioned.fill(child: ColoredBox(color: Color(0xF01E1E20))),
+                // Фон плеера стоит на месте экрана, поверх — стекло бара, которое тает по мере раскрытия
+                // (прозрачность цвета, а не слой Opacity: так не нужно перерисовывать фон)
                 Positioned.fill(
-                  child: Opacity(
-                    opacity: pc,
-                    child: OverflowBox(
-                      alignment: Alignment.topLeft,
-                      minWidth: w,
-                      maxWidth: w,
-                      minHeight: h,
-                      maxHeight: h,
-                      child: Transform.translate(offset: Offset(-box.left, -(box.top - o * pc)), child: Backdrop(services: s, overlay: true, child: const SizedBox.expand())),
-                    ),
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: w,
+                    maxWidth: w,
+                    minHeight: h,
+                    maxHeight: h,
+                    child: Transform.translate(offset: Offset(-box.left, -(box.top - o * pc)), child: bgLayer),
                   ),
                 ),
+                if (pc < 1) Positioned.fill(child: ColoredBox(color: Color.fromRGBO(30, 30, 32, 0.94 * (1 - pc)))),
                 // Содержимое бара: гаснет, как только бар начинает расти
                 if (compactO > 0)
                   Positioned(
@@ -459,7 +488,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                     top: 0,
                     width: bar.width,
                     height: bar.height,
-                    child: IgnorePointer(child: Opacity(opacity: compactO, child: _barContent(t, compact, stripW))),
+                    child: IgnorePointer(child: Opacity(opacity: compactO, child: barLayer)),
                   ),
                 // Содержимое плеера во весь экран
                 if (regO > 0)
@@ -470,7 +499,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                     height: h,
                     child: IgnorePointer(
                       ignoring: pv < 0.9 || closing,
-                      child: Opacity(opacity: regO, child: _regular(t, w, h, top, bottom, controlsBottom, pc, lv, wide)),
+                      child: Opacity(opacity: regO, child: Transform.translate(offset: Offset(0, (1 - pc) * 60), child: regularLayer)),
                     ),
                   ),
               ]),
@@ -504,7 +533,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                             ? null
                             : [BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.35 * pc), blurRadius: 40 * (artScale - 0.6), offset: Offset(0, 12 * artScale))],
                       ),
-                      child: _fadedArt(t, artRect.size, rl, rr, hFade, vFade, w),
+                      child: _fadedArt(coverImg, artRect.size, rl, rr, hFade, vFade),
                     ),
                   ),
                 ),
@@ -536,21 +565,16 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
             ),
           ),
       ]);
+      },
+    );
   }
 
   /// Обложка с растворением: вправо (полоса в баре) и вниз (полотно во всю ширину)
-  Widget _fadedArt(Track t, Size sz, double rl, double rr, double hFade, double vFade, double screenW) {
+  Widget _fadedArt(Widget cover, Size sz, double rl, double rr, double hFade, double vFade) {
     final side = math.max(sz.width, sz.height);
     Widget img = ClipRRect(
       borderRadius: BorderRadius.horizontal(left: Radius.circular(rl), right: Radius.circular(rr)),
-      child: SizedBox.expand(
-        child: FittedBox(
-          fit: BoxFit.cover,
-          clipBehavior: Clip.hardEdge,
-          // Размер постоянный, чтобы картинка не грузилась заново на каждом кадре
-          child: TrackCover(services: s, track: t, size: screenW, radius: 0, fullscreen: true),
-        ),
-      ),
+      child: cover,
     );
     if (side <= 0) return const SizedBox.shrink();
     if (hFade < 0.999) {
@@ -600,7 +624,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   }
 
   /// Плеер во весь экран: шапка режима текста, текст или очередь, блок управления внизу
-  Widget _regular(Track t, double w, double h, double top, double bottom, double controlsBottom, double pc, double lv, bool wide) {
+  Widget _regular(Track t, double w, double h, double top, double bottom, double controlsBottom, double lv, bool wide) {
     final pl = s.player;
     final liked = s.library.isLiked(t.id);
     final likeBtn = _PressCircle(
@@ -670,9 +694,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
         left: 24,
         right: 24,
         bottom: controlsBottom,
-        child: Transform.translate(
-          offset: Offset(0, (1 - pc) * 90),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
             // Название и звезда: в режиме текста уезжают в шапку
             ClipRect(
               child: Align(
@@ -755,7 +777,6 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
               ),
             ]),
           ]),
-        ),
       ),
     ]);
   }

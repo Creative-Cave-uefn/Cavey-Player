@@ -603,6 +603,7 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
         width: 140,
         child: InkWell(
+          onTapDown: (_) => markZoom(context, radius: round ? 60 : 12),
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
