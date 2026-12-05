@@ -21,10 +21,13 @@ class ZoomSource {
 }
 
 /// Запомнить элемент как точку, из которой откроется страница
-void markZoom(BuildContext context, {double radius = 12}) {
+/// [cover] — квадрат обложки внутри элемента (отступ и сторона): страница раскрывается из обложки,
+/// а не из всей плитки с подписью, и при закрытии садится ровно на неё
+void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.zero, double? cover}) {
   final box = context.findRenderObject();
   if (box is! RenderBox || !box.attached || !box.hasSize) return;
-  ZoomSource.rect = box.localToGlobal(Offset.zero) & box.size;
+  final at = box.localToGlobal(inset);
+  ZoomSource.rect = cover == null ? box.localToGlobal(Offset.zero) & box.size : Rect.fromLTWH(at.dx, at.dy, cover, cover);
   ZoomSource.radius = radius;
   ZoomSource.at = DateTime.now();
 }
@@ -62,10 +65,10 @@ class ZoomPageRoute<T> extends PageRoute<T> {
   bool get maintainState => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 440);
+  Duration get transitionDuration => const Duration(milliseconds: 520);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 380);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 400);
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
@@ -85,26 +88,38 @@ class ZoomPageRoute<T> extends PageRoute<T> {
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduce) return PlayerReveal(child: FadeTransition(opacity: animation, child: child));
+    // Под страницей своя подложка: нижняя страница не просвечивает и не мигает под этой.
+    // Дерево одинаковое и во время перехода, и после: иначе в конце перехода страница пересоздавалась бы
+    // (заново грузились аватары, фон не перекрашивался, экран мигал)
+    final page = Stack(fit: StackFit.expand, children: [
+      if (!sheet) const AmbientHole(),
+      RepaintBoundary(child: child),
+    ]);
+    if (reduce) return PlayerReveal(child: FadeTransition(opacity: animation, child: page));
     return PlayerReveal(child: AnimatedBuilder(
       animation: animation,
-      child: child,
-      builder: (context, child) {
+      child: page,
+      builder: (context, page) {
         final size = MediaQuery.sizeOf(context);
-        final forward = animation.status == AnimationStatus.forward || animation.status == AnimationStatus.completed;
-        final t = (forward ? const Cubic(0.32, 0.72, 0, 1) : const Cubic(0.3, 0, 0.1, 1)).transform(animation.value);
-        if (t >= 0.999) return child!;
+        const ease = Cubic(0.32, 0.72, 0, 1);
+        final v = animation.value;
+        // Открытие: быстро трогается и долго мягко доезжает. Закрытие: то же в обратную сторону —
+        // сразу уходит быстро и мягко садится в плитку (а не медленно трогается, как было)
+        final closingNow = animation.status == AnimationStatus.reverse;
+        final t = closingNow ? 1 - ease.transform(1 - v) : ease.transform(v);
+        final done = t >= 0.999;
         final top = sheet ? MediaQuery.paddingOf(context).top + 10 : 0.0;
         final target = Rect.fromLTWH(0, top, size.width, size.height - top);
         final from = source ?? Rect.fromLTWH(0, size.height, size.width, size.height - top);
-        final r = Rect.lerp(from, target, t)!;
-        final s = r.width / size.width;
-        final rad = ui.lerpDouble(source == null ? 22 : radius, sheet ? 22 : 0, t)!;
+        final r = done ? target : Rect.lerp(from, target, t)!;
+        final s = done ? 1.0 : r.width / size.width;
+        final rad = done ? (sheet ? 22.0 : 0.0) : ui.lerpDouble(source == null ? 22 : radius, sheet ? 22 : 0, t)!;
         return Stack(children: [
           Positioned.fromRect(
             rect: r,
             child: ClipRRect(
               borderRadius: sheet ? BorderRadius.vertical(top: Radius.circular(rad)) : BorderRadius.circular(rad),
+              clipBehavior: done && !sheet ? Clip.none : Clip.antiAlias,
               child: OverflowBox(
                 alignment: Alignment.topLeft,
                 minWidth: size.width,
@@ -114,14 +129,7 @@ class ZoomPageRoute<T> extends PageRoute<T> {
                 child: Transform.scale(
                   scale: s,
                   alignment: Alignment.topLeft,
-                  child: Transform.translate(
-                    offset: Offset(0, -top),
-                    // Под страницей своя подложка: нижняя страница не просвечивает и не накладывается на эту
-                    child: Stack(fit: StackFit.expand, children: [
-                      if (!sheet) const AmbientHole(),
-                      RepaintBoundary(child: child),
-                    ]),
-                  ),
+                  child: Transform.translate(offset: Offset(0, -top), child: page),
                 ),
               ),
             ),

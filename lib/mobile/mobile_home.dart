@@ -1369,7 +1369,7 @@ class AlbumCard extends StatelessWidget {
           width: width,
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTapDown: (_) => markZoom(context, radius: 14),
+            onTapDown: (_) => markZoom(context, radius: 14, inset: const Offset(5, 4), cover: (width ?? (context.size?.width ?? 150)) - 10),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),

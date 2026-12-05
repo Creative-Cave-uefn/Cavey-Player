@@ -164,7 +164,7 @@ class ShelfAlbum extends StatelessWidget {
         width: size,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTapDown: (_) => markZoom(context),
+          onTapDown: (_) => markZoom(context, cover: size),
           onTap: () => openTracksPage(context, services, album.title, album.tracks, cover: album.coverTrack),
           onLongPress: () {
             HapticFeedback.mediumImpact();
@@ -206,7 +206,7 @@ class QuickTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTapDown: (_) => markZoom(context, radius: 10),
+          onTapDown: (_) => markZoom(context, radius: 10, cover: 56),
           onTap: onTap,
           onLongPress: onLongPress,
           child: SizedBox(

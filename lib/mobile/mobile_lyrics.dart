@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../core/lyrics.dart';
+import '../core/smooth_position.dart';
 import '../core/models.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
@@ -172,7 +173,8 @@ class _LyricsViewState extends State<LyricsView> {
                   index: i,
                   synced: ly.synced,
                   current: current,
-                  position: widget.services.player.position,
+                  // Позиция досчитывается по часам между сообщениями движка: слова заливаются плавно, без шагов
+                  position: SmoothPosition.of(widget.services.player),
                   onTap: ly.synced && ly.lines[i].at != null ? () => widget.services.player.seek(ly.lines[i].at!) : null,
                 ),
                 ),
@@ -204,7 +206,7 @@ class _Line extends StatelessWidget {
   final int index;
   final bool synced;
   final ValueNotifier<int> current;
-  final ValueNotifier<Duration> position;
+  final ValueListenable<Duration> position;
   final VoidCallback? onTap;
 
   @override
@@ -238,10 +240,17 @@ class _Line extends StatelessWidget {
           // поэтому только у трёх строк по обе стороны от текущей; дальше строки просто бледнее.
           // Выключенные в Android анимации — без размытия
           final calm = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-          if (synced && dist > 0 && dist <= 3 && !calm) {
-            final sigma = const [0.0, 1.2, 2.0, 3.0][dist];
-            text = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal), child: text);
-          }
+          final sigma = (!synced || calm || dist == 0 || dist > 3) ? 0.0 : const [0.0, 1.2, 2.0, 3.0][dist];
+          // Размытие меняется плавно, вместе с цветом строки, а не скачком при смене строки
+          final plain = text;
+          text = TweenAnimationBuilder<double>(
+            tween: Tween(end: sigma),
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOut,
+            child: plain,
+            builder: (_, v, child) =>
+                v < 0.05 ? child! : ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: v, sigmaY: v, tileMode: TileMode.decal), child: child),
+          );
         }
         return InkWell(
           onTap: onTap,

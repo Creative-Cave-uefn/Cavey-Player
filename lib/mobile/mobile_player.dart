@@ -397,8 +397,11 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
 
     // Нижний блок управления: высота нужна, чтобы обложка в квадрате не налезала на него
     const controlsH = 252.0;
-    final sqSide = math.max(160.0, math.min(w - 48, h - top - 64 - controlsH - controlsBottom - 16));
-    final Rect sq = wide ? Rect.fromLTWH(0, 0, w, math.min(w * 1.3, h * 0.62)) : Rect.fromLTWH((w - sqSide) / 2, top + 52, sqSide, sqSide);
+    // Квадрат — по центру места между ручкой и блоком управления, а не прижат к ручке
+    final sqAvail = h - top - 40 - controlsH - controlsBottom - 12;
+    final sqSide = math.max(160.0, math.min(w - 48, sqAvail));
+    final sqTop = top + 40 + math.max(0.0, (sqAvail - sqSide) / 2);
+    final Rect sq = wide ? Rect.fromLTWH(0, 0, w, math.min(w * 1.3, h * 0.62)) : Rect.fromLTWH((w - sqSide) / 2, sqTop, sqSide, sqSide);
     final small = Rect.fromLTWH(24, top + 30, 56, 56);
     final target = lr(sq, small, lv);
     final strip = Rect.fromLTWH(bar.left, bar.top, stripW, bar.height);
@@ -436,7 +439,18 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                     child: Transform.translate(offset: Offset(-box.left, -(box.top - o * pc)), child: bgLayer),
                   ),
                 ),
-                if (pc < 1) Positioned.fill(child: ColoredBox(color: Color.fromRGBO(30, 30, 32, 0.94 * (1 - pc)))),
+                // Ровно то стекло, что у мини-плеера (Glass: C.glass плотностью 0.93 и светлая обводка):
+                // свернувшись, плеер выглядит как бар, и подмена на настоящий бар не видна
+                if (pc < 1)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14141B).withValues(alpha: 0.93 * (1 - pc)),
+                        borderRadius: BorderRadius.circular(radius),
+                        border: Border.all(color: C.line.withValues(alpha: C.line.a * (1 - pc)), width: 0.6),
+                      ),
+                    ),
+                  ),
                 // Содержимое бара: гаснет, как только бар начинает расти
                 if (compactO > 0)
                   Positioned(
@@ -446,9 +460,9 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                     height: bar.height,
                     child: IgnorePointer(child: Opacity(opacity: compactO, child: barLayer)),
                   ),
-                // Содержимое плеера во весь экран
-                if (regO > 0)
-                  Positioned(
+                // Содержимое плеера во весь экран. Строится с первого кадра (невидимым), а не на середине
+                // раскрытия: иначе вся сборка плеера приходилась на кадр посреди анимации и она дёргалась
+                Positioned(
                     left: 0,
                     top: 0,
                     width: w,
