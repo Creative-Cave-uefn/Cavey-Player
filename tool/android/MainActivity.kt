@@ -326,6 +326,9 @@ class MainActivity : AudioServiceActivity() {
             } catch (e: Exception) {
                 youtubeBusy = false
                 runOnUiThread { result.error("resolve_failed", e.message ?: "Не удалось получить список YouTube", null) }
+            } catch (e: LinkageError) {
+                youtubeBusy = false
+                runOnUiThread { result.error("runtime_linkage", e.javaClass.simpleName, null) }
             }
         }
     }
@@ -416,6 +419,10 @@ class MainActivity : AudioServiceActivity() {
                 runOnUiThread {
                     result.error(if (cancelled) "download_cancelled" else "download_failed", error.message ?: "Не удалось скачать аудио", null)
                 }
+            } catch (error: LinkageError) {
+                taskDir?.deleteRecursively()
+                youtubeBusy = false
+                runOnUiThread { result.error("runtime_linkage", error.javaClass.simpleName, null) }
             }
         }
     }
@@ -664,7 +671,7 @@ def resolve(value, playlist, qjs):
     import json, re
     # Public metadata only; no cookies, downloads or arbitrary extractor URLs.
     opts = {'quiet': True, 'skip_download': True, 'extract_flat': 'in_playlist',
-            'playlistend': 100 if playlist else 15, 'socket_timeout': 20}
+            'playlistend': 100 if playlist else 15, 'noplaylist': not playlist, 'socket_timeout': 20}
     if qjs:
         opts['js_runtimes'] = {'quickjs': {'path': qjs}}
     with yt_dlp.YoutubeDL(opts) as ydl:
