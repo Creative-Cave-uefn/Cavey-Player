@@ -22,6 +22,7 @@ class MobileYoutubeService extends ChangeNotifier {
   MobileDownloadJob? _active;
   bool _pumping = false, _resolving = false, _cancelRequested = false, _uploading = false;
   String? _queueError;
+  bool _nativeDownloading = false;
 
   bool get busy => _active != null || _jobs.any((j) => j.state == MobileDownloadState.queued);
   bool get resolving => _resolving;
@@ -65,7 +66,7 @@ class MobileYoutubeService extends ChangeNotifier {
 
   Future<void> _handleNativeCall(MethodCall call) async {
     final job = _active;
-    if (call.method != 'progress' || job == null || _uploading || _cancelRequested) return;
+    if (call.method != 'progress' || job == null || !_nativeDownloading || _uploading || _cancelRequested) return;
     final args = call.arguments;
     if (args is! Map) return;
     final value = args['percent'];
@@ -77,18 +78,18 @@ class MobileYoutubeService extends ChangeNotifier {
 
   Future<List<MobileYoutubeEntry>> resolve(String input) async {
     final query = input.trim();
-    if (_resolving || busy) throw StateError('Сначала завершите текущую загрузку');
+    if (_resolving) throw StateError('Поиск уже выполняется');
     final playlist = isMobileYoutubePlaylist(query);
-    if (!playlist && (query.isEmpty || query.length > 200 ||
+    if (!playlist && !isYoutubeUrl(query) && (query.isEmpty || query.length > 200 ||
         query.contains('://') || Uri.tryParse(query)?.hasScheme == true)) {
       throw const FormatException('Введите название или полную ссылку YouTube-плейлиста');
     }
     _resolving = true;
     notifyListeners();
     try {
-      final result = await _channel.invokeListMethod<dynamic>('resolve', {
+      final result = await MobileDownloadGate.run(() => _channel.invokeListMethod<dynamic>('resolve', {
         'input': query, 'playlist': playlist,
-      });
+      }));
       return (result ?? const []).map(MobileYoutubeEntry.fromJson).whereType<MobileYoutubeEntry>().toList();
     } finally {
       _resolving = false;
@@ -150,7 +151,9 @@ class MobileYoutubeService extends ChangeNotifier {
       _cancelRequested = true;
       job.status = 'Отмена на ближайшей контрольной точке…';
       notifyListeners();
-      try { await _channel.invokeMethod<void>('cancel'); } catch (_) {}
+      if (_nativeDownloading) {
+        try { await _channel.invokeMethod<void>('cancel'); } catch (_) {}
+      }
     } else if (job.state == MobileDownloadState.queued) {
       job.state = MobileDownloadState.cancelled;
       job.status = 'Отменено';
@@ -230,7 +233,13 @@ class MobileYoutubeService extends ChangeNotifier {
     if (file == null || !await file.exists() || await file.length() == 0) {
       job.file = null;
       if (_cancelRequested) throw StateError('Отменено');
-      final response = await _channel.invokeMapMethod<String, dynamic>('download', {'url': job.url});
+      final response = await MobileDownloadGate.run(() async {
+        if (_cancelRequested) throw StateError('Отменено');
+        _nativeDownloading = true;
+        try {
+          return await _channel.invokeMapMethod<String, dynamic>('download', {'url': job.url});
+        } finally { _nativeDownloading = false; }
+      });
       final path = response?['path'];
       if (path is! String || path.isEmpty) throw StateError('Загрузчик не вернул путь к аудиофайлу');
       job.file = path;
