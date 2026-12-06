@@ -23,6 +23,7 @@ import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
 import 'mobile_youtube_page.dart';
 import 'mobile_library_filter.dart';
+import 'mobile_design_logic.dart';
 import '../core/wave.dart' show HomeMix;
 
 part 'mobile_discovery.dart';
@@ -684,21 +685,10 @@ class _HomeTabState extends State<HomeTab> {
     }
     final scores = {for (final p in lists) p.id: lib.playlistTracks(p.id).fold<int>(0, (v, t) => v + (plays[t.id] ?? 0))};
     lists.sort((a, b) { final n = (scores[b.id] ?? 0).compareTo(scores[a.id] ?? 0); return n == 0 ? b.createdAt.compareTo(a.createdAt) : n; });
-    final pins = _pins;
-    final slots = List<Playlist?>.filled(6, null);
-    final used = <String>{};
-    for (var i = 0; i < pins.length; i++) {
-      final p = lists.where((p) => p.id == pins[i]).firstOrNull;
-      if (p != null && used.add(p.id)) slots[i] = p;
-    }
-    for (var i = 0; i < slots.length; i++) {
-      if (slots[i] != null) continue;
-      final p = lists.where((p) => !used.contains(p.id)).firstOrNull;
-      if (p != null) { used.add(p.id); slots[i] = p; }
-    }
+    final byId = {for (final p in lists) p.id: p};
+    final slots = homePlaylistSlots(lists.map((p) => p.id).toList(), _pins).map((id) => byId[id]).toList();
 
-
-    // Плитки: любимое, волна, скачанное и три последних плейлиста или альбома
+    // Две постоянные плитки и шесть настраиваемых плейлистов.
     final tiles = <Widget>[
       QuickTile(
         title: 'Любимое',
