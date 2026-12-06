@@ -86,7 +86,7 @@ class PlaylistEditor extends StatefulWidget {
 class _PlaylistEditorState extends State<PlaylistEditor> {
   late final TextEditingController _name = TextEditingController(text: widget.services.library.playlist(widget.id)?.name ?? '');
   // Порядок и удаления копим здесь и отдаём библиотеке по «Готово»: «Отмена» ничего не меняет
-  late List<Track> _items = widget.services.library.playlistTracks(widget.id);
+  late List<Track> _items = List.of(widget.services.library.playlistTracks(widget.id));
   final Set<String> _removed = {};
   Uint8List? _cover;
   bool _clearCover = false, _saving = false;
@@ -422,7 +422,7 @@ List<Album> recentlyAddedAlbums(MobileServices s, {int? limit = 24, int? days = 
   final out = <Album>[];
   final seen = <String>{};
   final cutoff = days == null ? null : DateTime.now().subtract(Duration(days: days));
-  for (final t in lib.recent) {
+  for (final t in lib.recentAll) {
     final date = DateTime.tryParse(t.added.isNotEmpty ? t.added : t.modified);
     if (cutoff != null && date != null && date.isBefore(cutoff)) continue;
     final a = lib.albumOf(t);
