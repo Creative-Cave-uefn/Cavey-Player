@@ -61,7 +61,7 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/mobile_main.dart lib/mobile
 
       - name: Тесты
-        run: flutter test --no-pub test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart test/mobile_ambient_pixels_test.dart test/mobile_sleep_timer_test.dart test/wrapped_test.dart test/mobile_library_filter_test.dart test/deezer_catalog_link_test.dart test/mobile_youtube_url_test.dart test/mobile_download_job_test.dart test/mobile_secret_gate_test.dart
+        run: flutter test --no-pub test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart test/mobile_ambient_pixels_test.dart test/mobile_sleep_timer_test.dart test/wrapped_test.dart test/mobile_library_filter_test.dart test/deezer_catalog_link_test.dart test/mobile_youtube_url_test.dart test/mobile_download_job_test.dart test/mobile_secret_gate_test.dart test/mobile_design_logic_test.dart
 
       # Host-only tests of portable Python audio processing. No Deezer
       # network access, credentials, or protected audio implementation.
