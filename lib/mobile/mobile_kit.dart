@@ -164,8 +164,8 @@ class KitRoundButton extends StatelessWidget {
         child: KitPress(
           onTap: onTap,
           child: Container(
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             decoration: const BoxDecoration(color: Color(0xCC24242E), shape: BoxShape.circle),
             child: Icon(icon, size: size, color: color),
           ),
@@ -263,7 +263,7 @@ class KitPillButton extends StatelessWidget {
       child: Container(
         height: height,
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(color: filled ? C.accent : const Color(0x3D767680), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: filled && onTap != null ? C.accent : const Color(0x3D767680), borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
           if (icon != null) ...[Icon(icon, size: 21, color: fg), const SizedBox(width: 7)],
           Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: fg))),
@@ -287,8 +287,8 @@ class KitSegmented<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final i = math.max(0, values.indexOf(value));
     return Container(
-      height: 36,
-      padding: const EdgeInsets.all(2),
+      height: 48,
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(color: const Color(0x3D767680), borderRadius: BorderRadius.circular(10)),
       child: LayoutBuilder(builder: (context, box) {
         final w = box.maxWidth / values.length;
@@ -311,7 +311,7 @@ class KitSegmented<T> extends StatelessWidget {
           Row(children: [
             for (var k = 0; k < values.length; k++)
               Expanded(
-                child: GestureDetector(
+                child: Semantics(button: true, selected: k == i, child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
                     if (k == i) return;
@@ -325,7 +325,7 @@ class KitSegmented<T> extends StatelessWidget {
                       child: Text(labels[k], maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                   ),
-                ),
+                )),
               ),
           ]),
         ]);
