@@ -255,10 +255,14 @@ class MobileYoutubeService extends ChangeNotifier {
     if (file == null || !await file.exists() || await file.length() == 0) {
       job.file = null;
       if (_cancelRequested) throw StateError('Отменено');
+      job.status = 'Ожидает загрузчик…';
+      notifyListeners();
       final response = await MobileDownloadGate.run(() async {
         if (_cancelRequested) throw StateError('Отменено');
         if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Аккаунт или папка изменились');
         _nativeDownloading = true;
+        job.status = 'Скачиваю аудио…';
+        notifyListeners();
         try {
           return await _channel.invokeMapMethod<String, dynamic>('download', {'url': job.url});
         } finally { _nativeDownloading = false; }
