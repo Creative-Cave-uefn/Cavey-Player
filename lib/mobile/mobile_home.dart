@@ -455,7 +455,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     ZoomSource.take();
     ZoomSource.takeCover();
     final route = accountSheetRoute<_AccountDestination>(
-      context, builder: (_) => _AccountSheet(services: s),
+      context, services: s, builder: (_) => _AccountSheet(services: s),
     );
     try {
       final destination = await nav.push(route);
@@ -618,7 +618,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         // Плеер сюда не входит: на паузу и смену трека перестраивается только нижняя панель и строки треков
         animation: Listenable.merge([s.library, s.updater, s.cache, s.accounts]),
         builder: (_, __) => Scaffold(
-          extendBody: true,
+          extendBody: false, // Keep scrollable content above the animated dock.
           body: SafeArea(
             bottom: false,
             child: Column(children: [
@@ -1087,7 +1087,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
                       const SectionTitle('Исполнители'),
                       for (final a in artists)
                         InkWell(
-                          onTap: () => openTracks(a.name, a.tracks, cover: a.coverTrack),
+                          onTap: () => openArtistPage(context, s, a),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                             child: Row(children: [
@@ -1952,9 +1952,6 @@ class CollectionPage extends StatelessWidget {
         body: AnimatedBuilder(
           animation: Listenable.merge([services.cache, services.library, services.player]),
           builder: (context, _) {
-            final al = _album;
-            final ar = _artist;
-            final fav = pl != null ? lib.isFavPlaylist(pl.id) : (al != null ? lib.isFavAlbum(al) : (ar != null ? lib.isFavArtist(ar.key) : false));
             return CustomScrollView(cacheExtent: kCoverLookahead, slivers: [
               SliverToBoxAdapter(
                 // Шапка идёт столбцом: длинное название в две строки сдвигает кнопки вниз, а не наезжает на них
@@ -2044,48 +2041,18 @@ class CollectionPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     FadeTransition(
-                        opacity: chrome,
-                        // Как в Apple Music: две равные кнопки «Слушать» и «Перемешать», серые с жёлтым текстом,
-                        // сердечко рядом
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Row(children: [
-                            Expanded(child: KitPillButton(icon: Icons.play_arrow_rounded, label: 'Слушать', onTap: tracks.isEmpty ? null : () => play(context))),
+                      opacity: chrome,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Row(children: [
+                          Expanded(child: KitPillButton(icon: Icons.play_arrow_rounded, label: 'Слушать', filled: true, onTap: tracks.isEmpty ? null : () => play(context))),
+                          if (canEdit) ...[
                             const SizedBox(width: 10),
-                            Expanded(child: KitPillButton(icon: Icons.shuffle_rounded, label: 'Перемешать', onTap: tracks.isEmpty ? null : () => play(context, shuffle: true))),
-                            const SizedBox(width: 10),
-                            _CircleBtn(
-                              tooltip: 'В любимое',
-                              icon: fav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                              color: fav ? C.accent : C.text,
-                              onTap: al == null && ar == null && pl == null
-                                  ? null
-                                  : () {
-                                      HapticFeedback.lightImpact();
-                                      if (pl != null) {
-                                        lib.toggleFavPlaylist(pl.id);
-                                      } else if (al != null) {
-                                        lib.toggleFavAlbum(al);
-                                      } else {
-                                        lib.toggleFavArtist(ar!.key);
-                                      }
-                                    },
-                            ),
-                          ]),
-                        ),
+                            Expanded(child: KitPillButton(icon: Icons.edit_rounded, label: 'Изменить', onTap: () => showPlaylistEditor(context, services, pl!.id))),
+                          ],
+                        ]),
                       ),
-                    if (canEdit)
-                      FadeTransition(
-                        opacity: chrome,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                          child: Row(children: [
-                            Expanded(child: KitPillButton(icon: Icons.edit_rounded, label: 'Изменить', height: 40, onTap: () => showPlaylistEditor(context, services, pl!.id))),
-                            const SizedBox(width: 10),
-                            Expanded(child: KitPillButton(icon: Icons.add_rounded, label: 'Добавить треки', height: 40, onTap: () => showAddTracks(context, services, pl!.id))),
-                          ]),
-                        ),
-                      ),
+                    ),
                     const SizedBox(height: 12),
                   ]),
               ),
@@ -2128,12 +2095,14 @@ class CollectionPage extends StatelessWidget {
 
   void _more(BuildContext context) {
     final p = services.player;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: C.panel,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (sheet) => SafeArea(
+    final lib = services.library;
+    final pl = playlistId == null ? null : lib.playlist(playlistId!);
+    final al = _album;
+    final ar = _artist;
+    Navigator.of(context).push(accountSheetRoute<void>(context, services: services, builder: (sheet) => SafeArea(top: false,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.shuffle_rounded), title: const Text('Перемешать'), onTap: tracks.isEmpty ? null : () { Navigator.pop(sheet); play(context, shuffle: true); }),
+          if (pl != null || al != null || ar != null) ListTile(leading: const Icon(Icons.favorite_border_rounded), title: const Text('Изменить избранное'), onTap: () { if (pl != null) { lib.toggleFavPlaylist(pl.id); } else if (al != null) { lib.toggleFavAlbum(al); } else { lib.toggleFavArtist(ar!.key); } Navigator.pop(sheet); }),
           ListTile(
             leading: const Icon(Icons.playlist_play_rounded),
             title: const Text('Играть следующим'),
@@ -2170,7 +2139,7 @@ class CollectionPage extends StatelessWidget {
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 12), child: DownloadButton(services: services, tracks: tracks)),
         ]),
       ),
-    );
+    ));
   }
 }
 
@@ -2484,6 +2453,7 @@ class _BarPainter extends CustomPainter {
 class _PixelProgressState extends State<_PixelProgress> {
   double _width = 0;
   int _px = -1;
+  double _displayFraction = -1;
   final Stopwatch _since = Stopwatch()..start();
 
   double get _fraction {
@@ -2510,7 +2480,7 @@ class _PixelProgressState extends State<_PixelProgress> {
   void _fresh() {
     if (!mounted) return;
     _since.reset();
-    setState(() => _px = (_fraction * _width * MediaQuery.devicePixelRatioOf(context)).floor());
+    setState(() { _displayFraction = _fraction; _px = (_displayFraction * _width * MediaQuery.devicePixelRatioOf(context)).floor(); });
   }
 
   void _moved() {
@@ -2518,7 +2488,7 @@ class _PixelProgressState extends State<_PixelProgress> {
     if (px == _px) return;
     if ((px - _px).abs() <= 8 && _since.elapsedMilliseconds < 1000) return;
     _since.reset();
-    setState(() => _px = px);
+    setState(() { _px = px; _displayFraction = _fraction; });
   }
 
   // Полоска рисуется сама (без LinearProgressIndicator и без пересборки) в своём слое: при прокрутке
@@ -2534,10 +2504,9 @@ class _PixelProgressState extends State<_PixelProgress> {
   /// Доля, которую показываем: обновляется по пикселям (не чаще раза в секунду при мелких сдвигах)
   double _shown() {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    if (_px < 0 || _width <= 0) {
-      _px = (_fraction * _width * dpr).floor();
-    }
-    return _width <= 0 ? 0 : (_px / (_width * dpr)).clamp(0.0, 1.0);
+    if (_displayFraction < 0) _displayFraction = _fraction;
+    _px = (_displayFraction * _width * dpr).floor();
+    return _displayFraction.clamp(0.0, 1.0).toDouble();
   }
 }
 
