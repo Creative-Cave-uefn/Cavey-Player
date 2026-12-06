@@ -1122,10 +1122,10 @@ class _StorageBar extends StatelessWidget {
 
 // ───────────────────────────── Добавить музыку ─────────────────────────────
 
-/// Шторка «Добавить музыку»: файлы с телефона на Диск и скачивание по ссылке.
+/// Шторка «Добавить музыку»: файлы с телефона на Диск и поиск в источниках.
 /// [link] и [files] приходят из «Поделиться» в другом приложении
 Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files, WebTrack? catalogTrack, bool? initialDeezer, bool initialQueue = false}) =>
-    // Лист растёт из жёлтого плюса; из «Поделиться» (кнопки не было) — выезжает снизу
+    // Всегда выезжает снизу; источник касания не влияет на переход.
     Navigator.of(context).push(accountSheetRoute<void>(context, services: s, expanded: true, builder: (_) => AddMusicSheet(services: s, link: link, files: files, catalogTrack: catalogTrack, initialDeezer: initialDeezer, initialQueue: initialQueue)));
 
 class AddMusicSheet extends StatefulWidget {
@@ -1145,6 +1145,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
   String? _error;
   bool _preparingCatalog = false;
   late bool _filesMode = widget.catalogTrack != null || (widget.files?.isNotEmpty ?? false);
+  late bool _deezer = widget.initialDeezer ?? (widget.link?.isNotEmpty == true ? DeezerCatalogLink.parse(firstLink(widget.link!) ?? widget.link!) != null : lastDownloadDeezer(s));
 
   MobileServices get s => widget.services;
 
@@ -1226,13 +1227,13 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
             KitRoundButton(icon: Icons.close_rounded, tooltip: 'Закрыть', onTap: () => Navigator.pop(context)),
           ]),
           const SizedBox(height: 8),
-          if (widget.catalogTrack == null) KitSegmented<bool>(values: const [false, true], labels: const ['Поиск и загрузки', 'Файлы'], value: _filesMode, onChanged: (v) => setState(() => _filesMode = v)),
+          if (widget.catalogTrack == null) KitSegmented<int>(values: const [0, 1, 2], labels: const ['Deezer', 'YouTube', 'Файлы'], value: _filesMode ? 2 : _deezer ? 0 : 1, onChanged: (v) => setState(() { _filesMode = v == 2; if (!_filesMode) _deezer = v == 0; })),
           const SizedBox(height: 12),
           Expanded(child: IndexedStack(index: _filesMode ? 1 : 0, children: [
             if (widget.catalogTrack == null) MobileDownloadPanel(services: s, initialInput: firstLink(widget.link ?? '') ?? widget.link ?? '',
               initialFolder: _folder, initialQueue: widget.initialQueue,
-              initialDeezer: widget.initialDeezer ?? (DeezerCatalogLink.parse(firstLink(widget.link ?? '') ?? widget.link ?? '') != null),
-              bounded: true) else const SizedBox.shrink(),
+              initialDeezer: _deezer,
+              bounded: true, controlledSource: true) else const SizedBox.shrink(),
             ListView(children: [
               if (widget.catalogTrack != null) ...[
                 ListTile(contentPadding: EdgeInsets.zero, leading: NetImage(url: widget.catalogTrack!.cover, size: 56),
