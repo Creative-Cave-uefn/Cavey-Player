@@ -12,6 +12,7 @@ import '../core/web_info.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
+import 'mobile_hub.dart' show showAddMusic;
 import 'mobile_kit.dart';
 
 // ───────────────────────────── общее ─────────────────────────────
@@ -331,7 +332,8 @@ void _settings(BuildContext context, dynamic wave) {
 // ───────────────────────────── Поиск в интернете ─────────────────────────────
 
 class WebSearchSection extends StatefulWidget {
-  const WebSearchSection({super.key, required this.services, required this.query});
+  const WebSearchSection({super.key, required this.services, required this.query, this.kind = 0});
+  final int kind;
   final MobileServices services;
   final String query;
 
@@ -366,6 +368,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
 
   void schedule() {
     debounce?.cancel();
+    gen++;
     final q = widget.query.trim();
     if (q.isEmpty) {
       setState(() {
@@ -414,7 +417,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
     return ListView(children: [
       if (loading) const LinearProgressIndicator(minHeight: 2),
       if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: const TextStyle(color: C.danger))),
-      if (r.artists.isNotEmpty) ...[
+      if ((widget.kind == 0 || widget.kind == 3) && r.artists.isNotEmpty) ...[
         const SectionTitle('Исполнители'),
         SizedBox(
           height: 130,
@@ -426,7 +429,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
           ),
         ),
       ],
-      if (r.albums.isNotEmpty) ...[
+      if ((widget.kind == 0 || widget.kind == 2) && r.albums.isNotEmpty) ...[
         const SectionTitle('Альбомы'),
         SizedBox(
           height: 204,
@@ -439,11 +442,11 @@ class _WebSearchSectionState extends State<WebSearchSection> {
           ),
         ),
       ],
-      if (r.tracks.isNotEmpty) ...[
+      if ((widget.kind == 0 || widget.kind == 1) && r.tracks.isNotEmpty) ...[
         const SectionTitle('Треки'),
         for (final t in r.tracks) WebTrackTile(services: s, track: t),
       ],
-      if (!loading && r.tracks.isEmpty && r.albums.isEmpty && r.artists.isEmpty)
+      if (!loading && (widget.kind == 0 ? r.tracks.isEmpty && r.albums.isEmpty && r.artists.isEmpty : widget.kind == 1 ? r.tracks.isEmpty : widget.kind == 2 ? r.albums.isEmpty : r.artists.isEmpty))
         const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted)))),
       const SizedBox(height: 16),
     ]);
@@ -527,9 +530,9 @@ class WebTrackTile extends StatelessWidget {
           onTap: mine != null
               ? () => playTracks(context, services, [mine], 0)
               : (track.preview.isEmpty ? null : () => services.preview.toggle(track)),
-          trailing: track.preview.isEmpty
-              ? null
-              : IconButton(
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'Добавить музыку', icon: const Icon(Icons.download_rounded), onPressed: () => showAddMusic(context, services, link: 'https://www.deezer.com/track/${track.id}', initialDeezer: true)),
+            if (track.preview.isNotEmpty) IconButton(
                   tooltip: 'Отрывок 30 секунд',
                   onPressed: () => services.preview.toggle(track),
                   icon: on
@@ -538,6 +541,7 @@ class WebTrackTile extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 3, value: services.preview.progress.clamp(0.0, 1.0), color: C.accent))
                       : const Icon(Icons.play_circle_outline_rounded, size: 30, color: C.text),
                 ),
+          ]),
         );
       },
     );
@@ -566,6 +570,7 @@ class _WebAlbumPageState extends State<WebAlbumPage> {
   Widget build(BuildContext context) => SubPage(
         services: widget.services,
         title: widget.title,
+        actions: [IconButton(tooltip: 'Добавить альбом', icon: const Icon(Icons.download_rounded), onPressed: () => showAddMusic(context, widget.services, link: 'https://www.deezer.com/album/${widget.albumId}', initialDeezer: true))],
         child: FutureBuilder<(WebAlbum, List<WebTrack>)>(
           future: future,
           builder: (_, snap) {
