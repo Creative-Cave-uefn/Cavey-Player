@@ -964,20 +964,63 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
       // The local library remains usable without Last.fm.
     } finally {
       _homeGenresBusy = false;
-      _homeMixKey = '';
+      _homeTagRevision++;
       _save();
       notifyListeners();
     }
   }
 
-  List<HomeMix> homeMixes() {
+  String get _homeScope => '${lib.me}|${lib.settings.hubId}';
+  String _homeCacheScope = '';
+  bool _homeComputing = false;
+  bool _homeDisposed = false;
+  int _homeTagRevision = 0;
+
+  /// Rendering never performs the mix selection. It only reads a cached snapshot.
+  List<HomeMix> homeMixes() => _homeCacheScope == _homeScope ? _homeMixCache : const [];
+
+  Future<void> refreshHomeMixes() async {
+    if (_homeDisposed || _homeComputing) return;
     final now = DateTime.now();
+    final scope = _homeScope;
     final day = '${now.year}-${now.month}-${now.day}';
-    final key = '${lib.me}|${lib.settings.hubId}|${lib.revision}|$day';
-    if (_homeMixKey == key && now.difference(_homeMixAt).inMinutes < 10) return _homeMixCache;
-    final x = _inputs();
+    final key = '$scope|${lib.revision}|$day|$_homeTagRevision';
+    // Avoid re-running dozens of selections on every library/cache notification.
+    if (_homeMixKey == key && now.difference(_homeMixAt).inMinutes < 10) return;
+    if (_homeCacheScope == scope && now.difference(_homeMixAt).inSeconds < 30) return;
+    _homeComputing = true;
+    try {
+      final x = _inputs();
+      final args = (
+        inputs: WaveInputs(tracks: x.tracks, liked: x.liked, myPlays: x.myPlays,
+          crowd: x.crowd, favArtists: x.favArtists, related: x.related, taste: x.taste, session: x.session),
+        artistNames: {for (final a in lib.artists) a.key: a.name},
+        trackTags: _trackTags, tags: _tags, now: now,
+      );
+      final result = await compute(_buildHomeMixes, args, debugLabel: 'cavey-home-mixes');
+      if (_homeDisposed || scope != _homeScope) return;
+      _homeCacheScope = scope;
+      _homeMixCache = List.unmodifiable(result);
+      _homeMixKey = key;
+      _homeMixAt = DateTime.now();
+      notifyListeners();
+    } catch (e) {
+      // Keep the last snapshot on failure; avoid a retry loop on each frame.
+      _homeMixAt = DateTime.now();
+      _homeMixKey = key;
+      _homeCacheScope = scope;
+      AppLog.warn('Home mixes', e);
+    } finally { _homeComputing = false; }
+  }
+
+  static List<HomeMix> _buildHomeMixes(({
+    WaveInputs inputs, Map<String, String> artistNames,
+    Map<String, Map<String, double>> trackTags, Map<String, Map<String, double>> tags, DateTime now
+  }) args) {
+    final x = args.inputs, artistNames = args.artistNames, trackTags = args.trackTags, tags = args.tags, now = args.now;
+    final day = '${now.year}-${now.month}-${now.day}';
     final aff = WaveEngine.affinity(x);
-    final top = aff.entries.where((e) => e.value > 0 && lib.artist(e.key) != null).toList()
+    final top = aff.entries.where((e) => e.value > 0 && artistNames.containsKey(e.key)).toList()
       ..sort((a, b) { final n = b.value.compareTo(a.value); return n == 0 ? a.key.compareTo(b.key) : n; });
     final result = <HomeMix>[];
     void add(String id, String title, Iterable<Track> candidates, {bool radio = false}) {
@@ -992,12 +1035,12 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
     }
     if (top.isNotEmpty) {
       for (final e in top.take(6)) {
-        final artist = lib.artist(e.key)!;
-        final keys = {e.key, ...(_related[e.key] ?? const <String>[])};
+        final artist = artistNames[e.key]!;
+        final keys = {e.key, ...(x.related[e.key] ?? const <String>[])};
         // Never call a single artist's catalogue a mixed radio station.
         final pool = x.tracks.where((t) => t.artists.any((a) => keys.contains(a.toLowerCase()))).toList();
-        if (pool.any((t) => !t.artists.any((a) => a.toLowerCase() == e.key))) add('radio:${e.key}', artist.name, pool, radio: true);
-        add('artist:${e.key}', '${artist.name} Mix', pool.isEmpty ? artist.tracks : pool);
+        if (pool.any((t) => !t.artists.any((a) => a.toLowerCase() == e.key))) add('radio:${e.key}', artist, pool, radio: true);
+        add('artist:${e.key}', '${artist} Mix', pool);
       }
       final favoriteKeys = top.take(15).map((e) => e.key).toSet();
       final decades = <int, List<Track>>{};
@@ -1010,9 +1053,9 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
       for (final e in ranked.take(3)) { add('decade:${e.key}', '${e.key}s Mix', e.value); }
       for (final genre in homeGenres.entries) {
         bool matches(Track t) {
-          final own = _trackTags[t.id];
+          final own = trackTags[t.id];
           if (own != null && own.isNotEmpty && genre.value.any((tag) => (own[tag] ?? 0) > 0.1)) return true;
-          return t.artists.any((a) => genre.value.any((tag) => (_tags[a.toLowerCase()]?[tag] ?? 0) > 0.1));
+          return t.artists.any((a) => genre.value.any((tag) => (tags[a.toLowerCase()]?[tag] ?? 0) > 0.1));
         }
         final pool = x.tracks.where(matches).toList();
         if (pool.any((t) => t.artists.any((a) => favoriteKeys.contains(a.toLowerCase())))) add('genre:${genre.key}', '${genre.key} Mix', pool);
@@ -1021,9 +1064,7 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
       final unfamiliar = x.tracks.where((t) => !x.liked.contains(t.id) && !x.taste.heard.contains(t.id) && (x.myPlays[t.id] ?? 0) == 0 && t.artists.any((a) => (aff[a.toLowerCase()] ?? 0) > 0));
       add('discover', 'Открой новое', unfamiliar, radio: true);
     }
-    _homeMixKey = key;
-    _homeMixAt = now;
-    return _homeMixCache = List.unmodifiable(result);
+    return result;
   }
 
   void _remember(List<String> ids) {
@@ -1632,6 +1673,7 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
 
   @override
   void dispose() {
+    _homeDisposed = true;
     lib.removeListener(_markInputsDirty);
     social.removeListener(_markInputsDirty);
     _sweepTimer?.cancel();
