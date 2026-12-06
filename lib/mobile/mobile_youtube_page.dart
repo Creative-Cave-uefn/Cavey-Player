@@ -10,7 +10,6 @@ import '../ui/theme.dart';
 import 'mobile_download_job.dart';
 import 'mobile_kit.dart';
 import 'mobile_pages.dart';
-import 'mobile_youtube_service.dart';
 
 /// Compatibility route for older entry points; the same panel lives in AddMusicSheet.
 class MobileYoutubePage extends StatelessWidget {
@@ -118,10 +117,17 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
         selectedVideos: Set.of(selectedVideos), selectedTracks: Set.of(selectedTracks));
     }
     input.dispose();
+    s.preview.stop();
     super.dispose();
   }
 
-  String? get destination => widget.externalFolder ? widget.initialFolder : folder;
+  String? get destination {
+    final sources = s.library.data.sources;
+    if (widget.externalFolder) return sources.any((f) => f.id == widget.initialFolder) ? widget.initialFolder : null;
+    if (sources.any((f) => f.id == folder)) return folder;
+    final saved = s.settings.viewOf('mobile.uploadFolder', '');
+    return sources.any((f) => f.id == saved) ? saved : sources.firstOrNull?.id;
+  }
   bool get validDestination => !addToLibrary ||
       (destination != null && s.library.data.sources.any((f) => f.id == destination) && s.library.me != null);
 
@@ -141,6 +147,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   Future<void> _search() => _guard(() async {
     final raw = input.text.trim();
     if (raw.isEmpty) return;
+    s.preview.stop();
     setState(_reset);
     if (deezer) {
       final link = DeezerCatalogLink.parse(raw);
@@ -185,6 +192,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   });
 
   Future<void> _album(WebAlbum album) => _guard(() async {
+    s.preview.stop();
     final (_, found) = await s.web.albumById(album.id);
     if (mounted) setState(() {
       _reset(); tracks = found; message = album.title;
@@ -236,6 +244,12 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     catch (e) { if (mounted) setState(() => message = e.toString()); }
   }
 
+  void _selectTrack(int id, bool on) => setState(() {
+    if (!on) { selectedTracks.remove(id); }
+    else if (selectedTracks.length < 200) { selectedTracks.add(id); }
+    else { message = 'Не более 200 треков за один раз'; }
+  });
+
   Widget _searchBody() {
     final count = deezer ? selectedTracks.length : selectedVideos.length;
     final total = deezer ? tracks.map((t) => t.id).toSet().length : videos.length;
@@ -279,16 +293,18 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
         ]),
       ],
       if (deezer) ...[
-        for (final t in tracks.take(resultLimit)) CheckboxListTile(
-          contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.trailing,
-          secondary: NetImage(url: t.cover, size: 48), title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-          value: selectedTracks.contains(t.id), onChanged: searching ? null : (on) => setState(() {
-            if (on == true) {
-              if (selectedTracks.length < 200) { selectedTracks.add(t.id); }
-              else { message = 'Не более 200 треков за один раз'; }
-            } else { selectedTracks.remove(t.id); }
-          })),
+        for (final t in tracks.take(resultLimit)) ListTile(
+          key: ValueKey('deezer-${t.id}'),
+          contentPadding: EdgeInsets.zero,
+          leading: NetImage(url: t.cover, size: 48),
+          title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${t.artist}${t.seconds > 0 ? " · ${t.seconds ~/ 60}:${(t.seconds % 60).toString().padLeft(2, '0')}" : ""}', maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: searching ? null : () => _selectTrack(t.id, !selectedTracks.contains(t.id)),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            DeezerPreviewButton(services: s, track: t),
+            Checkbox(value: selectedTracks.contains(t.id), onChanged: searching ? null : (on) => _selectTrack(t.id, on == true)),
+          ]),
+        ),
         if (tracks.length > resultLimit) TextButton(onPressed: () => setState(() => resultLimit += 40), child: const Text('Показать ещё')),
         if (albums.isNotEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Альбомы')),
         for (final a in albums.take(20)) ListTile(contentPadding: EdgeInsets.zero,
@@ -309,18 +325,16 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
 
   Widget _footer() {
     final count = deezer ? selectedTracks.length : selectedVideos.length;
-    final sources = s.library.data.sources;
+    final canLibrary = destination != null && s.library.me != null;
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const Divider(height: 12),
-      Row(children: [
-        Expanded(child: Text(addToLibrary ? 'В библиотеку' : 'На телефон', style: const TextStyle(fontWeight: FontWeight.w600))),
-        Switch(value: addToLibrary, onChanged: searching || sources.isEmpty ? null : (v) => setState(() => addToLibrary = v)),
-      ]),
-      if (addToLibrary && !widget.externalFolder) DropdownButton<String>(
-        isExpanded: true, value: sources.any((f) => f.id == folder) ? folder : null,
-        hint: const Text('Выберите папку'),
-        items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))],
-        onChanged: searching ? null : (v) { setState(() => folder = v); if (v != null) { s.settings.view['mobile.uploadFolder'] = v; unawaited(s.library.saveSettings()); } }),
+      KitSegmented<bool>(values: const [false, true], labels: const ['На телефон', 'В библиотеку'],
+        value: addToLibrary, onChanged: (v) {
+          if (searching) return;
+          if (v && !canLibrary) { setState(() => message = 'Нет доступной папки библиотеки'); return; }
+          setState(() => addToLibrary = v);
+        }),
+      const SizedBox(height: 8),
       KitPillButton(icon: Icons.download_rounded, label: 'Скачать · $count', filled: true,
         onTap: searching || count == 0 || !validDestination ? null : _enqueue),
     ]);
