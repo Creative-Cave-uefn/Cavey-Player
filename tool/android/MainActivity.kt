@@ -301,7 +301,7 @@ class MainActivity : AudioServiceActivity() {
             uri.scheme == "https" && uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
             uri.host?.lowercase(Locale.ROOT) in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com") &&
             uri.path == "/playlist" && (uri.getQueryParameter("list") ?: "").matches(Regex("[A-Za-z0-9_-]{1,150}"))
-        } else input.isNotBlank() && input.length <= 200 && uri.scheme == null && !input.contains("://")
+        } else validYoutubeUrl(input) || (input.isNotBlank() && input.length <= 200 && uri.scheme == null && !input.contains("://"))
         if (!valid) { result.error("invalid_query", "Неверная ссылка или запрос", null); return }
         if (youtubeBusy) { result.error("busy", "Другая загрузка уже выполняется", null); return }
         youtubeBusy = true
@@ -668,10 +668,11 @@ def resolve(value, playlist, qjs):
     if qjs:
         opts['js_runtimes'] = {'quickjs': {'path': qjs}}
     with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(value if playlist else 'ytsearch15:' + value, download=False)
+        info = ydl.extract_info(value if playlist or value.startswith('https://') else 'ytsearch15:' + value, download=False)
         out = []
         seen = set()
-        for row in (info or {}).get('entries') or []:
+        rows = (info or {}).get('entries') or ([info] if info and info.get('id') else [])
+        for row in rows:
             if not row:
                 continue
             id = str(row.get('id') or '')
