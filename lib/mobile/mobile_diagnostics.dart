@@ -72,7 +72,7 @@ class _SecretSettingsState extends State<_SecretSettings> with WidgetsBindingObs
       _backgroundMode = background; _pausedAt = null; _backgroundIntervals.clear();
     });
     try {
-      final raw = await _channel.invokeMethod<String>(background ? 'runBackground' : 'run');
+      final raw = await MobileDownloadGate.run(() => _channel.invokeMethod<String>(background ? 'runBackground' : 'run'));
       final decoded = jsonDecode(raw ?? '') as Map<String, dynamic>;
       decoded['app_version'] = kAppVersion;
       if (background) _annotateBackground(decoded);
