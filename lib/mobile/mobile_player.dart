@@ -463,7 +463,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final radius = full ? 0.0 : L(30, 38, pc);
 
     // Нижний блок управления: высота нужна, чтобы обложка в квадрате не налезала на него
-    final controlsH = s.wave.active && w < 390 ? 300.0 : 260.0;
+    final controlsH = s.wave.active && w < 390 ? 324.0 : 284.0;
     // Квадрат — по центру места между ручкой и блоком управления, а не прижат к ручке
     final sqAvail = h - top - 40 - controlsH - controlsBottom - 12;
     final sqSide = math.max(0.0, math.min(w - 48, sqAvail));
@@ -764,7 +764,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                           behavior: HitTestBehavior.opaque,
                           onTap: () => goMenu(t),
                           child: Column(key: _nameKey, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+                            Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
                             Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, color: Color(0xB8FFFFFF))),
                           ]),
                         ),
@@ -842,7 +842,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
   }
 
   /// Высота блока управления: в режиме текста строка с названием уходит в шапку
-  double controlsHFor(double lv) => 198 + 62 * (1 - lv);
+  double controlsHFor(double lv) => 198 + 86 * (1 - lv);
 }
 
 /// Кнопка плеера: сжимается до 85% сразу при касании, за ней проявляется мягкий круг
