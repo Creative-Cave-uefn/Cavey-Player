@@ -30,11 +30,11 @@ class MobileYoutubePage extends StatelessWidget {
 class MobileDownloadPanel extends StatefulWidget {
   const MobileDownloadPanel({super.key, required this.services, this.initialInput = '',
     this.initialFolder, this.initialDeezer = false, this.externalFolder = false,
-    this.initialQueue = false});
+    this.initialQueue = false, this.bounded = false});
   final MobileServices services;
   final String initialInput;
   final String? initialFolder;
-  final bool initialDeezer, externalFolder, initialQueue;
+  final bool initialDeezer, externalFolder, initialQueue, bounded;
 
   @override
   State<MobileDownloadPanel> createState() => _MobileDownloadPanelState();
@@ -44,7 +44,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   late final TextEditingController input = TextEditingController(text: widget.initialInput);
   late bool deezer = widget.initialDeezer;
   late bool queue = widget.initialQueue;
-  bool searching = false, addToLibrary = true;
+  bool searching = false, addToLibrary = true, showHistory = false;
   String? folder, message;
   List<MobileYoutubeEntry> videos = [];
   List<WebTrack> tracks = [];
@@ -189,16 +189,9 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     final total = deezer ? tracks.map((t) => t.id).toSet().length : videos.length;
     final maxSelected = deezer && total > 200 ? 200 : total;
     final allSelected = count == maxSelected;
-    final sources = s.library.data.sources;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment(value: true, label: Text('Deezer'), icon: Icon(Icons.music_note_rounded)),
-          ButtonSegment(value: false, label: Text('YouTube'), icon: Icon(Icons.play_circle_outline_rounded)),
-        ],
-        selected: {deezer},
-        onSelectionChanged: searching ? null : (v) => setState(() { deezer = v.first; _reset(); }),
-      ),
+      KitSegmented<bool>(values: const [true, false], labels: const ['Deezer', 'YouTube'], value: deezer,
+        onChanged: (v) { if (!searching) setState(() { deezer = v; _reset(); }); }),
       const SizedBox(height: 10),
       TextField(controller: input, enabled: !searching, textInputAction: TextInputAction.search,
         onChanged: (_) => setState(_reset), onSubmitted: (_) => _search(),
@@ -217,14 +210,6 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           style: const TextStyle(color: C.muted, fontSize: 12))),
         TextButton(onPressed: searching ? null : _setArl, child: const Text('ARL')),
       ]),
-      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Добавить в Google Drive'),
-        subtitle: Text(addToLibrary ? 'В выбранную папку библиотеки' : 'Сохранить на телефон'),
-        value: addToLibrary, onChanged: searching || sources.isEmpty ? null : (v) => setState(() => addToLibrary = v)),
-      if (addToLibrary && !widget.externalFolder) DropdownButtonFormField<String>(
-        value: sources.any((f) => f.id == folder) ? folder : null, isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Папка библиотеки'),
-        items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))],
-        onChanged: searching ? null : (v) => setState(() => folder = v)),
       if (total > 0) ...[
         Row(children: [
           Expanded(child: Text('Выбрано $count из $total', style: const TextStyle(color: C.muted))),
@@ -238,9 +223,6 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
             }
           }), child: Text(allSelected ? 'Снять выбор' : maxSelected < total ? 'Первые $maxSelected' : 'Выбрать все')),
         ]),
-        FilledButton.icon(onPressed: searching || count == 0 || !validDestination ? null : _enqueue,
-          icon: const Icon(Icons.download_rounded), label: Text('В очередь · $count')),
-        const SizedBox(height: 6),
       ],
       if (deezer) ...[
         for (final t in tracks.take(resultLimit)) CheckboxListTile(
@@ -271,32 +253,51 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     ]);
   }
 
+  Widget _footer() {
+    final count = deezer ? selectedTracks.length : selectedVideos.length;
+    final sources = s.library.data.sources;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Divider(height: 12),
+      Row(children: [
+        Expanded(child: Text(addToLibrary ? 'В библиотеку' : 'На телефон', style: const TextStyle(fontWeight: FontWeight.w600))),
+        Switch(value: addToLibrary, onChanged: searching || sources.isEmpty ? null : (v) => setState(() => addToLibrary = v)),
+      ]),
+      if (addToLibrary && !widget.externalFolder) DropdownButton<String>(
+        isExpanded: true, value: sources.any((f) => f.id == folder) ? folder : null,
+        hint: const Text('Выберите папку'),
+        items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))],
+        onChanged: searching ? null : (v) { setState(() => folder = v); if (v != null) { s.settings.view['mobile.uploadFolder'] = v; s.library.saveSettings(); } }),
+      KitPillButton(icon: Icons.download_rounded, label: 'Скачать · $count', filled: true,
+        onTap: searching || count == 0 || !validDestination ? null : _enqueue),
+    ]);
+  }
+
+  Widget _scrollBody(List<Widget> children, {Widget? footer}) {
+    if (!widget.bounded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children, if (footer != null) footer]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: ListView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: children)),
+      if (footer != null) footer,
+    ]);
+  }
+
   Widget _jobCard({required String title, required String artist, required String provider,
     required String status, required bool active, required bool failed, required double progress,
-    String cover = '', String sourceTitle = '', VoidCallback? retry, VoidCallback? cancel, VoidCallback? remove}) => Card(
-      margin: const EdgeInsets.symmetric(vertical: 4), child: Padding(padding: const EdgeInsets.all(10),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          NetImage(url: cover, size: 46),
-          const SizedBox(width: 10),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text(artist.isEmpty ? provider : '$artist · $provider', maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: C.muted, fontSize: 12)),
-          ])),
-          if (remove != null) IconButton(tooltip: 'Убрать из истории', onPressed: remove, icon: const Icon(Icons.close_rounded)),
-        ]),
-        const SizedBox(height: 6),
-        if (sourceTitle.isNotEmpty) Text('Видео: $sourceTitle', maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: C.muted, fontSize: 12)),
-        Text(status, style: TextStyle(color: failed ? C.danger : C.muted, fontSize: 13)),
-        if (active) Padding(padding: const EdgeInsets.only(top: 8),
-          child: LinearProgressIndicator(value: progress > 0 ? progress : null)),
-        if (retry != null || cancel != null) Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          if (retry != null) TextButton(onPressed: retry, child: const Text('Повторить')),
-          if (cancel != null) TextButton(onPressed: cancel, child: const Text('Отмена')),
-        ]),
-      ])));
+    String cover = '', String sourceTitle = '', VoidCallback? retry, VoidCallback? cancel, VoidCallback? remove}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        NetImage(url: cover, size: 46),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(artist.isEmpty ? provider : '$artist · $provider', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
+          if (sourceTitle.isNotEmpty) Text(sourceTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
+          Text(status, maxLines: failed ? 3 : 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: failed ? C.danger : C.muted, fontSize: 12)),
+          if (active) Padding(padding: const EdgeInsets.only(top: 5), child: LinearProgressIndicator(minHeight: 3, value: progress > 0 ? progress : null)),
+        ])),
+        if (retry != null) IconButton(tooltip: 'Повторить', onPressed: retry, icon: const Icon(Icons.refresh_rounded)),
+        if (cancel != null) IconButton(tooltip: 'Отменить', onPressed: cancel, icon: const Icon(Icons.close_rounded)),
+        if (remove != null) IconButton(tooltip: 'Убрать из истории', onPressed: remove, icon: const Icon(Icons.delete_outline_rounded)),
+      ]));
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -324,13 +325,8 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
         final priority = a.priority.compareTo(b.priority);
         return priority != 0 ? priority : a.order.compareTo(b.order);
       });
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SegmentedButton<bool>(
-          segments: [const ButtonSegment(value: false, label: Text('Поиск')), ButtonSegment(value: true, label: Text('Очередь · $pending'))],
-          selected: {queue}, onSelectionChanged: (v) => setState(() { queue = v.first; message = null; })),
-        const SizedBox(height: 12),
-        if (message != null) Padding(padding: const EdgeInsets.only(bottom: 8),
-          child: Text(message!, style: const TextStyle(color: C.muted))),
+      final body = <Widget>[
+        if (message != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(message!, style: const TextStyle(color: C.muted))),
         if (!queue) _searchBody() else ...[
           if (yt.queueError != null) Text(yt.queueError!, style: const TextStyle(color: C.danger)),
           if (dz.queueError != null) Text(dz.queueError!, style: const TextStyle(color: C.danger)),
@@ -349,12 +345,26 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           ]),
           if (cards.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20),
             child: Text('Очередь пуста', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
-          for (final card in cards.take(queueLimit)) card.build(),
-          if (cards.length > queueLimit) TextButton(onPressed: () => setState(() => queueLimit += 30), child: const Text('Показать ещё')),
+          for (final priority in [0, 1, 2]) ...[
+            if (cards.any((c) => c.priority == priority)) KitSection(['Активные', 'Ожидают', 'Требуют внимания'][priority]),
+            for (final card in cards.where((c) => c.priority == priority)) card.build(),
+          ],
+          if (cards.any((c) => c.priority == 3)) TextButton(onPressed: () => setState(() => showHistory = !showHistory),
+            child: Text('${showHistory ? "Скрыть" : "Показать"} историю · ${cards.where((c) => c.priority == 3).length}')),
+          if (showHistory) ...[
+            for (final card in cards.where((c) => c.priority == 3).take(queueLimit)) card.build(),
+            if (cards.where((c) => c.priority == 3).length > queueLimit) TextButton(onPressed: () => setState(() => queueLimit += 30), child: const Text('Показать ещё')),
+          ],
           const SizedBox(height: 8),
           const Text('Можно закрыть шторку: загрузка продолжится, пока работает Cavey. После остановки процесса повторите прерванные задания.',
             style: TextStyle(color: C.muted, fontSize: 12)),
         ],
+      ];
+      final content = _scrollBody(body, footer: queue || MediaQuery.viewInsetsOf(context).bottom > 0 ? null : _footer());
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        KitSegmented<bool>(values: const [false, true], labels: ['Поиск', 'Очередь · $pending'], value: queue, onChanged: (v) => setState(() { queue = v; message = null; })),
+        const SizedBox(height: 10),
+        if (widget.bounded) Expanded(child: content) else content,
       ]);
     });
 }
