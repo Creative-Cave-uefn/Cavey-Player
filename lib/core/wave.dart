@@ -941,10 +941,17 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
 
   Future<void> prepareHomeGenres() async {
     if (_homeGenresBusy || _tagging || !lastfm.available || DateTime.now().difference(_homeGenresAt).inMinutes < 30) return;
+    final keys = <String>{for (final a in topArtists(12)) a.$1};
+    if (keys.isEmpty) return;
     _homeGenresBusy = true;
     _homeGenresAt = DateTime.now();
     try {
-      final keys = <String>{for (final a in topArtists(12)) a.$1};
+      for (final k in keys.where((k) => !_related.containsKey(k)).take(6)) {
+        final a = lib.artist(k);
+        if (a == null) continue;
+        final similar = await lastfm.similarArtists(a.name);
+        if (similar.isNotEmpty) _related[k] = similar.take(25).map((a) => a.artist.toLowerCase()).toList();
+      }
       final related = <String>{for (final k in keys) ...(_related[k] ?? const <String>[])};
       final candidates = <String>{...keys, ...related};
       for (final k in candidates.where((k) => !_tags.containsKey(k)).take(16)) {
@@ -990,7 +997,7 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
         // Never call a single artist's catalogue a mixed radio station.
         final pool = x.tracks.where((t) => t.artists.any((a) => keys.contains(a.toLowerCase()))).toList();
         if (pool.any((t) => !t.artists.any((a) => a.toLowerCase() == e.key))) add('radio:${e.key}', artist.name, pool, radio: true);
-        add('artist:${e.key}', '${artist.name} Mix', artist.tracks);
+        add('artist:${e.key}', '${artist.name} Mix', pool.isEmpty ? artist.tracks : pool);
       }
       final favoriteKeys = top.take(15).map((e) => e.key).toSet();
       final decades = <int, List<Track>>{};
