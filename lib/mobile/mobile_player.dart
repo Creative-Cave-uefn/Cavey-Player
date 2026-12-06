@@ -398,7 +398,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final nav = Navigator.of(context, rootNavigator: true);
     await collapse();
     nav.push(MaterialPageRoute<void>(
-        builder: (_) => CollectionPage(services: s, title: pick.title, tracks: pick.tracks, cover: pick.cover)));
+        builder: (_) => pick.artist != null ? LocalArtistPage(services: s, keyName: pick.artist!.key, fallback: pick.artist!) : CollectionPage(services: s, title: pick.title, tracks: pick.tracks, cover: pick.cover)));
   }
 
   static String time(Duration d) {
@@ -463,12 +463,12 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final radius = full ? 0.0 : L(30, 38, pc);
 
     // Нижний блок управления: высота нужна, чтобы обложка в квадрате не налезала на него
-    const controlsH = 252.0;
+    final controlsH = s.wave.active && w < 390 ? 300.0 : 260.0;
     // Квадрат — по центру места между ручкой и блоком управления, а не прижат к ручке
     final sqAvail = h - top - 40 - controlsH - controlsBottom - 12;
-    final sqSide = math.max(160.0, math.min(w - 48, sqAvail));
+    final sqSide = math.max(0.0, math.min(w - 48, sqAvail));
     final sqTop = top + 40 + math.max(0.0, (sqAvail - sqSide) / 2);
-    final Rect sq = wide ? Rect.fromLTWH(0, 0, w, math.min(w * 1.3, h * 0.62)) : Rect.fromLTWH((w - sqSide) / 2, sqTop, sqSide, sqSide);
+    final Rect sq = wide ? Rect.fromLTWH(0, 0, w, math.max(0.0, math.min(w * 1.3, math.min(h * 0.62, h - controlsH - controlsBottom + 20)))) : Rect.fromLTWH((w - sqSide) / 2, sqTop, sqSide, sqSide);
     final small = Rect.fromLTWH(24, top + 30, 56, 56);
     final target = lr(sq, small, lv);
     final strip = Rect.fromLTWH(bar.left, bar.top, stripW, bar.height);
@@ -684,7 +684,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
     final pl = s.player;
     final liked = s.library.isLiked(t.id);
     final likeBtn = _PressCircle(
-      size: 34,
+      size: 48,
       bg: const Color(0x29FFFFFF),
       onTap: () {
         HapticFeedback.lightImpact();
@@ -693,7 +693,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
       child: Icon(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 20, color: liked ? C.accent : Colors.white),
     );
     final moreBtn = _PressCircle(
-      size: 34,
+      size: 48,
       bg: const Color(0x29FFFFFF),
       onTap: () => showTrackMenu(context, s, t, onToast: (m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)))),
       child: const Icon(Icons.more_horiz_rounded, size: 20, color: Colors.white),
@@ -769,7 +769,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                           ]),
                         ),
                       ),
-                      if (s.wave.active) ...[
+                      if (s.wave.active && w >= 390) ...[
                         _PressCircle(size: 34, bg: const Color(0x29FFFFFF), onTap: s.wave.dislike, child: const Icon(Icons.thumb_down_alt_outlined, size: 18, color: Colors.white)),
                         const SizedBox(width: 8),
                         _PressCircle(
@@ -818,6 +818,10 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
               _PressCircle(size: 72, onTap: pl.next, child: const Icon(Icons.fast_forward_rounded, size: 44, color: Colors.white)),
             ]),
             const SizedBox(height: 8),
+            if (s.wave.active && w < 390 && lv < 0.5) Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              _PressCircle(size: 44, onTap: s.wave.dislike, child: const Icon(Icons.thumb_down_alt_outlined, size: 20)),
+              _PressCircle(size: 44, onTap: s.wave.upvote, child: Icon(Icons.thumb_up_alt_rounded, size: 20, color: s.wave.isUpvoted(t.id) ? C.accent : C.text)),
+            ]),
             Row(children: [
               _PressCircle(
                 size: 44,
