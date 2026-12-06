@@ -53,7 +53,7 @@ void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.z
 /// Компактный центр аккаунта — обычная модальная панель, не ZoomPageRoute.
 /// Встроенный BottomSheet использует один animation controller для открытия,
 /// жеста и закрытия; отдельный Transform.translate при смахивании не нужен.
-ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required WidgetBuilder builder, required MobileServices services, bool expanded = false}) {
+ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required WidgetBuilder builder, MobileServices? services, bool expanded = false}) {
   ZoomSource.rect = null;
   ZoomSource.takeCover();
   final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -77,8 +77,8 @@ ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required Wi
 
 /// A single tinted surface includes the handle, header and content.
 class CaveySheet extends StatelessWidget {
-  const CaveySheet({super.key, required this.services, required this.child, this.expanded = false});
-  final MobileServices services;
+  const CaveySheet({super.key, this.services, required this.child, this.expanded = false});
+  final MobileServices? services;
   final Widget child;
   final bool expanded;
 
@@ -86,8 +86,8 @@ class CaveySheet extends StatelessWidget {
   Widget build(BuildContext context) => Material(
     color: C.bg,
     child: Stack(children: [
-      Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: Stack(fit: StackFit.expand, children: [
-        MobileAmbient(services: services, overlay: true, preferTrack: true, compactTint: true),
+      if (services != null) Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: Stack(fit: StackFit.expand, children: [
+        MobileAmbient(services: services!, overlay: true, preferTrack: true, compactTint: true),
         ColoredBox(color: C.panel.withValues(alpha: 0.46)),
       ])))),
       SafeArea(top: false, child: Padding(
