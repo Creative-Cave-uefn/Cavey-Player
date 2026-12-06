@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -546,13 +547,58 @@ Widget _iconSquare(IconData icon, Color bg, Color fg) => ColoredBox(color: bg, c
 
 // ───────────────────────────── Главная ─────────────────────────────
 
-class HomeTab extends StatelessWidget {
+class HomeTab extends StatefulWidget {
   const HomeTab({super.key, required this.services, required this.onProfile, required this.onTab, required this.onToast, required this.onRefresh});
   final MobileServices services;
   final VoidCallback onProfile;
   final void Function(int tab) onTab;
   final void Function(String) onToast;
   final Future<void> Function() onRefresh;
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
+  MobileServices get services => widget.services;
+  String get _pinsKey => 'mobile.homePins.${services.settings.hubId}.${services.library.me}';
+  List<String> get _pins {
+    try {
+      final raw = jsonDecode(services.settings.viewOf(_pinsKey, '[]'));
+      return raw is List ? raw.whereType<String>().take(6).toList() : [];
+    } catch (_) { return []; }
+  }
+
+  Future<void> _pickTile(int slot, {Playlist? playlist}) async {
+    final s = services;
+    final key = _pinsKey;
+    final picked = await Navigator.of(context).push(accountSheetRoute<String>(context, services: s, builder: (context) => ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .7),
+      child: ListView(shrinkWrap: true, children: [
+        const KitSection('Быстрая плитка'),
+        if (playlist != null) ListTile(leading: const Icon(Icons.play_arrow_rounded), title: const Text('Слушать'), onTap: () => Navigator.pop(context, ':play')),
+        ListTile(leading: const Icon(Icons.auto_awesome_rounded), title: const Text('Автоматический выбор'), onTap: () => Navigator.pop(context, ':auto')),
+        for (final p in s.library.visiblePlaylists) ListTile(
+          title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(_songs(s.library.playlistTracks(p.id).length)),
+          onTap: () => Navigator.pop(context, p.id)),
+      ]),
+    )));
+    if (!mounted || picked == null || key != _pinsKey) return;
+    if (picked == ':play' && playlist != null) {
+      final tracks = s.library.playlistTracks(playlist.id);
+      if (tracks.isNotEmpty) playTracks(context, s, tracks, 0);
+      return;
+    }
+    final saved = _pins;
+    final pins = List<String>.generate(6, (i) => i < saved.length ? saved[i] : '');
+    if (picked != ':auto') {
+      for (var i = 0; i < pins.length; i++) { if (pins[i] == picked) pins[i] = ''; }
+    }
+    pins[slot] = picked == ':auto' ? '' : picked;
+    s.settings.view[key] = jsonEncode(pins);
+    await s.library.saveSettings();
+    if (mounted) setState(() {});
+  }
 
   String _greeting() {
     final h = DateTime.now().hour;
@@ -565,11 +611,33 @@ class HomeTab extends StatelessWidget {
     final s = services;
     final lib = s.library;
     final played = recentlyPlayedAlbums(s);
-    final added = recentlyAddedAlbums(s);
+    final recent = recentlyAddedAlbums(s);
+    final added = recent.length < 12 ? recentlyAddedAlbums(s, days: null) : recent;
     final me = lib.me ?? '';
     final myLists = [for (final p in lib.visiblePlaylists) if (p.by == me) p];
     final otherLists = [for (final p in lib.visiblePlaylists) if (p.by != me) p];
     final lists = [...myLists, ...otherLists];
+    final plays = <String, int>{};
+    final member = s.social.members[lib.me];
+    if (member != null) {
+      for (final day in member.plays.values) {
+        day.forEach((id, n) { final k = lib.data.resolve(id); plays[k] = (plays[k] ?? 0) + n; });
+      }
+    }
+    final scores = {for (final p in lists) p.id: lib.playlistTracks(p.id).fold<int>(0, (v, t) => v + (plays[t.id] ?? 0))};
+    lists.sort((a, b) { final n = (scores[b.id] ?? 0).compareTo(scores[a.id] ?? 0); return n == 0 ? b.createdAt.compareTo(a.createdAt) : n; });
+    final pins = _pins;
+    final slots = List<Playlist?>.filled(6, null);
+    final used = <String>{};
+    for (var i = 0; i < pins.length; i++) {
+      final p = lists.where((p) => p.id == pins[i]).firstOrNull;
+      if (p != null && used.add(p.id)) slots[i] = p;
+    }
+    for (var i = 0; i < slots.length; i++) {
+      if (slots[i] != null) continue;
+      final p = lists.where((p) => !used.contains(p.id)).firstOrNull;
+      if (p != null) { used.add(p.id); slots[i] = p; }
+    }
 
 
     // Плитки: любимое, волна, скачанное и три последних плейлиста или альбома
@@ -589,34 +657,31 @@ class HomeTab extends StatelessWidget {
         },
       ),
     ];
-    for (final p in lists) {
-      if (tiles.length >= 8) break;
+    for (var i = 0; i < slots.length; i++) {
+      final slot = i;
+      final p = slots[slot];
+      if (p == null) {
+        tiles.add(QuickTile(title: 'Добавить плейлист', leading: _iconSquare(Icons.add_rounded, C.surface, C.muted),
+          onTap: () => _pickTile(slot), onLongPress: () => _pickTile(slot)));
+        continue;
+      }
       final tracks = lib.playlistTracks(p.id);
       final art = playlistArt(lib, p, tracks);
-      tiles.add(QuickTile(
-        title: p.name,
-        leading: art.track == null
-            ? _iconSquare(Icons.queue_music_rounded, const Color(0x1FFFFFFF), C.muted)
-            : PlaylistArt(services: s, playlist: p, tracks: tracks, size: 56, radius: 0),
-        coverTrack: art.track,
-        coverFile: art.file,
-        services: s,
+      tiles.add(QuickTile(title: p.name,
+        leading: art.track == null ? _iconSquare(Icons.queue_music_rounded, C.surface, C.muted)
+          : PlaylistArt(services: s, playlist: p, tracks: tracks, size: 56, radius: 0),
+        coverTrack: art.track, coverFile: art.file, services: s,
         onTap: () => openPlaylist(context, s, p),
-        onLongPress: () => playTracks(context, s, tracks, 0),
-      ));
-    }
-    while (tiles.length < 8) {
-      tiles.add(QuickTile(title: 'Плейлисты', leading: _iconSquare(Icons.add_rounded, C.surface, C.muted),
-        onTap: () => openPage(context, PlaylistsPage(services: s))));
+        onLongPress: () => _pickTile(slot, playlist: p)));
     }
 
     return CaveyRefresh(
-      onRefresh: onRefresh,
+      onRefresh: widget.onRefresh,
       child: ListView(physics: const AlwaysScrollableScrollPhysics(), cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
-        HubHeader(services: s, title: _greeting(), onProfile: onProfile, actions: [
+        HubHeader(services: s, title: _greeting(), onProfile: widget.onProfile, actions: [
           HeaderButton(icon: Icons.add_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
         ]),
-        if (s.updater.available != null) UpdateBanner(updater: s.updater, onToast: onToast),
+        if (s.updater.available != null) UpdateBanner(updater: s.updater, onToast: widget.onToast),
         HandoffCard(services: s),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
