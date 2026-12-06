@@ -14,12 +14,7 @@ class _AccountSheet extends StatelessWidget {
     final s = services;
     final email = s.library.me ?? s.accounts.primary?.email ?? '';
     void choose(_AccountDestination value) => Navigator.of(context).pop(value);
-    return Stack(children: [
-      Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: Stack(fit: StackFit.expand, children: [
-        MobileAmbient(services: s, overlay: true, preferTrack: true, compactTint: true),
-        ColoredBox(color: C.panel.withValues(alpha: 0.62)),
-      ])))),
-      SafeArea(
+    return SafeArea(
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.78),
@@ -79,8 +74,7 @@ class _AccountSheet extends StatelessWidget {
           ]),
         ),
       ),
-      ),
-    ]);
+    );
   }
 }
 
