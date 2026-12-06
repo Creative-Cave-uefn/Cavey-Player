@@ -678,7 +678,7 @@ def resolve(value, playlist, qjs):
         info = ydl.extract_info(value if playlist or value.startswith('https://') else 'ytsearch15:' + value, download=False)
         out = []
         seen = set()
-        rows = (info or {}).get('entries') or ([info] if info and info.get('id') else [])
+        rows = ((info or {}).get('entries') or []) if playlist or (info or {}).get('_type') in ('playlist', 'multi_video') else ([info] if info and info.get('id') else [])
         for row in rows:
             if not row:
                 continue
