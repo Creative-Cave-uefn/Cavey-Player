@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/deezer_catalog_link.dart';
 import '../core/deezer_mobile_download.dart';
@@ -30,18 +32,38 @@ class MobileYoutubePage extends StatelessWidget {
 class MobileDownloadPanel extends StatefulWidget {
   const MobileDownloadPanel({super.key, required this.services, this.initialInput = '',
     this.initialFolder, this.initialDeezer = false, this.externalFolder = false,
-    this.initialQueue = false, this.bounded = false});
+    this.initialQueue = false, this.bounded = false, this.controlledSource = false});
   final MobileServices services;
   final String initialInput;
   final String? initialFolder;
-  final bool initialDeezer, externalFolder, initialQueue, bounded;
+  final bool initialDeezer, externalFolder, initialQueue, bounded, controlledSource;
 
   @override
   State<MobileDownloadPanel> createState() => _MobileDownloadPanelState();
 }
 
+class _DownloadDraft {
+  const _DownloadDraft({required this.key, required this.input, required this.deezer, required this.videos, required this.tracks,
+    required this.albums, required this.catalog, required this.selectedVideos, required this.selectedTracks});
+  final String key, input;
+  final bool deezer;
+  final List<MobileYoutubeEntry> videos;
+  final List<WebTrack> tracks;
+  final List<WebAlbum> albums;
+  final WebTrack? catalog;
+  final Set<String> selectedVideos;
+  final Set<int> selectedTracks;
+}
+final _drafts = Expando<_DownloadDraft>();
+String _draftKey(MobileServices s) => '${s.settings.hubId}|${s.library.me}';
+bool lastDownloadDeezer(MobileServices s) {
+  final draft = _drafts[s];
+  return draft == null || draft.key != _draftKey(s) ? true : draft.deezer;
+}
+
 class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   late final TextEditingController input = TextEditingController(text: widget.initialInput);
+  late final String _ownerKey = _draftKey(s);
   late bool deezer = widget.initialDeezer;
   late bool queue = widget.initialQueue;
   bool searching = false, addToLibrary = true, showHistory = false;
@@ -62,13 +84,41 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     final preferred = widget.initialFolder ?? s.settings.viewOf('mobile.uploadFolder', '');
     folder = sources.any((f) => f.id == preferred) ? preferred : sources.firstOrNull?.id;
     addToLibrary = folder != null;
+    final draft = _drafts[s];
+    if (widget.initialInput.trim().isEmpty && draft != null && draft.key == _ownerKey && draft.deezer == deezer) {
+      input.text = draft.input;
+      videos = List.of(draft.videos);
+      tracks = List.of(draft.tracks);
+      albums = List.of(draft.albums);
+      catalogTrack = draft.catalog;
+      selectedVideos.addAll(draft.selectedVideos);
+      selectedTracks.addAll(draft.selectedTracks);
+    }
     if (widget.initialInput.trim().isNotEmpty && !queue) {
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _search(); });
     }
   }
 
   @override
-  void dispose() { input.dispose(); super.dispose(); }
+  void didUpdateWidget(covariant MobileDownloadPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controlledSource && oldWidget.initialDeezer != widget.initialDeezer && !searching) {
+      deezer = widget.initialDeezer;
+      queue = false;
+      _reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_ownerKey == _draftKey(s)) {
+      _drafts[s] = _DownloadDraft(key: _ownerKey, input: input.text, deezer: deezer,
+        videos: List.of(videos), tracks: List.of(tracks), albums: List.of(albums), catalog: catalogTrack,
+        selectedVideos: Set.of(selectedVideos), selectedTracks: Set.of(selectedTracks));
+    }
+    input.dispose();
+    super.dispose();
+  }
 
   String? get destination => widget.externalFolder ? widget.initialFolder : folder;
   bool get validDestination => !addToLibrary ||
@@ -84,7 +134,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     setState(() { searching = true; message = null; });
     try { await task(); }
     catch (e) { if (mounted) setState(() => message = e.toString()); }
-    finally { if (mounted) setState(() => searching = false); }
+    finally { if (mounted) setState(() { searching = false; if (widget.controlledSource && deezer != widget.initialDeezer) { deezer = widget.initialDeezer; queue = false; _reset(); } }); }
   }
 
   Future<void> _search() => _guard(() async {
@@ -190,15 +240,17 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     final maxSelected = deezer && total > 200 ? 200 : total;
     final allSelected = count == maxSelected;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      KitSegmented<bool>(values: const [true, false], labels: const ['Deezer', 'YouTube'], value: deezer,
+      if (!widget.controlledSource) KitSegmented<bool>(values: const [true, false], labels: const ['Deezer', 'YouTube'], value: deezer,
         onChanged: (v) { if (!searching) setState(() { deezer = v; _reset(); }); }),
       const SizedBox(height: 10),
       TextField(controller: input, enabled: !searching, textInputAction: TextInputAction.search,
         onChanged: (_) => setState(_reset), onSubmitted: (_) => _search(),
         decoration: InputDecoration(hintText: deezer ? 'Трек, альбом или ссылка Deezer' : 'Название или ссылка YouTube',
           prefixIcon: const Icon(Icons.search_rounded),
-          suffixIcon: IconButton(tooltip: 'Найти', onPressed: searching || input.text.trim().isEmpty ? null : _search,
-            icon: const Icon(Icons.arrow_forward_rounded)))),
+          suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'Вставить ссылку', onPressed: searching ? null : () async { final value = (await Clipboard.getData(Clipboard.kTextPlain))?.text; if (!mounted || value == null) return; setState(() { input.text = value.trim(); _reset(); }); }, icon: const Icon(Icons.content_paste_rounded)),
+            IconButton(tooltip: 'Найти', onPressed: searching || input.text.trim().isEmpty ? null : () { FocusManager.instance.primaryFocus?.unfocus(); _search(); }, icon: const Icon(Icons.arrow_forward_rounded)),
+          ]))),
       if (searching) const LinearProgressIndicator(),
       if (catalogTrack != null && !deezer) ListTile(contentPadding: EdgeInsets.zero,
         leading: NetImage(url: catalogTrack!.cover, size: 52),
@@ -266,7 +318,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
         isExpanded: true, value: sources.any((f) => f.id == folder) ? folder : null,
         hint: const Text('Выберите папку'),
         items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))],
-        onChanged: searching ? null : (v) { setState(() => folder = v); if (v != null) { s.settings.view['mobile.uploadFolder'] = v; s.library.saveSettings(); } }),
+        onChanged: searching ? null : (v) { setState(() => folder = v); if (v != null) { s.settings.view['mobile.uploadFolder'] = v; unawaited(s.library.saveSettings()); } }),
       KitPillButton(icon: Icons.download_rounded, label: 'Скачать · $count', filled: true,
         onTap: searching || count == 0 || !validDestination ? null : _enqueue),
     ]);
@@ -360,7 +412,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
             style: TextStyle(color: C.muted, fontSize: 12)),
         ],
       ];
-      final content = _scrollBody(body, footer: queue || MediaQuery.viewInsetsOf(context).bottom > 0 ? null : _footer());
+      final content = _scrollBody(body, footer: queue || MediaQuery.viewInsetsOf(context).bottom > 0 || (selectedTracks.isEmpty && selectedVideos.isEmpty) ? null : _footer());
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         KitSegmented<bool>(values: const [false, true], labels: ['Поиск', 'Очередь · $pending'], value: queue, onChanged: (v) => setState(() { queue = v; message = null; })),
         const SizedBox(height: 10),
