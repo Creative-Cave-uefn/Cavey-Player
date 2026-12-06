@@ -23,6 +23,7 @@ import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_ambient.dart';
 import 'mobile_hub.dart';
+import 'mobile_download_job.dart';
 import 'mobile_kit.dart';
 import 'mobile_lyrics.dart';
 import 'mobile_media.dart';
