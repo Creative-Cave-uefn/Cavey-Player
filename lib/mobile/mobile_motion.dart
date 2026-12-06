@@ -53,23 +53,51 @@ void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.z
 /// Компактный центр аккаунта — обычная модальная панель, не ZoomPageRoute.
 /// Встроенный BottomSheet использует один animation controller для открытия,
 /// жеста и закрытия; отдельный Transform.translate при смахивании не нужен.
-ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required WidgetBuilder builder}) {
+ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required WidgetBuilder builder, required MobileServices services, bool expanded = false}) {
   final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   return ModalBottomSheetRoute<T>(
-    builder: builder,
+    builder: (context) => CaveySheet(services: services, expanded: expanded, child: Builder(builder: builder)),
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     modalBarrierColor: const Color(0x73000000),
-    backgroundColor: C.panel,
+    backgroundColor: Colors.transparent,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
     clipBehavior: Clip.antiAlias,
     constraints: const BoxConstraints(maxWidth: 560),
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    showDragHandle: false,
     enableDrag: true,
     sheetAnimationStyle: reduce
         ? AnimationStyle.noAnimation
         : AnimationStyle(duration: const Duration(milliseconds: 320), reverseDuration: const Duration(milliseconds: 240)),
+  );
+}
+
+/// A single tinted surface includes the handle, header and content.
+class CaveySheet extends StatelessWidget {
+  const CaveySheet({super.key, required this.services, required this.child, this.expanded = false});
+  final MobileServices services;
+  final Widget child;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: C.bg,
+    child: Stack(children: [
+      Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: Stack(fit: StackFit.expand, children: [
+        MobileAmbient(services: services, overlay: true, preferTrack: true, compactTint: true),
+        ColoredBox(color: C.panel.withValues(alpha: 0.46)),
+      ])))),
+      SafeArea(top: false, child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min, children: [
+          const SizedBox(height: 24, child: Center(child: SizedBox(width: 36, height: 4, child: DecoratedBox(
+            decoration: BoxDecoration(color: Color(0x99FFFFFF), borderRadius: BorderRadius.all(Radius.circular(3))),
+          )))),
+          if (expanded) Expanded(child: child) else Flexible(child: child),
+        ]),
+      )),
+    ]),
   );
 }
 
