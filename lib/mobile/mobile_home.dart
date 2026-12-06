@@ -556,6 +556,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
 
   void selectTab(int i) {
     if (i == tab) return;
+    if (tab == 2) rememberSearch();
     HapticFeedback.selectionClick();
     final from = hotbar.indexOf(tab), to = hotbar.indexOf(i);
     setState(() {
@@ -1823,6 +1824,7 @@ class CollectionPage extends StatelessWidget {
 
   void play(BuildContext context, {bool shuffle = false}) {
     if (tracks.isEmpty) return;
+    if (playlistId != null) rememberHomePlaylist(services, playlistId!);
     final p = services.player;
     if (p.shuffle != shuffle) p.toggleShuffle();
     playTracks(context, services, tracks, shuffle ? math.Random().nextInt(tracks.length) : 0);
@@ -2029,7 +2031,7 @@ class CollectionPage extends StatelessWidget {
                   services: services,
                   track: tracks[i],
                   index: i + 1,
-                  onTap: () => playTracks(context, services, tracks, i),
+                  onTap: () { if (playlistId != null) rememberHomePlaylist(services, playlistId!); playTracks(context, services, tracks, i); },
                   onToast: (m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m))),
                 ),
               ),
