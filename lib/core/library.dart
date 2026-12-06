@@ -1624,7 +1624,7 @@ class LibraryController extends ChangeNotifier {
       final r = when(b).compareTo(when(a));
       return r != 0 ? r : a.id.compareTo(b.id);
     });
-    return list.length > 300 ? list.sublist(0, 300) : list;
+    return list; // The mobile album shelf deduplicates across the full chronological index.
   }
 
   /// Ключ «одна и та же песня»: первый исполнитель и название без мусора вроде
