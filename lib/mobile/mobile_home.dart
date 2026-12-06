@@ -1040,7 +1040,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       )),
       Expanded(child: q.isEmpty ? ListView(children: [
         if (searchHistory.isNotEmpty) ...[
-          ShelfTitle('Недавние запросы', onMore: () { setState(() { s.settings.view['mobile.searchHistory.${s.settings.hubId}.${s.library.me}'] = '[]'; }); unawaited(s.library.saveSettings()); }),
+          Row(children: [const Expanded(child: ShelfTitle('Недавние запросы')), TextButton(onPressed: () { setState(() { s.settings.view['mobile.searchHistory.${s.settings.hubId}.${s.library.me}'] = '[]'; }); unawaited(s.library.saveSettings()); }, child: const Text('Очистить'))]),
           for (final item in searchHistory) ListTile(leading: const Icon(Icons.history_rounded), title: Text(item), onTap: () => applySearch(item)),
         ],
         if (s.wave.topArtists(6).isNotEmpty) ...[
