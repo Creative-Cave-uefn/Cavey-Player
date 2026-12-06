@@ -248,7 +248,7 @@ class MobileDeezerService extends ChangeNotifier {
           if (!await _changed()) throw StateError(_error);
           if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Исходный аккаунт или папка недоступны');
           if (_cancelRequested) throw StateError('Отменено');
-          job.status = 'Скачиваю «${job.title}»…';
+          job.status = 'Ожидает загрузчик…';
           notifyListeners();
           final downloaded = await _downloadTrack(job);
           job.file = downloaded.file.path;
@@ -300,6 +300,8 @@ class MobileDeezerService extends ChangeNotifier {
       if (_cancelRequested) throw StateError('Отменено');
       if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Аккаунт или папка изменились');
       if (!hasArl) throw StateError('Укажите ARL в настройках Deezer');
+      job.status = 'Скачиваю «${job.title}»…';
+      notifyListeners();
       return MobileDeezerDownload.download(_arl, job.trackId,
         quality: _quality, outputDir: dir.path);
     });
