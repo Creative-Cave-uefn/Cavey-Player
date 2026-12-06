@@ -146,7 +146,12 @@ class MobileYoutubeService extends ChangeNotifier {
     job.status = 'В очереди';
     job.progress = 0;
     _queueError = null;
-    await _changed();
+    try { await _changed(); } catch (_) {
+      job.state = MobileDownloadState.interrupted;
+      job.status = 'Не удалось сохранить очередь. Повторите.';
+      notifyListeners();
+      rethrow;
+    }
     unawaited(_pump());
   }
 
@@ -211,7 +216,14 @@ class MobileYoutubeService extends ChangeNotifier {
           _active = null;
           _uploading = false;
           _cancelRequested = false;
-          try { await _changed(); } catch (_) { break; }
+          try { await _changed(); } catch (_) {
+            for (final waiting in _jobs.where((j) => j.state == MobileDownloadState.queued)) {
+              waiting.state = MobileDownloadState.interrupted;
+              waiting.status = 'Не удалось сохранить очередь. Повторите.';
+            }
+            notifyListeners();
+            break;
+          }
         }
       }
     } finally {
@@ -245,6 +257,7 @@ class MobileYoutubeService extends ChangeNotifier {
       if (_cancelRequested) throw StateError('Отменено');
       final response = await MobileDownloadGate.run(() async {
         if (_cancelRequested) throw StateError('Отменено');
+        if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Аккаунт или папка изменились');
         _nativeDownloading = true;
         try {
           return await _channel.invokeMapMethod<String, dynamic>('download', {'url': job.url});
