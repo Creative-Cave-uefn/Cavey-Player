@@ -22,6 +22,7 @@ class _HomeDiscoveryState extends State<HomeDiscovery> {
     final s = widget.services;
     return AnimatedBuilder(animation: Listenable.merge([s.wave, s.library, s.social]), builder: (_, __) {
       final mixes = s.wave.homeMixes();
+      if (mixes.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(s.wave.prepareHomeGenres()); });
       final radios = mixes.where((m) => m.radio).toList();
       final other = mixes.where((m) => !m.radio).toList();
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -139,7 +140,7 @@ class HomeMixPage extends StatelessWidget {
       })],
       child: CustomScrollView(slivers: [
         SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
-          HomeMixArt(services: s, mix: mix, size: math.min(220, MediaQuery.sizeOf(context).width - 48)),
+          HomeMixArt(services: s, mix: mix, size: math.min(220.0, MediaQuery.sizeOf(context).width - 48)),
           const SizedBox(height: 12),
           Text(mix.title, textAlign: TextAlign.center, style: display(26)),
           Text('${_songs(mix.tracks.length)} · персональная подборка', style: const TextStyle(color: C.muted)),
