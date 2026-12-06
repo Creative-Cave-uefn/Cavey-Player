@@ -24,6 +24,7 @@ import '../ui/theme.dart';
 import 'mobile_ambient.dart';
 import 'mobile_hub.dart';
 import 'mobile_download_job.dart';
+import 'mobile_design_logic.dart';
 import 'mobile_kit.dart';
 import 'mobile_lyrics.dart';
 import 'mobile_media.dart';
@@ -2397,7 +2398,7 @@ class _BarPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (value <= 0) return;
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width * value, size.height), Paint()..color = C.accent);
+    canvas.drawRect(Rect.fromLTWH(0, 0, progressWidth(value, size.width), size.height), Paint()..color = C.accent);
   }
 
   @override
