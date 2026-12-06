@@ -49,6 +49,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   List<MobileYoutubeEntry> videos = [];
   List<WebTrack> tracks = [];
   List<WebAlbum> albums = [];
+  WebTrack? catalogTrack;
   final selectedVideos = <String>{};
   final selectedTracks = <int>{};
   int resultLimit = 40, queueLimit = 30;
@@ -74,7 +75,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
       (destination != null && s.library.data.sources.any((f) => f.id == destination) && s.library.me != null);
 
   void _reset() {
-    videos = []; tracks = []; albums = [];
+    videos = []; tracks = []; albums = []; catalogTrack = null;
     selectedVideos.clear(); selectedTracks.clear(); resultLimit = 40; message = null;
   }
 
@@ -121,6 +122,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
       if (catalog != null) {
         if (catalog.kind != DeezerCatalogKind.track) throw const FormatException('Для поиска YouTube введите название трека или ссылку YouTube');
         final track = await s.web.catalogTrackById(catalog.id);
+        if (mounted) setState(() => catalogTrack = track);
         query = '${track.artist} ${track.title}';
       }
       final found = await s.youtube.resolve(query);
@@ -139,39 +141,41 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   });
 
   Future<void> _setArl() async {
-    final ctl = TextEditingController();
-    try {
-      final value = await showDialog<String>(context: context, builder: (d) => AlertDialog(
-        backgroundColor: C.panel, title: const Text('Deezer ARL'),
-        content: TextField(controller: ctl, obscureText: true, autocorrect: false,
-          enableSuggestions: false, decoration: const InputDecoration(labelText: 'ARL аккаунта')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
-          TextButton(onPressed: () => Navigator.pop(d, ctl.text.trim()), child: const Text('Сохранить')),
-        ]));
-      if (value != null && value.isNotEmpty) s.deezerDownload.setArl(value);
-    } finally { ctl.dispose(); }
+    var draft = '';
+    final value = await showDialog<String>(context: context, builder: (d) => AlertDialog(
+      backgroundColor: C.panel, title: const Text('Deezer ARL'),
+      content: TextField(obscureText: true, autocorrect: false, enableSuggestions: false,
+        onChanged: (v) => draft = v, decoration: const InputDecoration(labelText: 'ARL аккаунта')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
+        TextButton(onPressed: () => Navigator.pop(d, draft.trim()), child: const Text('Сохранить')),
+      ]));
+    if (value != null && value.isNotEmpty) s.deezerDownload.setArl(value);
   }
 
   Future<void> _enqueue() => _guard(() async {
     if (!validDestination) throw StateError('Выберите доступную папку или сохранение на телефон');
     final target = addToLibrary ? destination : null;
     int count;
+    final requested = deezer ? selectedTracks.length : selectedVideos.length;
     if (deezer) {
+      if (requested > 200) throw StateError('Выберите не более 200 треков за один раз');
       if (!s.deezerDownload.hasArl) {
         await _setArl();
         if (!mounted || !s.deezerDownload.hasArl) return;
       }
-      count = s.deezerDownload.enqueueMany(tracks.where((t) => selectedTracks.contains(t.id)),
+      count = await s.deezerDownload.enqueueMany(tracks.where((t) => selectedTracks.contains(t.id)),
         uploadFolderId: target, localOnly: !addToLibrary);
     } else {
       count = await s.youtube.enqueue(videos.where((v) => selectedVideos.contains(v.id))
-        .map((v) => (url: v.url, title: v.title)), uploadFolderId: target);
+        .map((v) => (url: v.url, title: v.title)), uploadFolderId: target,
+        catalogTrack: catalogTrack, channels: {for (final v in videos) v.id: v.channel});
     }
     if (mounted) setState(() {
-      selectedTracks.clear(); selectedVideos.clear();
-      message = count == 0 ? 'Уже в очереди или достигнут лимит' : 'Добавлено в очередь: $count';
-      if (count > 0) queue = true;
+      if (count > 0) {
+        selectedTracks.clear(); selectedVideos.clear(); queue = true;
+      }
+      message = count == 0 ? 'Уже в очереди или достигнут лимит' : 'Добавлено в очередь: $count из $requested';
     });
   });
 
@@ -183,6 +187,8 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   Widget _searchBody() {
     final count = deezer ? selectedTracks.length : selectedVideos.length;
     final total = deezer ? tracks.map((t) => t.id).toSet().length : videos.length;
+    final maxSelected = deezer && total > 200 ? 200 : total;
+    final allSelected = count == maxSelected;
     final sources = s.library.data.sources;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SegmentedButton<bool>(
@@ -201,6 +207,11 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           suffixIcon: IconButton(tooltip: 'Найти', onPressed: searching || input.text.trim().isEmpty ? null : _search,
             icon: const Icon(Icons.arrow_forward_rounded)))),
       if (searching) const LinearProgressIndicator(),
+      if (catalogTrack != null && !deezer) ListTile(contentPadding: EdgeInsets.zero,
+        leading: NetImage(url: catalogTrack!.cover, size: 52),
+        title: Text(catalogTrack!.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Text('${catalogTrack!.artist} · каталог Deezer'),
+        trailing: const Icon(Icons.music_note_rounded)),
       if (deezer) Row(children: [
         Expanded(child: Text(s.deezerDownload.hasArl ? 'Deezer: аккаунт подключён' : 'Для полного аудио нужен ARL',
           style: const TextStyle(color: C.muted, fontSize: 12))),
@@ -219,13 +230,13 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           Expanded(child: Text('Выбрано $count из $total', style: const TextStyle(color: C.muted))),
           TextButton(onPressed: searching ? null : () => setState(() {
             if (deezer) {
-              if (count == total) { selectedTracks.clear(); }
-              else { selectedTracks.addAll(tracks.map((t) => t.id)); }
+              if (allSelected) { selectedTracks.clear(); }
+              else { selectedTracks..clear()..addAll(tracks.map((t) => t.id).toSet().take(maxSelected)); }
             } else {
-              if (count == total) { selectedVideos.clear(); }
+              if (allSelected) { selectedVideos.clear(); }
               else { selectedVideos.addAll(videos.map((v) => v.id)); }
             }
-          }), child: Text(count == total ? 'Снять выбор' : 'Выбрать все')),
+          }), child: Text(allSelected ? 'Снять выбор' : maxSelected < total ? 'Первые $maxSelected' : 'Выбрать все')),
         ]),
         FilledButton.icon(onPressed: searching || count == 0 || !validDestination ? null : _enqueue,
           icon: const Icon(Icons.download_rounded), label: Text('В очередь · $count')),
@@ -237,7 +248,10 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           secondary: NetImage(url: t.cover, size: 48), title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
           value: selectedTracks.contains(t.id), onChanged: searching ? null : (on) => setState(() {
-            if (on == true) { selectedTracks.add(t.id); } else { selectedTracks.remove(t.id); }
+            if (on == true) {
+              if (selectedTracks.length < 200) { selectedTracks.add(t.id); }
+              else { message = 'Не более 200 треков за один раз'; }
+            } else { selectedTracks.remove(t.id); }
           })),
         if (tracks.length > resultLimit) TextButton(onPressed: () => setState(() => resultLimit += 40), child: const Text('Показать ещё')),
         if (albums.isNotEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Альбомы')),
@@ -259,7 +273,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
 
   Widget _jobCard({required String title, required String artist, required String provider,
     required String status, required bool active, required bool failed, required double progress,
-    String cover = '', VoidCallback? retry, VoidCallback? cancel, VoidCallback? remove}) => Card(
+    String cover = '', String sourceTitle = '', VoidCallback? retry, VoidCallback? cancel, VoidCallback? remove}) => Card(
       margin: const EdgeInsets.symmetric(vertical: 4), child: Padding(padding: const EdgeInsets.all(10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
@@ -273,6 +287,8 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           if (remove != null) IconButton(tooltip: 'Убрать из истории', onPressed: remove, icon: const Icon(Icons.close_rounded)),
         ]),
         const SizedBox(height: 6),
+        if (sourceTitle.isNotEmpty) Text('Видео: $sourceTitle', maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: C.muted, fontSize: 12)),
         Text(status, style: TextStyle(color: failed ? C.danger : C.muted, fontSize: 13)),
         if (active) Padding(padding: const EdgeInsets.only(top: 8),
           child: LinearProgressIndicator(value: progress > 0 ? progress : null)),
@@ -291,20 +307,23 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
       final dJobs = dz.jobs.where(dz.visible).toList();
       final pending = yJobs.where((j) => j.state == MobileDownloadState.queued || identical(j, yt.active)).length +
         dJobs.where((j) => j.state == MobileDeezerState.queued || identical(j, dz.active)).length;
-      final cards = <({int priority, Widget widget})>[
-        for (final j in yJobs) (priority: identical(j, yt.active) ? 0 : j.state == MobileDownloadState.queued ? 1 : j.retryable ? 2 : 3,
-          widget: _jobCard(title: j.title.isEmpty ? j.url : j.title, artist: '', provider: 'YouTube',
+      final cards = <({int priority, int order, Widget Function() build})>[
+        for (final j in yJobs) (order: yJobs.indexOf(j), priority: identical(j, yt.active) ? 0 : j.state == MobileDownloadState.queued ? 1 : j.retryable ? 2 : 3,
+          build: () => _jobCard(title: j.title.isEmpty ? j.url : j.title, artist: j.artist, cover: j.cover, sourceTitle: j.sourceTitle, provider: 'YouTube',
             status: j.status, active: identical(j, yt.active), failed: j.retryable, progress: j.progress,
             retry: j.retryable ? () => _action(() => yt.retry(j)) : null,
             cancel: (identical(j, yt.active) && !yt.uploading) || j.state == MobileDownloadState.queued ? () => _action(() => yt.cancel(j)) : null,
             remove: !identical(j, yt.active) && j.state != MobileDownloadState.queued ? () => _action(() => yt.remove(j)) : null)),
-        for (final j in dJobs) (priority: identical(j, dz.active) ? 0 : j.state == MobileDeezerState.queued ? 1 : j.retryable ? 2 : 3,
-          widget: _jobCard(title: j.title, artist: j.artist, cover: j.cover, provider: 'Deezer',
+        for (final j in dJobs) (order: dJobs.indexOf(j), priority: identical(j, dz.active) ? 0 : j.state == MobileDeezerState.queued ? 1 : j.retryable ? 2 : 3,
+          build: () => _jobCard(title: j.title, artist: j.artist, cover: j.cover, provider: 'Deezer',
             status: j.status, active: identical(j, dz.active), failed: j.retryable, progress: j.progress,
             retry: j.retryable ? () => _action(() => dz.retry(j)) : null,
             cancel: (identical(j, dz.active) && !dz.uploading) || j.state == MobileDeezerState.queued ? () => _action(() => dz.cancel(j)) : null,
             remove: !identical(j, dz.active) && j.state != MobileDeezerState.queued ? () => _action(() => dz.remove(j)) : null)),
-      ]..sort((a, b) => a.priority.compareTo(b.priority));
+      ]..sort((a, b) {
+        final priority = a.priority.compareTo(b.priority);
+        return priority != 0 ? priority : a.order.compareTo(b.order);
+      });
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SegmentedButton<bool>(
           segments: [const ButtonSegment(value: false, label: Text('Поиск')), ButtonSegment(value: true, label: Text('Очередь · $pending'))],
@@ -313,6 +332,11 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
         if (message != null) Padding(padding: const EdgeInsets.only(bottom: 8),
           child: Text(message!, style: const TextStyle(color: C.muted))),
         if (!queue) _searchBody() else ...[
+          if (yt.queueError != null) Text(yt.queueError!, style: const TextStyle(color: C.danger)),
+          if (dz.queueError != null) Text(dz.queueError!, style: const TextStyle(color: C.danger)),
+          if (yJobs.any((j) => j.terminal) || dJobs.any((j) => j.terminal))
+            TextButton.icon(icon: const Icon(Icons.cleaning_services_rounded), label: const Text('Очистить завершённые'),
+              onPressed: () => _action(() async { await yt.clearFinished(); await dz.clearFinished(); })),
           if (yJobs.any((j) => j.state == MobileDownloadState.interrupted) || dJobs.any((j) => j.state == MobileDeezerState.interrupted))
             TextButton.icon(icon: const Icon(Icons.refresh_rounded), label: const Text('Повторить прерванные'),
               onPressed: () => _action(() async {
@@ -325,7 +349,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           ]),
           if (cards.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20),
             child: Text('Очередь пуста', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
-          for (final card in cards.take(queueLimit)) card.widget,
+          for (final card in cards.take(queueLimit)) card.build(),
           if (cards.length > queueLimit) TextButton(onPressed: () => setState(() => queueLimit += 30), child: const Text('Показать ещё')),
           const SizedBox(height: 8),
           const Text('Можно закрыть шторку: загрузка продолжится, пока работает Cavey. После остановки процесса повторите прерванные задания.',
