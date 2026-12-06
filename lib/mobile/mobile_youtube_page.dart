@@ -1,20 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../core/deezer_catalog_link.dart';
+import '../core/deezer_mobile_download.dart';
 import '../core/web_info.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
-import 'mobile_deezer.dart';
 import 'mobile_download_job.dart';
-import 'mobile_home.dart' show Glass;
 import 'mobile_kit.dart';
 import 'mobile_pages.dart';
 import 'mobile_youtube_service.dart';
-import '../core/deezer_mobile_download.dart';
 
-/// Both providers use the same entry point, but catalog-only Deezer results
-/// must never be treated as downloadable audio.
-class MobileYoutubePage extends StatefulWidget {
+/// Compatibility route for older entry points; the same panel lives in AddMusicSheet.
+class MobileYoutubePage extends StatelessWidget {
   const MobileYoutubePage({super.key, required this.services, this.initialInput = '',
     this.initialFolder, this.initialDeezer = false});
   final MobileServices services;
@@ -23,36 +20,63 @@ class MobileYoutubePage extends StatefulWidget {
   final bool initialDeezer;
 
   @override
-  State<MobileYoutubePage> createState() => _MobileYoutubePageState();
+  Widget build(BuildContext context) => KitPage(services: services, title: 'Добавить музыку',
+    slivers: [SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: MobileDownloadPanel(services: services, initialInput: initialInput,
+        initialFolder: initialFolder, initialDeezer: initialDeezer)))]);
 }
 
-class _MobileYoutubePageState extends State<MobileYoutubePage> {
+/// Search, explicit selection and both provider queues without leaving the sheet.
+class MobileDownloadPanel extends StatefulWidget {
+  const MobileDownloadPanel({super.key, required this.services, this.initialInput = '',
+    this.initialFolder, this.initialDeezer = false, this.externalFolder = false,
+    this.initialQueue = false});
+  final MobileServices services;
+  final String initialInput;
+  final String? initialFolder;
+  final bool initialDeezer, externalFolder, initialQueue;
+
+  @override
+  State<MobileDownloadPanel> createState() => _MobileDownloadPanelState();
+}
+
+class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   late final TextEditingController input = TextEditingController(text: widget.initialInput);
   late bool deezer = widget.initialDeezer;
-  bool addToLibrary = true;
-  String? folder;
-  bool searching = false;
-  String? message;
+  late bool queue = widget.initialQueue;
+  bool searching = false, addToLibrary = true;
+  String? folder, message;
   List<MobileYoutubeEntry> videos = [];
   List<WebTrack> tracks = [];
   List<WebAlbum> albums = [];
-  final selected = <String>{};
+  final selectedVideos = <String>{};
+  final selectedTracks = <int>{};
+  int resultLimit = 40, queueLimit = 30;
   MobileServices get s => widget.services;
 
   @override
   void initState() {
     super.initState();
-    final folders = s.library.data.sources;
+    final sources = s.library.data.sources;
     final preferred = widget.initialFolder ?? s.settings.viewOf('mobile.uploadFolder', '');
-    folder = folders.any((f) => f.id == preferred) ? preferred : (folders.isEmpty ? null : folders.first.id);
+    folder = sources.any((f) => f.id == preferred) ? preferred : sources.firstOrNull?.id;
     addToLibrary = folder != null;
+    if (widget.initialInput.trim().isNotEmpty && !queue) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _search(); });
+    }
   }
 
   @override
   void dispose() { input.dispose(); super.dispose(); }
 
-  Future<void> _open(DeezerCatalogLink link) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileDeezerPage(services: s, link: link)));
+  String? get destination => widget.externalFolder ? widget.initialFolder : folder;
+  bool get validDestination => !addToLibrary ||
+      (destination != null && s.library.data.sources.any((f) => f.id == destination) && s.library.me != null);
+
+  void _reset() {
+    videos = []; tracks = []; albums = [];
+    selectedVideos.clear(); selectedTracks.clear(); resultLimit = 40; message = null;
+  }
 
   Future<void> _guard(Future<void> Function() task) async {
     if (searching) return;
@@ -62,265 +86,251 @@ class _MobileYoutubePageState extends State<MobileYoutubePage> {
     finally { if (mounted) setState(() => searching = false); }
   }
 
-  Future<void> _submit() => _guard(() async {
+  Future<void> _search() => _guard(() async {
     final raw = input.text.trim();
     if (raw.isEmpty) return;
-    final link = DeezerCatalogLink.parse(raw);
-    if (link != null) { await _open(link); return; }
+    setState(_reset);
     if (deezer) {
-      if (raw.contains('://')) throw const FormatException('Введите название или полную ссылку Deezer');
-      final results = await s.web.search(raw);
-      if (mounted) setState(() { tracks = results.tracks; albums = results.albums; });
-      return;
+      final link = DeezerCatalogLink.parse(raw);
+      if (link != null) {
+        List<WebTrack> found;
+        String? info;
+        switch (link.kind) {
+          case DeezerCatalogKind.track:
+            found = [await s.web.catalogTrackById(link.id)];
+            break;
+          case DeezerCatalogKind.album:
+            final (_, items) = await s.web.albumById(link.id);
+            found = items;
+            break;
+          case DeezerCatalogKind.playlist:
+            final result = await s.web.catalogPlaylistById(link.id);
+            found = result.tracks;
+            if (result.truncated) info = 'Показана доступная часть плейлиста';
+            break;
+        }
+        if (mounted) setState(() { tracks = found; message = info; });
+      } else {
+        if (raw.contains('://')) throw const FormatException('Введите ссылку Deezer или название');
+        final result = await s.web.search(raw);
+        if (mounted) setState(() { tracks = result.tracks; albums = result.albums; });
+      }
+    } else {
+      final catalog = DeezerCatalogLink.parse(raw);
+      var query = raw;
+      if (catalog != null) {
+        if (catalog.kind != DeezerCatalogKind.track) throw const FormatException('Для поиска YouTube введите название трека или ссылку YouTube');
+        final track = await s.web.catalogTrackById(catalog.id);
+        query = '${track.artist} ${track.title}';
+      }
+      final found = await s.youtube.resolve(query);
+      if (mounted) setState(() => videos = found);
     }
-    if (MobileYoutubeService.isYoutubeUrl(raw)) {
-      final count = await s.youtube.enqueue([(url: raw, title: '')],
-        uploadFolderId: addToLibrary ? folder : null);
-      if (mounted) setState(() => message = count == 0 ? 'Уже есть в очереди или истории' : 'Добавлено в очередь');
-      return;
+    if (mounted && videos.isEmpty && tracks.isEmpty && albums.isEmpty) {
+      setState(() => message = 'Ничего не найдено');
     }
-    final result = await s.youtube.resolve(raw);
-    if (mounted) setState(() { videos = result; selected.clear(); });
   });
 
-  Future<void> _enqueueSelection() => _guard(() async {
-    final chosen = videos.where((v) => selected.contains(v.id));
-    if (chosen.isEmpty) return;
-    final n = await s.youtube.enqueue(chosen.map((v) => (url: v.url, title: v.title)),
-      uploadFolderId: addToLibrary ? folder : null);
-    if (mounted) setState(() { selected.clear(); message = 'Добавлено в очередь: $n'; });
+  Future<void> _album(WebAlbum album) => _guard(() async {
+    final (_, found) = await s.web.albumById(album.id);
+    if (mounted) setState(() {
+      _reset(); tracks = found; message = album.title;
+    });
   });
 
-  Future<void> _jobAction(Future<void> Function() task) async {
-    try { await task(); }
-    catch (e) { if (mounted) toast(context, '$e'); }
-  }
-
-  Future<void> _deezerArlSet() async {
-    final ctl = TextEditingController(text: s.library.settings.viewOf('deezer.arl', ''));
-    final arl = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        backgroundColor: C.panel,
-        title: const Text('Deezer ARL'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Вставьте ARL-куку из вашего Deezer-аккаунта.\n'
-              'Получить: https://www.deezer.com → Settings → Advanced → ARL',
-              style: TextStyle(height: 1.4, fontSize: 13)),
-          const SizedBox(height: 12),
-          TextField(controller: ctl, decoration: const InputDecoration(hintText: 'arl=…'), autofocus: true),
-        ]),
+  Future<void> _setArl() async {
+    final ctl = TextEditingController();
+    try {
+      final value = await showDialog<String>(context: context, builder: (d) => AlertDialog(
+        backgroundColor: C.panel, title: const Text('Deezer ARL'),
+        content: TextField(controller: ctl, obscureText: true, autocorrect: false,
+          enableSuggestions: false, decoration: const InputDecoration(labelText: 'ARL аккаунта')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
-          TextButton(
-            onPressed: () => Navigator.pop(d, ctl.text.trim()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
-    );
-    if (arl != null && arl.isNotEmpty) {
-      s.deezerDownload.setArl(arl);
-      if (mounted) toast(context, 'ARL сохранён');
-    }
+          TextButton(onPressed: () => Navigator.pop(d, ctl.text.trim()), child: const Text('Сохранить')),
+        ]));
+      if (value != null && value.isNotEmpty) s.deezerDownload.setArl(value);
+    } finally { ctl.dispose(); }
   }
 
-  List<Widget> _deezerJobSlivers(MobileServices s) {
-    final dz = s.deezerDownload;
-    if (dz.jobs.isEmpty) return const [];
-    final jobs = dz.jobs;
-    final reversed = jobs.reversed.toList();
-    return [
-      SliverToBoxAdapter(child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Row(children: [
-          Expanded(child: Text('Очередь Deezer: ${jobs.length}',
-              style: const TextStyle(color: C.muted, fontSize: 13))),
-          TextButton(onPressed: dz.busy ? null : () => dz.clearFinished(),
-              child: const Text('Очистить завершённые')),
-        ]))),
-      SliverList.builder(itemCount: jobs.length,
-        itemBuilder: (_, i) {
-          final j = reversed[i];
-          final active = identical(j, dz.active);
-          return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Glass(
-            radius: 16, color: C.surface, child: Padding(padding: const EdgeInsets.all(12), child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('${j.artist} — ${j.title}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 4),
-                Text(j.status, style: TextStyle(color: j.state == MobileDeezerState.failed ? C.danger : C.muted, fontSize: 13)),
-                if (active) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: LinearProgressIndicator(value: j.progress > 0 ? j.progress : null)),
-                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  if (j.retryable) TextButton(onPressed: () => dz.retry(j), child: const Text('Повторить')),
-                  if (active || j.state == MobileDeezerState.queued)
-                    TextButton(onPressed: () => dz.cancel(j), child: const Text('Отмена')),
-                  if (!active && j.state != MobileDeezerState.queued)
-                    IconButton(tooltip: 'Убрать', icon: const Icon(Icons.close_rounded),
-                      onPressed: () => dz.remove(j)),
-                ]),
-              ],
-            )),
-          ));
-        }),
-    ];
+  Future<void> _enqueue() => _guard(() async {
+    if (!validDestination) throw StateError('Выберите доступную папку или сохранение на телефон');
+    final target = addToLibrary ? destination : null;
+    int count;
+    if (deezer) {
+      if (!s.deezerDownload.hasArl) {
+        await _setArl();
+        if (!mounted || !s.deezerDownload.hasArl) return;
+      }
+      count = s.deezerDownload.enqueueMany(tracks.where((t) => selectedTracks.contains(t.id)),
+        uploadFolderId: target, localOnly: !addToLibrary);
+    } else {
+      count = await s.youtube.enqueue(videos.where((v) => selectedVideos.contains(v.id))
+        .map((v) => (url: v.url, title: v.title)), uploadFolderId: target);
+    }
+    if (mounted) setState(() {
+      selectedTracks.clear(); selectedVideos.clear();
+      message = count == 0 ? 'Уже в очереди или достигнут лимит' : 'Добавлено в очередь: $count';
+      if (count > 0) queue = true;
+    });
+  });
+
+  Future<void> _action(Future<void> Function() action) async {
+    try { await action(); }
+    catch (e) { if (mounted) setState(() => message = e.toString()); }
   }
+
+  Widget _searchBody() {
+    final count = deezer ? selectedTracks.length : selectedVideos.length;
+    final total = deezer ? tracks.map((t) => t.id).toSet().length : videos.length;
+    final sources = s.library.data.sources;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: true, label: Text('Deezer'), icon: Icon(Icons.music_note_rounded)),
+          ButtonSegment(value: false, label: Text('YouTube'), icon: Icon(Icons.play_circle_outline_rounded)),
+        ],
+        selected: {deezer},
+        onSelectionChanged: searching ? null : (v) => setState(() { deezer = v.first; _reset(); }),
+      ),
+      const SizedBox(height: 10),
+      TextField(controller: input, enabled: !searching, textInputAction: TextInputAction.search,
+        onChanged: (_) => setState(_reset), onSubmitted: (_) => _search(),
+        decoration: InputDecoration(hintText: deezer ? 'Трек, альбом или ссылка Deezer' : 'Название или ссылка YouTube',
+          prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: IconButton(tooltip: 'Найти', onPressed: searching || input.text.trim().isEmpty ? null : _search,
+            icon: const Icon(Icons.arrow_forward_rounded)))),
+      if (searching) const LinearProgressIndicator(),
+      if (deezer) Row(children: [
+        Expanded(child: Text(s.deezerDownload.hasArl ? 'Deezer: аккаунт подключён' : 'Для полного аудио нужен ARL',
+          style: const TextStyle(color: C.muted, fontSize: 12))),
+        TextButton(onPressed: searching ? null : _setArl, child: const Text('ARL')),
+      ]),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Добавить в Google Drive'),
+        subtitle: Text(addToLibrary ? 'В выбранную папку библиотеки' : 'Сохранить на телефон'),
+        value: addToLibrary, onChanged: searching || sources.isEmpty ? null : (v) => setState(() => addToLibrary = v)),
+      if (addToLibrary && !widget.externalFolder) DropdownButtonFormField<String>(
+        value: sources.any((f) => f.id == folder) ? folder : null, isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Папка библиотеки'),
+        items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))],
+        onChanged: searching ? null : (v) => setState(() => folder = v)),
+      if (total > 0) ...[
+        Row(children: [
+          Expanded(child: Text('Выбрано $count из $total', style: const TextStyle(color: C.muted))),
+          TextButton(onPressed: searching ? null : () => setState(() {
+            if (deezer) {
+              if (count == total) { selectedTracks.clear(); }
+              else { selectedTracks.addAll(tracks.map((t) => t.id)); }
+            } else {
+              if (count == total) { selectedVideos.clear(); }
+              else { selectedVideos.addAll(videos.map((v) => v.id)); }
+            }
+          }), child: Text(count == total ? 'Снять выбор' : 'Выбрать все')),
+        ]),
+        FilledButton.icon(onPressed: searching || count == 0 || !validDestination ? null : _enqueue,
+          icon: const Icon(Icons.download_rounded), label: Text('В очередь · $count')),
+        const SizedBox(height: 6),
+      ],
+      if (deezer) ...[
+        for (final t in tracks.take(resultLimit)) CheckboxListTile(
+          contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.trailing,
+          secondary: NetImage(url: t.cover, size: 48), title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+          value: selectedTracks.contains(t.id), onChanged: searching ? null : (on) => setState(() {
+            if (on == true) { selectedTracks.add(t.id); } else { selectedTracks.remove(t.id); }
+          })),
+        if (tracks.length > resultLimit) TextButton(onPressed: () => setState(() => resultLimit += 40), child: const Text('Показать ещё')),
+        if (albums.isNotEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Альбомы')),
+        for (final a in albums.take(20)) ListTile(contentPadding: EdgeInsets.zero,
+          leading: NetImage(url: a.cover, size: 48), title: Text(a.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(a.artist), trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: searching ? null : () => _album(a)),
+      ] else ...[
+        for (final v in videos.take(resultLimit)) CheckboxListTile(contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.play_circle_outline_rounded), title: Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(v.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
+          value: selectedVideos.contains(v.id), onChanged: searching ? null : (on) => setState(() {
+            if (on == true) { selectedVideos.add(v.id); } else { selectedVideos.remove(v.id); }
+          })),
+        if (videos.length > resultLimit) TextButton(onPressed: () => setState(() => resultLimit += 40), child: const Text('Показать ещё')),
+      ],
+    ]);
+  }
+
+  Widget _jobCard({required String title, required String artist, required String provider,
+    required String status, required bool active, required bool failed, required double progress,
+    String cover = '', VoidCallback? retry, VoidCallback? cancel, VoidCallback? remove}) => Card(
+      margin: const EdgeInsets.symmetric(vertical: 4), child: Padding(padding: const EdgeInsets.all(10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          NetImage(url: cover, size: 46),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(artist.isEmpty ? provider : '$artist · $provider', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: C.muted, fontSize: 12)),
+          ])),
+          if (remove != null) IconButton(tooltip: 'Убрать из истории', onPressed: remove, icon: const Icon(Icons.close_rounded)),
+        ]),
+        const SizedBox(height: 6),
+        Text(status, style: TextStyle(color: failed ? C.danger : C.muted, fontSize: 13)),
+        if (active) Padding(padding: const EdgeInsets.only(top: 8),
+          child: LinearProgressIndicator(value: progress > 0 ? progress : null)),
+        if (retry != null || cancel != null) Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          if (retry != null) TextButton(onPressed: retry, child: const Text('Повторить')),
+          if (cancel != null) TextButton(onPressed: cancel, child: const Text('Отмена')),
+        ]),
+      ])));
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([s.youtube, s.library, s.library.uploadQueue, s.deezerDownload]),
+    animation: Listenable.merge([s.youtube, s.deezerDownload, s.library, s.library.uploadQueue]),
     builder: (_, __) {
-      final yt = s.youtube;
-      final folders = s.library.data.sources;
-      final validFolder = folders.any((f) => f.id == folder) ? folder : null;
-      final jobs = yt.jobs.where((j) => j.owner == (s.library.me ?? '') &&
-        j.hub == (s.settings.hubId ?? '')).toList().reversed.toList();
-      final locked = searching || (addToLibrary && validFolder == null && !deezer);
-      return KitPage(services: s, title: 'Загрузки музыки',
-        subtitle: 'YouTube / YouTube Music и Deezer', slivers: [
-          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SegmentedButton<bool>(
-                segments: const [ButtonSegment(value: false, label: Text('YouTube')), ButtonSegment(value: true, label: Text('Deezer'))],
-                selected: {deezer},
-                onSelectionChanged: searching ? null : (v) => setState(() {
-                  deezer = v.first; message = null; tracks = []; albums = []; videos = []; selected.clear();
-                }),
-              ),
-              const SizedBox(height: 12),
-              TextField(controller: input, enabled: !searching, textInputAction: TextInputAction.search,
-                onSubmitted: (_) { if (!locked) _submit(); },
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(hintText: 'Ссылка или исполнитель и название', prefixIcon: Icon(Icons.search_rounded))),
-              const SizedBox(height: 8),
-              if (!deezer) ...[
-                SwitchListTile(contentPadding: EdgeInsets.zero,
-                  title: const Text('Добавить в Google Drive'), value: addToLibrary,
-                  onChanged: folders.isEmpty || searching ? null : (v) => setState(() => addToLibrary = v)),
-                if (addToLibrary) DropdownButtonFormField<String>(
-                  value: validFolder, isExpanded: true, decoration: const InputDecoration(labelText: 'Папка библиотеки'),
-                  items: [for (final f in folders) DropdownMenuItem(value: f.id, child: Text(f.name, overflow: TextOverflow.ellipsis))],
-                  onChanged: searching ? null : (v) => setState(() => folder = v),
-                ),
-              ],
-              const SizedBox(height: 8),
-              FilledButton.icon(onPressed: locked || input.text.trim().isEmpty ? null : _submit,
-                icon: Icon(!deezer && MobileYoutubeService.isYoutubeUrl(input.text) ? Icons.download_rounded : Icons.search_rounded),
-                label: Text(searching ? 'Получаю данные…' : !deezer && MobileYoutubeService.isYoutubeUrl(input.text) ? 'В очередь' : 'Найти / открыть')),
-              if (searching) const LinearProgressIndicator(),
-              if (message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!, style: const TextStyle(color: C.muted))),
-              if (deezer) const Padding(padding: EdgeInsets.only(top: 8), child: Text(
-                'Deezer: поиск и отрывки, импорт доступных записей из медиатеки. Полный каталог не экспортируется через публичный API.',
-                style: TextStyle(color: C.muted, fontSize: 13))),
-              if (!deezer && videos.isNotEmpty) Row(children: [
-                Expanded(child: Text('Найдено: ${videos.length} · до 100 треков', style: const TextStyle(color: C.muted))),
-                TextButton(onPressed: () => setState(() {
-                  if (selected.length == videos.length) { selected.clear(); }
-                  else { selected.addAll(videos.map((v) => v.id)); }
-                }), child: const Text('Выбрать все')),
-              ]),
-              if (!deezer && selected.isNotEmpty) OutlinedButton.icon(
-                onPressed: locked ? null : _enqueueSelection, icon: const Icon(Icons.download_rounded),
-                label: Text('В очередь: ${selected.length}')),
-            ],
-          ))),
-          if (!deezer && videos.isNotEmpty)
-            SliverList.builder(itemCount: videos.length, itemBuilder: (_, i) {
-              final v = videos[i];
-              return CheckboxListTile(
-                value: selected.contains(v.id), onChanged: (on) => setState(() {
-                  if (on == true) { selected.add(v.id); } else { selected.remove(v.id); }
-                }), title: Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                subtitle: Text(v.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
-              );
-            }),
-          if (deezer && tracks.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: KitSection('Треки')),
-            SliverList.builder(itemCount: tracks.length, itemBuilder: (_, i) {
-              final t = tracks[i];
-              return ListTile(leading: const Icon(Icons.music_note_rounded),
-                title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => _open(DeezerCatalogLink(DeezerCatalogKind.track, t.id)));
-            }),
-          ],
-          if (deezer && albums.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: KitSection('Альбомы')),
-            SliverList.builder(itemCount: albums.length, itemBuilder: (_, i) {
-              final a = albums[i];
-              return ListTile(leading: const Icon(Icons.album_rounded),
-                title: Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(a.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () => _open(DeezerCatalogLink(DeezerCatalogKind.album, a.id)));
-            }),
-          ],
-          // ── Deezer: ARL-настройки и очередь ──
-          const SliverToBoxAdapter(child: KitSection('Deezer (полное аудио)')),
-          SliverToBoxAdapter(child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Glass(radius: 16, color: C.surface, child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  const Icon(Icons.key_rounded, size: 20, color: Color(0xFFA23DFF)),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(
-                    s.deezerDownload.hasArl ? 'ARL сохранён' : 'ARL не задан',
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
-                  TextButton(
-                    onPressed: _deezerArlSet,
-                    child: Text(s.deezerDownload.hasArl ? 'Изменить' : 'Указать'),
-                  ),
-                ]),
-                const SizedBox(height: 4),
-                const Text(
-                  'Полное аудио из Deezer скачивается по ARL-куке. '
-                  'Без ARL доступны только 30-секундные отрывки.',
-                  style: TextStyle(color: C.muted, fontSize: 12, height: 1.4)),
-              ],
-            )),
-          ))),
-          ..._deezerJobSlivers(s),
-          // ── YouTube: очередь и история ──
-          const SliverToBoxAdapter(child: KitSection('Очередь и история')),
-          if (s.library.uploadQueue.count > 0) SliverToBoxAdapter(child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Row(children: [
-              Expanded(child: Text('Ожидают Google Drive: ${s.library.uploadQueue.count}', style: const TextStyle(color: C.muted))),
-              TextButton(onPressed: s.library.uploadQueue.retrying ? null : () => _jobAction(() => s.library.retryPendingUploads(manual: true)), child: const Text('Повторить')),
-            ]))),
-          if (jobs.isEmpty) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(20),
-            child: Text('Пока нет заданий', style: TextStyle(color: C.muted))))
-          else SliverList.builder(itemCount: jobs.length, itemBuilder: (_, i) {
-            final j = jobs[i];
-            final active = identical(j, yt.active);
-            return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Glass(
-              radius: 16, color: C.surface, child: Padding(padding: const EdgeInsets.all(12), child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text(j.title.isEmpty ? j.url : j.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 4),
-                  Text(j.status, style: TextStyle(color: j.state == MobileDownloadState.failed ? C.danger : C.muted, fontSize: 13)),
-                  if (active) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: LinearProgressIndicator(value: j.progress > 0 ? j.progress : null)),
-                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    if (j.retryable) TextButton(onPressed: () => _jobAction(() => yt.retry(j)), child: const Text('Повторить')),
-                    if ((active && !yt.uploading) || j.state == MobileDownloadState.queued)
-                      TextButton(onPressed: () => _jobAction(() => yt.cancel(j)), child: const Text('Отмена')),
-                    if (!active && j.state != MobileDownloadState.queued)
-                      IconButton(tooltip: 'Убрать из истории', icon: const Icon(Icons.close_rounded),
-                        onPressed: () => _jobAction(() => yt.remove(j))),
-                  ]),
-                ],
-              )),
-            ));
-          }),
-          const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(20), child: Text(
-            'Загрузка продолжается после закрытия экрана, пока работает процесс Cavey. После остановки процесса используйте «Повторить». '
-            'Отмена активной загрузки срабатывает на контрольной точке; отправка на Drive не прерывается. '
-            'Скачивайте только аудио, на которое у вас есть разрешение.',
-            style: TextStyle(color: C.muted, fontSize: 12, height: 1.4)))),
-        ]);
-    },
-  );
+      final yt = s.youtube, dz = s.deezerDownload;
+      final yJobs = yt.jobs.where((j) => j.owner == (s.library.me ?? '') && j.hub == (s.settings.hubId ?? '')).toList();
+      final dJobs = dz.jobs.where(dz.visible).toList();
+      final pending = yJobs.where((j) => j.state == MobileDownloadState.queued || identical(j, yt.active)).length +
+        dJobs.where((j) => j.state == MobileDeezerState.queued || identical(j, dz.active)).length;
+      final cards = <({int priority, Widget widget})>[
+        for (final j in yJobs) (priority: identical(j, yt.active) ? 0 : j.state == MobileDownloadState.queued ? 1 : j.retryable ? 2 : 3,
+          widget: _jobCard(title: j.title.isEmpty ? j.url : j.title, artist: '', provider: 'YouTube',
+            status: j.status, active: identical(j, yt.active), failed: j.retryable, progress: j.progress,
+            retry: j.retryable ? () => _action(() => yt.retry(j)) : null,
+            cancel: (identical(j, yt.active) && !yt.uploading) || j.state == MobileDownloadState.queued ? () => _action(() => yt.cancel(j)) : null,
+            remove: !identical(j, yt.active) && j.state != MobileDownloadState.queued ? () => _action(() => yt.remove(j)) : null)),
+        for (final j in dJobs) (priority: identical(j, dz.active) ? 0 : j.state == MobileDeezerState.queued ? 1 : j.retryable ? 2 : 3,
+          widget: _jobCard(title: j.title, artist: j.artist, cover: j.cover, provider: 'Deezer',
+            status: j.status, active: identical(j, dz.active), failed: j.retryable, progress: j.progress,
+            retry: j.retryable ? () => _action(() => dz.retry(j)) : null,
+            cancel: (identical(j, dz.active) && !dz.uploading) || j.state == MobileDeezerState.queued ? () => _action(() => dz.cancel(j)) : null,
+            remove: !identical(j, dz.active) && j.state != MobileDeezerState.queued ? () => _action(() => dz.remove(j)) : null)),
+      ]..sort((a, b) => a.priority.compareTo(b.priority));
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SegmentedButton<bool>(
+          segments: [const ButtonSegment(value: false, label: Text('Поиск')), ButtonSegment(value: true, label: Text('Очередь · $pending'))],
+          selected: {queue}, onSelectionChanged: (v) => setState(() { queue = v.first; message = null; })),
+        const SizedBox(height: 12),
+        if (message != null) Padding(padding: const EdgeInsets.only(bottom: 8),
+          child: Text(message!, style: const TextStyle(color: C.muted))),
+        if (!queue) _searchBody() else ...[
+          if (yJobs.any((j) => j.state == MobileDownloadState.interrupted) || dJobs.any((j) => j.state == MobileDeezerState.interrupted))
+            TextButton.icon(icon: const Icon(Icons.refresh_rounded), label: const Text('Повторить прерванные'),
+              onPressed: () => _action(() async {
+                for (final j in yJobs.where((j) => j.state == MobileDownloadState.interrupted)) { await yt.retry(j); }
+                for (final j in dJobs.where((j) => j.state == MobileDeezerState.interrupted)) { await dz.retry(j); }
+              })),
+          if (s.library.uploadQueue.count > 0) Row(children: [
+            Expanded(child: Text('Ожидают Google Drive: ${s.library.uploadQueue.count}')),
+            TextButton(onPressed: s.library.uploadQueue.retrying ? null : () => _action(() => s.library.retryPendingUploads(manual: true)), child: const Text('Повторить')),
+          ]),
+          if (cards.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20),
+            child: Text('Очередь пуста', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+          for (final card in cards.take(queueLimit)) card.widget,
+          if (cards.length > queueLimit) TextButton(onPressed: () => setState(() => queueLimit += 30), child: const Text('Показать ещё')),
+          const SizedBox(height: 8),
+          const Text('Можно закрыть шторку: загрузка продолжится, пока работает Cavey. После остановки процесса повторите прерванные задания.',
+            style: TextStyle(color: C.muted, fontSize: 12)),
+        ],
+      ]);
+    });
 }
