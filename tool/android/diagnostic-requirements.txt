@@ -1,7 +1,8 @@
-# Only pure-Python wheels. No music service or cryptographic acquisition engine.
+# Pure-Python wheels + pycryptodome (C extension for Blowfish).
 requests==2.34.2
 urllib3==2.8.0
 charset-normalizer==3.5.3
 certifi==2026.11.20
 idna==3.21
 mutagen==1.47.0
+pycryptodome==3.23.0

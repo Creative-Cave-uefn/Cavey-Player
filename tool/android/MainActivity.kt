@@ -566,6 +566,30 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         }
+        // Deezer download uses the same serialized Python worker.
+        MethodChannel(messenger, "cavey/deezer").setMethodCallHandler { call, result ->
+            if (call.method != "download") {
+                result.notImplemented()
+            } else if (youtubeBusy) {
+                result.error("busy", "Python runtime is busy", null)
+            } else {
+                val arl = call.argument<String>("arl") ?: ""
+                val trackId = call.argument<Int>("trackId") ?: 0
+                val quality = call.argument<String>("quality") ?: "mp3"
+                val outputDir = call.argument<String>("outputDir") ?: ""
+                youtubeBusy = true
+                youtubeExecutor.execute {
+                    try {
+                        val value = CaveyDeezer.download(applicationContext, arl, trackId, quality, outputDir)
+                        runOnUiThread { youtubeBusy = false; result.success(value) }
+                    } catch (e: Exception) {
+                        runOnUiThread { youtubeBusy = false; result.error("deezer_failed", e.javaClass.simpleName, null) }
+                    } catch (e: LinkageError) {
+                        runOnUiThread { youtubeBusy = false; result.error("runtime_linkage", e.javaClass.simpleName, null) }
+                    }
+                }
+            }
+        }
         val youtubeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cavey/youtube")
         youtubeChannel.setMethodCallHandler { call, result ->
             when (call.method) {

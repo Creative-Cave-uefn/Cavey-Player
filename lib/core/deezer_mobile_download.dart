@@ -11,8 +11,8 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 
+import '../mobile/mobile_deezer_download.dart';
 import 'library.dart';
-import 'native_download.dart';
 import 'store.dart';
 import 'upload_queue.dart';
 import 'web_info.dart';
@@ -228,32 +228,26 @@ class MobileDeezerService extends ChangeNotifier {
     }
   }
 
-  /// Скачивает полный трек из Deezer по ARL-куке:
-  /// 1. Скачиваем MP3-музыкалент потоком в файл (нативный HTTP-стек Android)
-  /// 2. Проверяем, что файл не пустой
+  /// Скачивает полный трек из Deezer через Python-мост (Chaquopy).
+  /// 1. Вызываем MobileDeezerDownload.download (Python + pycryptodome)
+  /// 2. Получаем путь к скачанному файлу
+  /// 3. Проверяем, что файл не пустой
   Future<DeezerDownloadedTrack> _downloadTrack(MobileDeezerJob job) async {
     final dir = Directory('${work.path}${Platform.pathSeparator}Deezer');
     await dir.create(recursive: true);
-    final stem = '${job.artist} - ${job.title}';
-    final clean = stem.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '');
-    final name = clean.length > 120 ? clean.substring(0, 120) : clean;
-    final file = File('${dir.path}${Platform.pathSeparator}${job.trackId}_$name.mp3');
 
     // Уже есть полный файл — не скачиваем заново
-    if (await file.exists() && await file.length() > 1024) {
-      return DeezerDownloadedTrack(file, job.artist, job.title, '${job.trackId}');
+    final existing = _findExistingTrack(dir, job.trackId);
+    if (existing != null && await existing.length() > 1024) {
+      return DeezerDownloadedTrack(existing, job.artist, job.title, '${job.trackId}');
     }
 
-    final url = Uri.parse('https://cdns-preview-1.deezer.com/streamer/${job.trackId}.mp3');
-    final headers = {
-      'User-Agent': 'CaveyPlayer/1.0',
-      'Referer': 'https://www.deezer.com/',
-      'Cookie': 'arl=$_arl',
-    };
-    final result = await NativeDownload.fetch(url, headers, file.path);
-    if (result.status != 200 && result.status != 206) {
-      await _deleteQuiet(file);
-      throw StateError('Deezer ответил ${result.status}');
+    // Скачиваем через Python-мост
+    final path = await MobileDeezerDownload.download(_arl, job.trackId,
+        quality: _quality, outputDir: dir.path);
+    final file = File(path);
+    if (!await file.exists()) {
+      throw StateError('Файл не найден после скачивания');
     }
     final size = await file.length();
     if (size < 1024) {
@@ -262,6 +256,23 @@ class MobileDeezerService extends ChangeNotifier {
     }
     return DeezerDownloadedTrack(file, job.artist, job.title, '${job.trackId}');
   }
+
+  /// Ищет уже скачанный трек (по trackId в имени файла).
+  File? _findExistingTrack(Directory dir, int trackId) {
+    try {
+      for (final entity in dir.listSync()) {
+        if (entity is File &&
+            entity.path.contains('${trackId}_') &&
+            (entity.path.endsWith('.mp3') || entity.path.endsWith('.flac'))) {
+          return entity;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Качество из настроек (mp3 или flac).
+  String get _quality => _settings.viewOf('deezer.quality', 'mp3');
 
   /// Загружает скачанный файл в общую библиотеку через того же брокера,
   /// что и YouTube. Повторяющиеся файлы (MD5 совпадает) пропускаются.
