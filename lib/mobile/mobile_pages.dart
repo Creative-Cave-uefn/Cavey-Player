@@ -33,7 +33,7 @@ class NetImage extends StatelessWidget {
           height: size,
           child: url.isEmpty
               ? _hole()
-              : Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _hole(), loadingBuilder: (_, child, p) => p == null ? child : _hole()),
+              : Image.network(url, fit: BoxFit.cover, cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(32, 768).toInt(), errorBuilder: (_, __, ___) => _hole(), frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : _hole()),
         ),
       );
 
@@ -363,6 +363,8 @@ class _WebSearchSectionState extends State<WebSearchSection> {
   @override
   void dispose() {
     debounce?.cancel();
+    gen++;
+    widget.services.preview.stop();
     super.dispose();
   }
 
@@ -414,10 +416,13 @@ class _WebSearchSectionState extends State<WebSearchSection> {
     if (r == null) {
       return Center(child: error != null ? Text(error!, style: const TextStyle(color: C.danger)) : const CircularProgressIndicator());
     }
-    return ListView(children: [
+    final showArtists = (widget.kind == 0 || widget.kind == 3) && r.artists.isNotEmpty;
+    final showAlbums = (widget.kind == 0 || widget.kind == 2) && r.albums.isNotEmpty;
+    final showTracks = (widget.kind == 0 || widget.kind == 1) && r.tracks.isNotEmpty;
+    final header = <Widget>[
       if (loading) const LinearProgressIndicator(minHeight: 2),
       if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: const TextStyle(color: C.danger))),
-      if ((widget.kind == 0 || widget.kind == 3) && r.artists.isNotEmpty) ...[
+      if (showArtists) ...[
         const SectionTitle('Исполнители'),
         SizedBox(
           height: 130,
@@ -429,7 +434,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
           ),
         ),
       ],
-      if ((widget.kind == 0 || widget.kind == 2) && r.albums.isNotEmpty) ...[
+      if (showAlbums) ...[
         const SectionTitle('Альбомы'),
         SizedBox(
           height: 204,
@@ -442,13 +447,14 @@ class _WebSearchSectionState extends State<WebSearchSection> {
           ),
         ),
       ],
-      if ((widget.kind == 0 || widget.kind == 1) && r.tracks.isNotEmpty) ...[
-        const SectionTitle('Треки'),
-        for (final t in r.tracks) WebTrackTile(services: s, track: t),
-      ],
-      if (!loading && (widget.kind == 0 ? r.tracks.isEmpty && r.albums.isEmpty && r.artists.isEmpty : widget.kind == 1 ? r.tracks.isEmpty : widget.kind == 2 ? r.albums.isEmpty : r.artists.isEmpty))
+      if (showTracks) const SectionTitle('Треки'),
+      if (!loading && !showArtists && !showAlbums && !showTracks)
         const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted)))),
-      const SizedBox(height: 16),
+    ];
+    return CustomScrollView(cacheExtent: 300, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
+      SliverList(delegate: SliverChildListDelegate(header)),
+      if (showTracks) SliverList.builder(itemCount: r.tracks.length, itemBuilder: (_, i) => WebTrackTile(key: ValueKey(r.tracks[i].id), services: s, track: r.tracks[i])),
+      const SliverToBoxAdapter(child: SizedBox(height: 16)),
     ]);
   }
 }
@@ -504,48 +510,75 @@ class WebTrackTile extends StatelessWidget {
   final WebTrack track;
   final bool showCover;
 
-  Track? inLibrary() {
-    final key = LibraryController.dupKey(track.artist, track.title);
-    for (final t in services.library.allTracks) {
-      if (LibraryController.dupKey(t.displayArtist, t.title) == key || LibraryController.dupKey(t.artist, t.title) == key) return t;
-    }
-    return null;
-  }
+  Track? inLibrary() => services.library.existing(track.artist, track.title, album: track.album, duration: track.seconds > 0 ? track.seconds.toDouble() : null);
 
   @override
   Widget build(BuildContext context) {
     final mine = inLibrary();
-    return AnimatedBuilder(
-      animation: services.preview,
-      builder: (_, __) {
-        final on = services.preview.current == track.id;
-        return ListTile(
-          contentPadding: const EdgeInsets.only(left: 16, right: 8),
-          leading: showCover ? NetImage(url: track.cover, size: 50) : null,
-          title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: on ? C.accent : C.text)),
-          subtitle: Row(children: [
-            if (mine != null) Padding(padding: const EdgeInsets.only(right: 5), child: Icon(Icons.check_circle_rounded, size: 14, color: C.accent)),
-            Expanded(child: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13))),
-          ]),
-          onTap: mine != null
-              ? () => playTracks(context, services, [mine], 0)
-              : (track.preview.isEmpty ? null : () => services.preview.toggle(track)),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            IconButton(tooltip: 'Добавить музыку', icon: const Icon(Icons.download_rounded), onPressed: () => showAddMusic(context, services, link: 'https://www.deezer.com/track/${track.id}', initialDeezer: true)),
-            if (track.preview.isNotEmpty) IconButton(
-                  tooltip: 'Отрывок 30 секунд',
-                  onPressed: () => services.preview.toggle(track),
-                  icon: on
-                      ? SizedBox.square(
-                          dimension: 28,
-                          child: CircularProgressIndicator(strokeWidth: 3, value: services.preview.progress.clamp(0.0, 1.0), color: C.accent))
-                      : const Icon(Icons.play_circle_outline_rounded, size: 30, color: C.text),
-                ),
-          ]),
-        );
-      },
+    return ListTile(
+      contentPadding: const EdgeInsets.only(left: 16, right: 8),
+      leading: showCover ? NetImage(url: track.cover, size: 50) : null,
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Row(children: [
+        if (mine != null) Padding(padding: const EdgeInsets.only(right: 5), child: Icon(Icons.check_circle_rounded, size: 14, color: C.accent)),
+        Expanded(child: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13))),
+      ]),
+      onTap: mine != null ? () => playTracks(context, services, [mine], 0) : (track.preview.isEmpty ? null : () => services.preview.toggle(track)),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(tooltip: 'Добавить музыку', icon: const Icon(Icons.download_rounded), onPressed: () => showAddMusic(context, services, link: 'https://www.deezer.com/track/${track.id}', initialDeezer: true)),
+        DeezerPreviewButton(services: services, track: track),
+      ]),
     );
   }
+}
+
+/// Only the active preview button repaints as progress changes, not all rows.
+class DeezerPreviewButton extends StatefulWidget {
+  const DeezerPreviewButton({super.key, required this.services, required this.track});
+  final MobileServices services;
+  final WebTrack track;
+  @override
+  State<DeezerPreviewButton> createState() => _DeezerPreviewButtonState();
+}
+
+class _DeezerPreviewButtonState extends State<DeezerPreviewButton> {
+  bool _on = false;
+  double _progress = 0;
+  void _changed() {
+    final p = widget.services.preview;
+    final on = p.current == widget.track.id;
+    final progress = on ? p.progress.clamp(0.0, 1.0).toDouble() : 0.0;
+    if (on != _on || (on && (progress - _progress).abs() >= .025)) {
+      if (mounted) setState(() { _on = on; _progress = progress; });
+    }
+  }
+  @override
+  void initState() {
+    super.initState();
+    widget.services.preview.addListener(_changed);
+    _on = widget.services.preview.current == widget.track.id;
+  }
+  @override
+  void didUpdateWidget(covariant DeezerPreviewButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.services != widget.services) {
+      oldWidget.services.preview.removeListener(_changed);
+      widget.services.preview.addListener(_changed);
+    }
+    _changed();
+  }
+  @override
+  void dispose() {
+    widget.services.preview.removeListener(_changed);
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: widget.track.preview.isEmpty ? 'Отрывок недоступен' : 'Предпрослушивание',
+    onPressed: widget.track.preview.isEmpty ? null : () => widget.services.preview.toggle(widget.track),
+    icon: _on ? SizedBox.square(dimension: 26, child: CircularProgressIndicator(strokeWidth: 3, value: _progress, color: C.accent))
+      : const Icon(Icons.play_circle_outline_rounded, size: 27),
+  );
 }
 
 class WebAlbumPage extends StatefulWidget {
