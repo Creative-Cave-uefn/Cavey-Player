@@ -12,6 +12,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 
 import '../mobile/mobile_deezer_download.dart';
+import '../mobile/mobile_download_job.dart';
 import 'library.dart';
 import 'store.dart';
 import 'upload_queue.dart';
@@ -25,25 +26,27 @@ class DeezerDownloadedTrack {
 }
 
 /// Состояние задания мобильной загрузки Deezer.
-enum MobileDeezerState { queued, running, done, failed, cancelled }
+enum MobileDeezerState { queued, running, done, failed, cancelled, deferred, interrupted }
 
 class MobileDeezerJob {
   MobileDeezerJob({required this.id, required this.trackId, required this.title,
-    required this.artist, this.state = MobileDeezerState.queued,
+    required this.artist, this.cover = '', this.owner, this.hub, this.folderId, this.state = MobileDeezerState.queued,
     this.status = 'В очереди', this.file, this.pendingId, this.trackLibId});
   final String id;
   final int trackId;
-  final String title, artist;
+  final String title, artist, cover;
+  String? owner, hub, folderId;
   MobileDeezerState state;
   String status;
   String? file, pendingId, trackLibId;
   double progress = 0;
 
-  bool get terminal => state == MobileDeezerState.done || state == MobileDeezerState.failed;
-  bool get retryable => state == MobileDeezerState.failed || state == MobileDeezerState.cancelled;
+  bool get terminal => state == MobileDeezerState.done || state == MobileDeezerState.deferred;
+  bool get retryable => state == MobileDeezerState.failed || state == MobileDeezerState.cancelled || state == MobileDeezerState.interrupted;
 
   Map<String, Object?> toJson() => {
-    'id': id, 'tid': trackId, 'title': title, 'artist': artist,
+    'id': id, 'tid': trackId, 'title': title, 'artist': artist, 'cover': cover,
+    'owner': owner, 'hub': hub, 'folder': folderId,
     'state': state.name, 'status': status, 'file': file, 'pending': pendingId,
     'lib': trackLibId,
   };
@@ -52,13 +55,17 @@ class MobileDeezerJob {
     if (raw is! Map || raw['id'] is! String || raw['tid'] is! num) return null;
     final saved = MobileDeezerState.values.firstWhere(
       (s) => s.name == raw['state'], orElse: () => MobileDeezerState.queued);
-    final interrupted = saved == MobileDeezerState.running;
+    final interrupted = saved == MobileDeezerState.running || saved == MobileDeezerState.queued;
     return MobileDeezerJob(
       id: raw['id'] as String,
       trackId: (raw['tid'] as num).toInt(),
       title: '${raw['title'] ?? ''}',
       artist: '${raw['artist'] ?? ''}',
-      state: interrupted ? MobileDeezerState.queued : saved,
+      cover: '${raw['cover'] ?? ''}',
+      owner: raw['owner'] is String ? raw['owner'] as String : null,
+      hub: raw['hub'] is String ? raw['hub'] as String : null,
+      folderId: raw['folder'] is String ? raw['folder'] as String : null,
+      state: interrupted ? MobileDeezerState.interrupted : saved,
       status: interrupted ? 'Прервано. Повторите загрузку.' : '${raw['status'] ?? ''}',
       file: raw['file'] is String ? raw['file'] as String : null,
       pendingId: raw['pending'] is String ? raw['pending'] as String : null,
@@ -78,7 +85,19 @@ class MobileDeezerService extends ChangeNotifier {
   final Directory work;
   final List<MobileDeezerJob> _jobs = [];
   MobileDeezerJob? _active;
-  bool _pumping = false;
+  bool _pumping = false, _cancelRequested = false, _uploading = false;
+  late final Future<void> ready;
+  bool get uploading => _uploading;
+  String get _owner => library.me ?? '';
+  String get _hub => library.settings.hubId ?? '';
+  bool _folderExists(String? id) => id == null || library.data.sources.any((s) => s.id == id);
+  bool _sameAccount(MobileDeezerJob j) => j.owner == _owner && j.hub == _hub;
+  bool visible(MobileDeezerJob j) => j.owner == null || _sameAccount(j);
+  String? get _defaultFolder {
+    final sources = library.data.sources;
+    final preferred = _settings.viewOf('mobile.uploadFolder', '');
+    return sources.any((s) => s.id == preferred) ? preferred : sources.firstOrNull?.id;
+  }
   String _error = '';
 
   List<MobileDeezerJob> get jobs => List.unmodifiable(_jobs);
@@ -95,7 +114,7 @@ class MobileDeezerService extends ChangeNotifier {
       _arl != 'PASTE_ARL_COOKIE_HERE' && !RegExp(r'^PASTE_').hasMatch(_arl);
 
   MobileDeezerService(this.library, this.work) {
-    unawaited(_load());
+    ready = _load();
   }
 
   Future<void> _load() async {
@@ -112,13 +131,15 @@ class MobileDeezerService extends ChangeNotifier {
   Future<void> _save() =>
       library.store.writeJson('mobile_deezer_jobs.json', [for (final j in _jobs) j.toJson()]);
 
-  Future<void> _changed() async {
+  Future<bool> _changed() async {
     notifyListeners();
     try {
       await _save();
-    } catch (e) {
-      _error = 'Не удалось сохранить очередь Deezer: $e';
+      return true;
+    } catch (_) {
+      _error = 'Не удалось сохранить очередь Deezer';
       notifyListeners();
+      return false;
     }
   }
 
@@ -131,14 +152,17 @@ class MobileDeezerService extends ChangeNotifier {
 
   /// Ставит в очередь загрузку одного трека Deezer.
   /// Возвращает null, если трек уже в очереди или уже загружен в библиотеку.
-  MobileDeezerJob? enqueue(WebTrack track) {
-    if (_jobs.any((j) => j.trackId == track.id && !j.retryable)) return null;
+  MobileDeezerJob? enqueue(WebTrack track, {String? uploadFolderId, bool localOnly = false}) {
+    final folder = localOnly ? null : (uploadFolderId ?? _defaultFolder);
+    if (!_folderExists(folder) || (folder != null && _owner.isEmpty)) throw StateError('Папка или аккаунт недоступны');
+    if (_jobs.any((j) => _sameAccount(j) && j.folderId == folder && j.trackId == track.id && !j.retryable)) return null;
     if (_jobs.length >= 200) return null;
     final job = MobileDeezerJob(
       id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
       trackId: track.id,
       title: track.title,
-      artist: track.artist,
+      artist: track.artist, cover: track.cover,
+      owner: _owner, hub: _hub, folderId: folder,
     );
     _jobs.add(job);
     _error = '';
@@ -148,28 +172,41 @@ class MobileDeezerService extends ChangeNotifier {
   }
 
   /// Ставит в очередь несколько треков (альбом/плейлист).
-  int enqueueMany(Iterable<WebTrack> tracks) {
+  int enqueueMany(Iterable<WebTrack> tracks, {String? uploadFolderId, bool localOnly = false}) {
     var added = 0;
     for (final t in tracks) {
-      if (enqueue(t) != null) added++;
+      if (enqueue(t, uploadFolderId: uploadFolderId, localOnly: localOnly) != null) added++;
     }
     if (added > 0) unawaited(_changed());
     return added;
   }
 
   Future<void> retry(MobileDeezerJob job) async {
-    if (!job.retryable) return;
+    if (!_jobs.contains(job) || !job.retryable) return;
+    if (job.owner == null) {
+      // Legacy records did not store their destination; adopt only on explicit retry.
+      job.owner = _owner;
+      job.hub = _hub;
+      job.folderId = _defaultFolder;
+    }
+    if (!_sameAccount(job) || !_folderExists(job.folderId) || (job.folderId != null && _owner.isEmpty)) {
+      throw StateError('Выберите исходную библиотеку и аккаунт');
+    }
+    if (_jobs.any((j) => !identical(j, job) && _sameAccount(j) && j.folderId == job.folderId &&
+        j.trackId == job.trackId && !j.retryable)) throw StateError('Такое задание уже существует');
     job.state = MobileDeezerState.queued;
     job.status = 'В очереди';
     job.progress = 0;
     _error = '';
-    await _changed();
-    unawaited(_pump());
+    if (await _changed()) { unawaited(_pump()); }
+    else { job.state = MobileDeezerState.failed; job.status = _error; notifyListeners(); }
   }
 
   Future<void> cancel(MobileDeezerJob job) async {
     if (identical(_active, job)) {
-      job.status = 'Отмена…';
+      if (_uploading) return;
+      _cancelRequested = true;
+      job.status = 'Отмена на ближайшей контрольной точке…';
       notifyListeners();
     } else if (job.state == MobileDeezerState.queued) {
       job.state = MobileDeezerState.cancelled;
@@ -185,8 +222,8 @@ class MobileDeezerService extends ChangeNotifier {
   }
 
   void clearFinished() {
-    _jobs.removeWhere((j) => j.terminal);
-    notifyListeners();
+    _jobs.removeWhere((j) => visible(j) && j.terminal);
+    unawaited(_changed());
   }
 
   Future<void> _pump() async {
@@ -197,10 +234,13 @@ class MobileDeezerService extends ChangeNotifier {
         final job = _jobs.where((j) => j.state == MobileDeezerState.queued).firstOrNull;
         if (job == null) break;
         _active = job;
+        _cancelRequested = false;
         job.state = MobileDeezerState.running;
         job.status = 'Подготовка…';
-        await _changed();
         try {
+          if (!await _changed()) throw StateError(_error);
+          if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Исходный аккаунт или папка недоступны');
+          if (_cancelRequested) throw StateError('Отменено');
           if (!hasArl) {
             throw StateError('Укажите ARL в настройках Deezer');
           }
@@ -210,15 +250,19 @@ class MobileDeezerService extends ChangeNotifier {
           job.file = downloaded.file.path;
           job.progress = 1;
           job.status = 'Файл сохранён. Загружаю в библиотеку…';
-          await _changed();
+          if (!await _changed()) throw StateError(_error);
+          if (_cancelRequested) throw StateError('Отменено');
+          if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Аккаунт или папка изменились');
           await _upload(job, downloaded);
         } catch (e) {
           if (job.state == MobileDeezerState.running) {
-            job.state = MobileDeezerState.failed;
-            job.status = e is StateError ? e.message : 'Ошибка: $e';
+            job.state = _cancelRequested ? MobileDeezerState.cancelled : MobileDeezerState.failed;
+            job.status = _cancelRequested ? 'Отменено' : (e is StateError ? e.message : 'Ошибка загрузки Deezer: $e');
           }
         } finally {
           _active = null;
+          _cancelRequested = false;
+          _uploading = false;
           await _changed();
         }
       }
@@ -237,14 +281,19 @@ class MobileDeezerService extends ChangeNotifier {
     await dir.create(recursive: true);
 
     // Уже есть полный файл — не скачиваем заново
-    final existing = _findExistingTrack(dir, job.trackId);
+    final saved = job.file == null ? null : File(job.file!);
+    final existing = saved != null && saved.parent.path == dir.path && await saved.exists()
+        ? saved : _findExistingTrack(dir, job.trackId);
     if (existing != null && await existing.length() > 1024) {
       return DeezerDownloadedTrack(existing, job.artist, job.title, '${job.trackId}');
     }
 
     // Скачиваем через Python-мост
-    final path = await MobileDeezerDownload.download(_arl, job.trackId,
+    final path = await MobileDownloadGate.run(() async {
+      if (_cancelRequested) throw StateError('Отменено');
+      return MobileDeezerDownload.download(_arl, job.trackId,
         quality: _quality, outputDir: dir.path);
+    });
     final file = File(path);
     if (!await file.exists()) {
       throw StateError('Файл не найден после скачивания');
@@ -277,20 +326,26 @@ class MobileDeezerService extends ChangeNotifier {
   /// Загружает скачанный файл в общую библиотеку через того же брокера,
   /// что и YouTube. Повторяющиеся файлы (MD5 совпадает) пропускаются.
   Future<void> _upload(MobileDeezerJob job, DeezerDownloadedTrack downloaded) async {
-    final folder = library.settings.hubId;
+    final folder = job.folderId;
     if (folder == null) {
       job.state = MobileDeezerState.done;
-      job.status = 'Аудио сохранено на телефоне (нет общей библиотеки)';
+      job.status = 'Аудио сохранено на телефоне';
       return;
     }
     final size = await downloaded.file.length();
     final digest = (await crypto.md5.bind(downloaded.file.openRead()).first).toString();
+    if (_cancelRequested) throw StateError('Отменено');
+    if (!_sameAccount(job) || !_folderExists(folder)) throw StateError('Аккаунт или папка изменились');
     if (library.allTracks.any((t) => t.size == size && t.md5.isNotEmpty && t.md5.toLowerCase() == digest)) {
       job.state = MobileDeezerState.done;
       job.status = 'Идентичный файл уже есть в медиатеке';
-      await _deleteQuiet(downloaded.file);
+      if (await _changed()) { await _deleteQuiet(downloaded.file); job.file = null; }
       return;
     }
+    _uploading = true;
+    job.progress = 0;
+    job.status = 'Загрузка в Google Drive…';
+    notifyListeners();
     try {
       final track = await library.uploadOne(downloaded.file, sourceId: folder, folderId: folder,
           uploadSource: 'deezer',
@@ -301,11 +356,14 @@ class MobileDeezerService extends ChangeNotifier {
       job.trackLibId = track.id;
       job.state = MobileDeezerState.done;
       job.status = 'Сохранено в общей библиотеке';
-      await _deleteQuiet(downloaded.file);
+      job.progress = 1;
+      if (await _changed()) { await _deleteQuiet(downloaded.file); job.file = null; }
     } on UploadDeferred catch (e) {
-      job.state = MobileDeezerState.done;
+      job.state = MobileDeezerState.deferred;
       job.pendingId = e.pendingId;
       job.status = 'Передано в очередь Google Drive';
+      job.progress = 1;
+      if (await _changed()) { await _deleteQuiet(downloaded.file); job.file = null; }
     }
   }
 
