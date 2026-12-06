@@ -1607,7 +1607,10 @@ class LibraryController extends ChangeNotifier {
   /// Последние добавленные на Диск треки, новые сверху
   /// Считается один раз на версию библиотеки: раньше главная сортировала 7 тысяч треков
   /// при каждой перерисовке
-  List<Track> get recent {
+  List<Track> get recent => recentAll.take(300).toList(growable: false);
+
+  /// Full cached chronological index, used for album-level shelves on Android.
+  List<Track> get recentAll {
     _rebuild();
     if (_recentVersion == _version && _recent != null) return _recent!;
     _recentVersion = _version;
