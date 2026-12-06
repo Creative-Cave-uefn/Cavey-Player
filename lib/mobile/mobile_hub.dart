@@ -1204,11 +1204,11 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = s.library.data.sources;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
     return AnimatedBuilder(
       animation: s.library,
       builder: (context, _) {
+        final sources = s.library.data.sources;
         final up = s.library.upload;
         return Padding(
           padding: EdgeInsets.fromLTRB(20, 10, 20, 24 + bottom),
@@ -1219,7 +1219,11 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
               ),
               const SizedBox(height: 14),
               Text(widget.catalogTrack == null ? 'Добавить музыку' : 'Импорт с тегами Deezer', style: display(22, weight: FontWeight.w700)),
-              if (widget.catalogTrack != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('${widget.catalogTrack!.artist} — ${widget.catalogTrack!.title}\nВыберите собственную запись этого трека. Теги будут записаны в копию, не в исходный файл.', style: const TextStyle(color: C.muted))),
+              if (widget.catalogTrack != null) ...[
+                ListTile(contentPadding: EdgeInsets.zero, leading: NetImage(url: widget.catalogTrack!.cover, size: 56),
+                  title: Text(widget.catalogTrack!.title), subtitle: Text(widget.catalogTrack!.artist)),
+                const Text('Выберите собственную запись. Теги будут записаны в копию, не в исходный файл.', style: TextStyle(color: C.muted)),
+              ],
               const SizedBox(height: 16),
               _card(
                 onTap: up.running || _preparingCatalog ? null : _pick,
@@ -1238,17 +1242,18 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
               const SizedBox(height: 14),
               Row(children: [
                 const Text('Куда положить', style: TextStyle(fontSize: 14, color: C.muted)),
-                const Spacer(),
+                const SizedBox(width: 12),
                 if (sources.isEmpty)
-                  const Text('нет папок', style: TextStyle(fontSize: 14))
+                  const Expanded(child: Text('нет папок', textAlign: TextAlign.end, style: TextStyle(fontSize: 14)))
                 else
-                  DropdownButton<String>(
+                  Expanded(child: DropdownButton<String>(
+                    isExpanded: true,
                     value: sources.any((f) => f.id == _folder) ? _folder : null,
                     underline: const SizedBox.shrink(),
                     borderRadius: BorderRadius.circular(14),
                     dropdownColor: C.panel,
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.text),
-                    items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name.isEmpty ? 'Без названия' : f.name))],
+                    items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name.isEmpty ? 'Без названия' : f.name, overflow: TextOverflow.ellipsis))],
                     onChanged: (v) {
                       setState(() => _folder = v);
                       if (v != null) {
@@ -1256,7 +1261,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                         unawaited(s.library.saveSettings());
                       }
                     },
-                  ),
+                  )),
               ]),
               if (widget.catalogTrack == null) ...[
                 const SizedBox(height: 18),
