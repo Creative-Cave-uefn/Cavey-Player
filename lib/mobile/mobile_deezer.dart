@@ -155,7 +155,7 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                   OutlinedButton.icon(onPressed: _busy ? null : () => showAddMusic(context, s, catalogTrack: catalog.tracks.single),
                     icon: const Icon(Icons.audio_file_rounded), label: const Text('Импортировать с тегами Deezer')),
                 if (catalog.tracks.length == 1) TextButton.icon(
-                  onPressed: () => showAddMusic(context, s, link: '${catalog.tracks.first.artist} ${catalog.tracks.first.title}', initialDeezer: false),
+                  onPressed: () => showAddMusic(context, s, link: DeezerCatalogLink(DeezerCatalogKind.track, catalog.tracks.first.id).uri.toString(), initialDeezer: false),
                   icon: const Icon(Icons.search_rounded), label: const Text('Отдельно поискать на YouTube')),
                 const SizedBox(height: 8),
                 const Text('Каталог предоставляет метаданные и доступные отрывки. Полное аудио из Deezer скачивается по ARL-куке (см. настройки Deezer в загрузках).',
