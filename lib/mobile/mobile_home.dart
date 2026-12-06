@@ -539,7 +539,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         return Column(children: [
           pageTitle('Любимое', '${s.library.liked.length} ${plural(s.library.liked.length, 'песня', 'песни', 'песен')}'),
           const SizedBox(height: 8),
-          Expanded(child: TrackList(services: s, tracks: s.library.liked, onPlay: play, onToast: toast)),
+          Expanded(child: TrackList(services: s, tracks: mobileLikedTracks(s.library), onPlay: play, onToast: toast)),
         ]);
       default:
         return Column(children: [
@@ -576,7 +576,9 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     if (!visited.contains(i)) return const SizedBox.shrink();
     // Страница строится один раз; на каждом кадре смены меняются только прозрачность и сдвиг,
     // а нарисованная картинка страницы берётся готовой (RepaintBoundary)
-    final page = RepaintBoundary(child: tabPage(i));
+    // Inactive tabs must not continue running searches, image decoding or tickers.
+    if (i != tab && i != prevTab) return const SizedBox.shrink();
+    final page = RepaintBoundary(key: PageStorageKey('mobile-tab-$i'), child: tabPage(i));
     return AnimatedBuilder(
       animation: tabT,
       child: page,
@@ -584,6 +586,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         final tp = tabT.value.clamp(0.0, 1.0);
         final on = i == tab;
         final was = i == prevTab && tp < 1;
+        if (!on && !was) return const SizedBox.shrink();
         final double opacity = on ? ((tp - 0.15) / 0.85).clamp(0.0, 1.0) : (was ? (1 - tp * 2.5).clamp(0.0, 1.0) : 0.0);
         final double dx = on ? tabDir * 18 * (1 - tp) : (was ? -tabDir * 18 * tp : 0.0);
         return Offstage(
@@ -1013,15 +1016,17 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       return v == q ? 0 : v.startsWith(q) ? 1 : v.contains(q) ? 2 : 3;
     }
     int trackRank(Track t) => math.min(score(t.title), math.min(score(t.displayArtist), score(t.displayAlbum)));
-    final tracks = q.isEmpty ? <Track>[] : (lib.allTracks.where((t) => trackRank(t) < 3).toList()
+    final tracks = q.isEmpty || webSearch ? <Track>[] : (lib.allTracks.where((t) => trackRank(t) < 3).toList()
       ..sort((a, b) { final n = trackRank(a).compareTo(trackRank(b)); return n == 0 ? a.title.compareTo(b.title) : n; }));
-    final albums = q.isEmpty ? <Album>[] : (lib.albums.where((a) => score(a.title) < 3 || score(a.artist) < 3).toList()
+    final albums = q.isEmpty || webSearch ? <Album>[] : (lib.albums.where((a) => score(a.title) < 3 || score(a.artist) < 3).toList()
       ..sort((a, b) => score(a.title).compareTo(score(b.title))));
-    final artists = q.isEmpty ? <Artist>[] : (lib.artists.where((a) => score(a.name) < 3).toList()
+    final artists = q.isEmpty || webSearch ? <Artist>[] : (lib.artists.where((a) => score(a.name) < 3).toList()
       ..sort((a, b) => score(a.name).compareTo(score(b.name))));
     final shownTracks = searchKind == 0 ? tracks.take(6).toList() : tracks;
     final shownArtists = searchKind == 0 ? artists.take(3).toList() : artists;
     final shownAlbums = searchKind == 0 ? albums.take(12).toList() : albums;
+    final history = q.isEmpty ? searchHistory : const <String>[];
+    final suggested = q.isEmpty ? s.wave.homeMixes().expand((m) => m.tracks.take(1)).expand((t) => t.artists).map((a) => lib.artist(a.toLowerCase())).whereType<Artist>().toSet().take(6).toList() : const <Artist>[];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(padding: const EdgeInsets.fromLTRB(20, 10, 16, 8), child: Text('Поиск', style: display(30, weight: FontWeight.w700))),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: TextField(
@@ -1041,18 +1046,17 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
           onSelected: (_) => setState(() => searchKind = i)),
       )),
       Expanded(child: q.isEmpty ? ListView(children: [
-        if (searchHistory.isNotEmpty) ...[
+        if (history.isNotEmpty) ...[
           Row(children: [const Expanded(child: ShelfTitle('Недавние запросы')), TextButton(onPressed: () { setState(() { s.settings.view['mobile.searchHistory.${s.settings.hubId}.${s.library.me}'] = '[]'; }); unawaited(s.library.saveSettings()); }, child: const Text('Очистить'))]),
-          for (final item in searchHistory) ListTile(leading: const Icon(Icons.history_rounded), title: Text(item), onTap: () => applySearch(item)),
+          for (final item in history) ListTile(leading: const Icon(Icons.history_rounded), title: Text(item), onTap: () => applySearch(item)),
         ],
-        if (s.wave.topArtists(6).isNotEmpty) ...[
+        if (suggested.isNotEmpty) ...[
           const ShelfTitle('Твои исполнители'),
-          for (final entry in s.wave.topArtists(6))
-            if (lib.artist(entry.$1) case final artist?) ListTile(
+          for (final artist in suggested) ListTile(
               leading: TrackCover(services: s, track: artist.coverTrack, size: 48, radius: 24),
               title: Text(artist.name), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => openArtistPage(context, s, artist)),
         ],
-        if (searchHistory.isEmpty && s.wave.topArtists(1).isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Найди трек, альбом или исполнителя.', style: TextStyle(color: C.muted))),
+        if (history.isEmpty && suggested.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Найди трек, альбом или исполнителя.', style: TextStyle(color: C.muted))),
       ]) : webSearch ? WebSearchSection(services: s, query: query, kind: searchKind)
       : ListView(cacheExtent: kCoverLookahead, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.only(bottom: 16), children: [
         if (searchKind == 0 && artists.isNotEmpty && score(artists.first.name) == 0) ...[
@@ -1369,17 +1373,17 @@ class AlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
         final w = width ?? (c.maxWidth.isFinite ? c.maxWidth : 140.0);
-        final side = w - 10;
+        final side = math.max(0.0, math.min(w - 10, c.maxHeight.isFinite ? c.maxHeight - 60 * MediaQuery.textScalerOf(context).scale(1) : w - 10));
         return SizedBox(
           width: width,
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTapDown: (_) => markZoom(context, radius: 14, inset: const Offset(5, 4), cover: (width ?? (context.size?.width ?? 150)) - 10, track: album.coverTrack, services: services),
+            onTapDown: (_) => markZoom(context, radius: 14, inset: const Offset(5, 4), cover: side, track: album.coverTrack, services: services),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                TrackCover(services: services, track: album.coverTrack, size: side, radius: 14, animate: true),
+                TrackCover(services: services, track: album.coverTrack, size: side, radius: 14),
                 const SizedBox(height: 8),
                 Text(album.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                 Text(album.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
@@ -1391,7 +1395,7 @@ class AlbumCard extends StatelessWidget {
 }
 
 /// Сколько пикселей списка за краем экрана строится заранее (около 20 строк), чтобы обложки успели скачаться
-const kCoverLookahead = 1500.0;
+const kCoverLookahead = 500.0;
 
 /// Обложка плейлиста, как на ПК: своя картинка плейлиста, иначе первый трек, у которого картинка есть
 /// (раньше брался просто первый трек, и плейлист с треком без обложки в начале оставался пустым)
@@ -1407,7 +1411,7 @@ const kCoverLookahead = 1500.0;
 }
 
 /// Запас для горизонтальных полок: одна-две обложки за краем, чтобы не качать всю полку разом
-const kShelfLookahead = 400.0;
+const kShelfLookahead = 180.0;
 
 class TrackList extends StatelessWidget {
   const TrackList({super.key, required this.services, required this.tracks, required this.onPlay, this.onToast});
