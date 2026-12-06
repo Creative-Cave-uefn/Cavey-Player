@@ -1,3 +1,18 @@
+import 'dart:async';
+
+/// The two providers share one native Python executor. Queue native calls
+/// rather than letting one provider fail with a spurious busy error.
+class MobileDownloadGate {
+  static Future<void> _tail = Future<void>.value();
+  static Future<T> run<T>(Future<T> Function() task) async {
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    await previous;
+    try { return await task(); } finally { done.complete(); }
+  }
+}
+
 /// Durable Android job state. Compatible with the desktop concepts of a
 /// queued/running/done/failed/cancelled job, plus the explicit Drive hand-off.
 enum MobileDownloadState { queued, running, interrupted, done, failed, cancelled, deferred }
