@@ -209,6 +209,7 @@ class MobileServices {
     await youtube.load();
     // Скачивание полного аудио из Deezer по ARL-куке: очередь, нативный HTTP, загрузка в библиотеку
     final deezerDownload = MobileDeezerService(library, store.sub('downloads'));
+    await deezerDownload.ready;
     return MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
         lyrics, social, web, preview, wave, youtube, deezerDownload, jam);
