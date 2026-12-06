@@ -772,13 +772,15 @@ class _HomeTabState extends State<HomeTab> {
         HandoffCard(services: s),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: GridView.count(
-            crossAxisCount: 2,
+          child: GridView(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              mainAxisExtent: 56,
+            ),
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            mainAxisExtent: 56,
             padding: EdgeInsets.zero,
             children: tiles,
           ),
