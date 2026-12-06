@@ -112,10 +112,11 @@ class CaveyAndroid extends StatelessWidget {
         },
         home: AnimatedBuilder(
           animation: Listenable.merge([services.accounts, services.library]),
-          builder: (_, __) {
+          child: MobileShell(services: services),
+          builder: (_, child) {
             if (services.accounts.primary == null) return Login(services: services);
             if (!services.library.hasHub) return JoinLibrary(services: services);
-            return MobileShell(services: services);
+            return child!;
           },
         ),
       );
@@ -337,6 +338,27 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   bool webSearch = false;
   String query = '';
   int searchKind = 0;
+  Timer? _searchDebounce;
+  String _localSearchKey = '';
+  List<Track> _searchTracks = const [];
+  List<Album> _searchAlbums = const [];
+  List<Artist> _searchArtists = const [];
+  final _cacheRefresh = ValueNotifier<int>(0);
+  Timer? _cacheThrottle;
+
+  void _cacheChanged() {
+    if (!mounted || tab == 7 || (tab == 2 && webSearch)) return;
+    if (_cacheThrottle?.isActive ?? false) return;
+    _cacheThrottle = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) _cacheRefresh.value++;
+    });
+  }
+
+  void _queryChanged(String value) {
+    _searchDebounce?.cancel();
+    if (webSearch || value.trim().isEmpty) { setState(() => query = value); return; }
+    _searchDebounce = Timer(const Duration(milliseconds: 160), () { if (mounted) setState(() => query = value); });
+  }
   List<String> get searchHistory {
     try {
       final raw = jsonDecode(s.settings.viewOf('mobile.searchHistory.${s.settings.hubId}.${s.library.me}', '[]'));
@@ -344,13 +366,16 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     } catch (_) { return []; }
   }
   void rememberSearch() {
-    final q = query.trim();
+    final q = searchCtl.text.trim();
     if (q.isEmpty) return;
-    final history = [q, ...searchHistory.where((v) => v.toLowerCase() != q.toLowerCase())].take(12).toList();
+    final old = searchHistory;
+    if (old.isNotEmpty && old.first == q) return;
+    final history = [q, ...old.where((v) => v.toLowerCase() != q.toLowerCase())].take(12).toList();
     s.settings.view['mobile.searchHistory.${s.settings.hubId}.${s.library.me}'] = jsonEncode(history);
     unawaited(s.library.saveSettings());
   }
   void applySearch(String value) {
+    _searchDebounce?.cancel();
     setState(() { query = value; searchCtl.text = value; });
   }
   final TextEditingController searchCtl = TextEditingController();
@@ -382,6 +407,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     _loadHotbar();
     // «Скачивать любимое»: новые лайки сразу ставятся в загрузки
     s.library.addListener(_autoLiked);
+    s.cache.addListener(_cacheChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _autoLiked());
     // Сообщения библиотеки (загрузка, ошибки сохранения) — внизу экрана
     _messages = s.library.messages.stream.listen(toast);
@@ -418,6 +444,10 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     tabT.dispose();
     pill.dispose();
     dockC.dispose();
+    _searchDebounce?.cancel();
+    _cacheThrottle?.cancel();
+    s.cache.removeListener(_cacheChanged);
+    _cacheRefresh.dispose();
     searchCtl.dispose();
     s.library.removeListener(_autoLiked);
     super.dispose();
@@ -638,7 +668,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         },
         child: AnimatedBuilder(
         // Плеер сюда не входит: на паузу и смену трека перестраивается только нижняя панель и строки треков
-        animation: Listenable.merge([s.library, s.updater, s.cache, s.accounts]),
+        animation: Listenable.merge([s.library, s.updater, _cacheRefresh, s.accounts]),
         builder: (_, __) => Scaffold(
           extendBody: false, // Keep scrollable content above the animated dock.
           body: SafeArea(
@@ -907,7 +937,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   /// «Коллекции»: любимое, скачанное и плейлисты
   Widget collectionsPage() {
     final lib = s.library;
-    final liked = lib.liked;
+    final liked = mobileLikedTracks(lib);
     final dl = s.settings.offlineTracks.length;
     final me = lib.me ?? '';
     final lists = [for (final p in lib.visiblePlaylists) if (plFilter == 0 || (plFilter == 1 ? p.by == me : p.by != me)) p];
@@ -1015,13 +1045,27 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       final v = value.toLowerCase();
       return v == q ? 0 : v.startsWith(q) ? 1 : v.contains(q) ? 2 : 3;
     }
-    int trackRank(Track t) => math.min(score(t.title), math.min(score(t.displayArtist), score(t.displayAlbum)));
-    final tracks = q.isEmpty || webSearch ? <Track>[] : (lib.allTracks.where((t) => trackRank(t) < 3).toList()
-      ..sort((a, b) { final n = trackRank(a).compareTo(trackRank(b)); return n == 0 ? a.title.compareTo(b.title) : n; }));
-    final albums = q.isEmpty || webSearch ? <Album>[] : (lib.albums.where((a) => score(a.title) < 3 || score(a.artist) < 3).toList()
-      ..sort((a, b) => score(a.title).compareTo(score(b.title))));
-    final artists = q.isEmpty || webSearch ? <Artist>[] : (lib.artists.where((a) => score(a.name) < 3).toList()
-      ..sort((a, b) => score(a.name).compareTo(score(b.name))));
+    if (!webSearch && q.isNotEmpty) {
+      final key = '${s.settings.hubId}|${lib.me}|${lib.revision}|$q';
+      if (_localSearchKey != key) {
+        _localSearchKey = key;
+        final ranks = <String, int>{};
+        final tracks = <Track>[];
+        for (final t in lib.allTracks) {
+          final rank = math.min(score(t.title), math.min(score(t.displayArtist), score(t.displayAlbum)));
+          if (rank < 3) { ranks[t.id] = rank; tracks.add(t); }
+        }
+        tracks.sort((a, b) { final n = ranks[a.id]!.compareTo(ranks[b.id]!); return n == 0 ? a.title.compareTo(b.title) : n; });
+        _searchTracks = tracks;
+        _searchAlbums = lib.albums.where((a) => score(a.title) < 3 || score(a.artist) < 3).toList()
+          ..sort((a, b) => score(a.title).compareTo(score(b.title)));
+        _searchArtists = lib.artists.where((a) => score(a.name) < 3).toList()
+          ..sort((a, b) => score(a.name).compareTo(score(b.name)));
+      }
+    }
+    final tracks = q.isEmpty || webSearch ? const <Track>[] : _searchTracks;
+    final albums = q.isEmpty || webSearch ? const <Album>[] : _searchAlbums;
+    final artists = q.isEmpty || webSearch ? const <Artist>[] : _searchArtists;
     final shownTracks = searchKind == 0 ? tracks.take(6).toList() : tracks;
     final shownArtists = searchKind == 0 ? artists.take(3).toList() : artists;
     final shownAlbums = searchKind == 0 ? albums.take(12).toList() : albums;
@@ -1031,13 +1075,13 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
       Padding(padding: const EdgeInsets.fromLTRB(20, 10, 16, 8), child: Text('Поиск', style: display(30, weight: FontWeight.w700))),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: TextField(
         controller: searchCtl, textInputAction: TextInputAction.search,
-        onChanged: (v) => setState(() => query = v), onSubmitted: (_) => rememberSearch(),
+        onChanged: _queryChanged, onSubmitted: (v) { applySearch(v); rememberSearch(); },
         decoration: InputDecoration(hintText: 'Трек, альбом или исполнитель', prefixIcon: const Icon(Icons.search_rounded),
           suffixIcon: query.isEmpty ? null : IconButton(tooltip: 'Очистить', onPressed: () { rememberSearch(); applySearch(''); }, icon: const Icon(Icons.close_rounded))),
       )),
       Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: KitSegmented<bool>(
         values: const [false, true], labels: const ['Библиотека', 'Интернет'], value: webSearch,
-        onChanged: (v) => setState(() { webSearch = v; searchKind = 0; }),
+        onChanged: (v) { _searchDebounce?.cancel(); setState(() { query = searchCtl.text; webSearch = v; searchKind = 0; }); },
       )),
       if (q.isNotEmpty) SizedBox(height: 48, child: ListView.separated(
         scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16),
