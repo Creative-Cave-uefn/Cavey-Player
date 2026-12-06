@@ -940,7 +940,7 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
   };
 
   Future<void> prepareHomeGenres() async {
-    if (_homeGenresBusy || _tagging || !lastfm.available || DateTime.now().difference(_homeGenresAt).inMinutes < 30) return;
+    if (_homeDisposed || _homeGenresBusy || _tagging || !lastfm.available || DateTime.now().difference(_homeGenresAt).inMinutes < 30) return;
     final keys = <String>{for (final a in topArtists(12)) a.$1};
     if (keys.isEmpty) return;
     _homeGenresBusy = true;
@@ -964,9 +964,11 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
       // The local library remains usable without Last.fm.
     } finally {
       _homeGenresBusy = false;
-      _homeTagRevision++;
-      _save();
-      notifyListeners();
+      if (!_homeDisposed) {
+        _homeTagRevision++;
+        _save();
+        notifyListeners();
+      }
     }
   }
 
@@ -988,6 +990,7 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
     // Avoid re-running dozens of selections on every library/cache notification.
     if (_homeMixKey == key && now.difference(_homeMixAt).inMinutes < 10) return;
     if (_homeCacheScope == scope && now.difference(_homeMixAt).inSeconds < 30) return;
+    if (_homeCacheScope != scope) _homeMixCache = const [];
     _homeComputing = true;
     try {
       final x = _inputs();
@@ -1006,10 +1009,12 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
       notifyListeners();
     } catch (e) {
       // Keep the last snapshot on failure; avoid a retry loop on each frame.
-      _homeMixAt = DateTime.now();
-      _homeMixKey = key;
-      _homeCacheScope = scope;
-      AppLog.warn('Home mixes', e);
+      if (!_homeDisposed && scope == _homeScope) {
+        _homeMixAt = DateTime.now();
+        _homeMixKey = key;
+        _homeCacheScope = scope;
+        AppLog.warn('Home mixes', e);
+      }
     } finally { _homeComputing = false; }
   }
 
