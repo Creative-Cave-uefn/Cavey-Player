@@ -45,14 +45,12 @@ def _bf_cbc_stripe_decrypt(data: bytes, key) -> bytes:
         i += 1
     return bytes(out)
 
-def _calcbfkey(song_id: int) -> str:
+def _calcbfkey(song_id: int) -> bytes:
     """Рассчитает ключ Blowfish для трека."""
     key_const = b"g4el58wc0zvf9na1"
     songid_md5 = hashlib.md5(str(song_id).encode()).hexdigest()
-    out = []
-    for i in range(16):
-        out.append(chr(int(songid_md5[i], 16) ^ int(songid_md5[i + 16], 16) ^ key_const[i]))
-    return "".join(out)
+    return bytes(ord(songid_md5[i]) ^ ord(songid_md5[i + 16]) ^ key_const[i]
+                 for i in range(16))
 
 # ─── Сессия Deezer ────────────────────────────────────────────────────────────
 
@@ -294,10 +292,19 @@ def deezer_download(arl: str, track_id: int, quality: str, output_dir: str) -> d
         # Скачиваем и расшифровываем
         _download_and_decrypt(session, url, bf_key, output_path)
 
-        # Метаданные
-        seconds = 0
+        # Проверяем аудио до объявления успешной загрузки.
+        from mutagen.flac import FLAC
+        from mutagen.mp3 import MP3
         try:
-            seconds = _write_metadata(output_path, song, is_flac)
+            audio = FLAC(str(output_path)) if is_flac else MP3(str(output_path))
+            seconds = int(audio.info.length)
+            if seconds <= 0:
+                raise ValueError("Invalid audio duration")
+        except Exception as exc:
+            output_path.unlink(missing_ok=True)
+            raise ValueError("Downloaded audio is invalid") from exc
+        try:
+            _write_metadata(output_path, song, is_flac)
         except Exception:
             pass  # Метаданные — необязательны
 
