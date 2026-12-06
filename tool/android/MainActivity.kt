@@ -574,7 +574,7 @@ class MainActivity : AudioServiceActivity() {
                 result.error("busy", "Python runtime is busy", null)
             } else {
                 val arl = call.argument<String>("arl") ?: ""
-                val trackId = call.argument<Int>("trackId") ?: 0
+                val trackId = call.argument<Number>("trackId")?.toLong() ?: 0L
                 val quality = call.argument<String>("quality") ?: "mp3"
                 val outputDir = call.argument<String>("outputDir") ?: ""
                 youtubeBusy = true

@@ -31,7 +31,7 @@ object CaveyDeezer {
      * Скачивает полный трек с Deezer.
      * @return JSON: {"path": "...", "seconds": 180, "format": "mp3", "error": null}
      */
-    fun download(context: Context, arl: String, trackId: Int, quality: String, outputDir: String): String {
+    fun download(context: Context, arl: String, trackId: Long, quality: String, outputDir: String): String {
         val workDir = File(outputDir).apply { mkdirs() }
         val taskDir = File(workDir, "deezer-" + UUID.randomUUID())
         check(taskDir.mkdir())
