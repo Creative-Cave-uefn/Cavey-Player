@@ -565,7 +565,45 @@ Widget albumShelf(MobileServices s, List<Album> albums, {double size = 140}) => 
       ),
     );
 
-/// Быстрая плитка 2×3: картинка слева, название справа
+String _recentPlaylistKey(MobileServices s) => 'mobile.recentPlaylists.${s.settings.hubId}.${s.library.me}';
+
+List<String> _recentPlaylistIds(MobileServices s) {
+  try {
+    final raw = jsonDecode(s.settings.viewOf(_recentPlaylistKey(s), '[]'));
+    return raw is List ? raw.whereType<String>().take(12).toList() : [];
+  } catch (_) { return []; }
+}
+
+void rememberHomePlaylist(MobileServices s, String id) {
+  final ids = [id, ..._recentPlaylistIds(s).where((p) => p != id)].take(12).toList();
+  s.settings.view[_recentPlaylistKey(s)] = jsonEncode(ids);
+  unawaited(s.library.saveSettings().catchError((Object _) {}));
+}
+
+Widget continueShelf(MobileServices s, List<Album> albums, List<Playlist> playlists) => SizedBox(
+  height: 190,
+  child: ListView.separated(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 20),
+    itemCount: playlists.length + albums.length, separatorBuilder: (_, __) => const SizedBox(width: 14),
+    itemBuilder: (context, i) {
+      if (i >= playlists.length) return ShelfAlbum(services: s, album: albums[i - playlists.length]);
+      final p = playlists[i];
+      final tracks = s.library.playlistTracks(p.id);
+      final art = playlistArt(s.library, p, tracks);
+      return SizedBox(width: 140, child: InkWell(borderRadius: BorderRadius.circular(12),
+        onTapDown: (_) => markZoom(context, cover: 140, track: art.track, file: art.file, services: s),
+        onTap: () => openPlaylist(context, s, p),
+        onLongPress: () { if (tracks.isNotEmpty) { rememberHomePlaylist(s, p.id); playTracks(context, s, tracks, 0); } },
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          PlaylistArt(services: s, playlist: p, tracks: tracks, size: 140, radius: 12),
+          const SizedBox(height: 8),
+          Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          Text('Плейлист · ${_songs(tracks.length)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: C.muted)),
+        ]),
+      ));
+    }),
+);
+
+/// Быстрая плитка: картинка слева, название справа
 class QuickTile extends StatelessWidget {
   const QuickTile({super.key, required this.title, required this.leading, required this.onTap, this.onLongPress, this.coverTrack, this.coverFile, this.services});
 
@@ -645,7 +683,7 @@ class _HomeTabState extends State<HomeTab> {
     if (!mounted || picked == null || key != _pinsKey) return;
     if (picked == ':play' && playlist != null) {
       final tracks = s.library.playlistTracks(playlist.id);
-      if (tracks.isNotEmpty) playTracks(context, s, tracks, 0);
+      if (tracks.isNotEmpty) { rememberHomePlaylist(s, playlist.id); playTracks(context, s, tracks, 0); }
       return;
     }
     final saved = _pins;
@@ -686,6 +724,7 @@ class _HomeTabState extends State<HomeTab> {
     final scores = {for (final p in lists) p.id: lib.playlistTracks(p.id).fold<int>(0, (v, t) => v + (plays[t.id] ?? 0))};
     lists.sort((a, b) { final n = (scores[b.id] ?? 0).compareTo(scores[a.id] ?? 0); return n == 0 ? b.createdAt.compareTo(a.createdAt) : n; });
     final byId = {for (final p in lists) p.id: p};
+    final recentLists = [for (final id in _recentPlaylistIds(s)) if (byId[id] case final p?) p];
     final slots = homePlaylistSlots(lists.map((p) => p.id).toList(), _pins).map((id) => byId[id]).toList();
 
     // Две постоянные плитки и шесть настраиваемых плейлистов.
@@ -744,9 +783,9 @@ class _HomeTabState extends State<HomeTab> {
             children: tiles,
           ),
         ),
-        if (played.isNotEmpty) ...[
+        if (played.isNotEmpty || recentLists.isNotEmpty) ...[
           const ShelfTitle('Слушаем дальше?'),
-          albumShelf(s, played),
+          continueShelf(s, played, recentLists),
         ],
         if (added.isNotEmpty) ...[
           ShelfTitle('Недавно добавленное', onMore: () => openPage(context, AlbumsPage(services: s, recent: true))),
