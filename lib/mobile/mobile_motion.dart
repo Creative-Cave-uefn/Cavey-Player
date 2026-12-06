@@ -54,6 +54,8 @@ void markZoom(BuildContext context, {double radius = 12, Offset inset = Offset.z
 /// Встроенный BottomSheet использует один animation controller для открытия,
 /// жеста и закрытия; отдельный Transform.translate при смахивании не нужен.
 ModalBottomSheetRoute<T> accountSheetRoute<T>(BuildContext context, {required WidgetBuilder builder, required MobileServices services, bool expanded = false}) {
+  ZoomSource.rect = null;
+  ZoomSource.takeCover();
   final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   return ModalBottomSheetRoute<T>(
     builder: (context) => CaveySheet(services: services, expanded: expanded, child: Builder(builder: builder)),
