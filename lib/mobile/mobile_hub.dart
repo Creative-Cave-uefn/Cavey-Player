@@ -433,6 +433,20 @@ List<Album> recentlyAddedAlbums(MobileServices s, {int? limit = 24, int? days = 
   return out;
 }
 
+/// Mobile favorites are newest first; legacy likes use the existing date fallback.
+final _likedSnapshots = Expando<({int revision, String? owner, String? hub, List<Track> tracks})>();
+List<Track> mobileLikedTracks(LibraryController lib) {
+  final old = _likedSnapshots[lib];
+  final hub = lib.settings.hubId;
+  if (old != null && old.revision == lib.revision && old.owner == lib.me && old.hub == hub) return old.tracks;
+  final tracks = lib.liked;
+  final dates = {for (final t in tracks) t.id: lib.likedAtOf(t)};
+  tracks.sort((a, b) { final n = dates[b.id]!.compareTo(dates[a.id]!); return n == 0 ? a.id.compareTo(b.id) : n; });
+  final sorted = List<Track>.unmodifiable(tracks);
+  _likedSnapshots[lib] = (revision: lib.revision, owner: lib.me, hub: hub, tracks: sorted);
+  return sorted;
+}
+
 String _songs(int n) => '$n ${plural(n, 'песня', 'песни', 'песен')}';
 
 /// Шапка вкладки: крупный заголовок, справа кнопки и аватар (профиль и настройки)
@@ -733,7 +747,7 @@ class _HomeTabState extends State<HomeTab> {
         title: 'Любимое',
         leading: _iconSquare(Icons.favorite_rounded, const Color(0xFFB3261E), Colors.white),
         onTap: () => openPage(context, LikedTracksPage(services: s)),
-        onLongPress: () => playTracks(context, s, lib.liked, 0),
+        onLongPress: () => playTracks(context, s, mobileLikedTracks(lib), 0),
       ),
       QuickTile(
         title: 'Моя волна',
@@ -862,17 +876,19 @@ class LibraryHub extends StatelessWidget {
           ShelfTitle('Недавно добавленное', onMore: () => openPage(context, AlbumsPage(services: s, recent: true))),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 15),
-            child: GridView.builder(
+            child: LayoutBuilder(builder: (context, box) => GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               padding: EdgeInsets.zero,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisExtent: 236, crossAxisSpacing: 2),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2, crossAxisSpacing: 8, mainAxisSpacing: 8,
+                mainAxisExtent: (box.maxWidth - 8) / 2 + 56 * MediaQuery.textScalerOf(context).scale(1)),
               itemCount: added.length,
               itemBuilder: (_, i) => AlbumCard(
                   services: s,
                   album: added[i],
                   onTap: () => openTracksPage(context, s, added[i].title, added[i].tracks, cover: added[i].coverTrack)),
-            ),
+            )),
           ),
         ],
       ]),
@@ -900,7 +916,7 @@ class AlbumsPage extends StatelessWidget {
           return GridView.builder(
             cacheExtent: kCoverLookahead,
             padding: const EdgeInsets.fromLTRB(15, 8, 15, 24),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisExtent: 236, crossAxisSpacing: 2),
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 200, mainAxisExtent: 200 + 56 * MediaQuery.textScalerOf(context).scale(1), crossAxisSpacing: 8, mainAxisSpacing: 8),
             itemCount: albums.length,
             itemBuilder: (_, i) => AlbumCard(
                 services: s, album: albums[i], onTap: () => openTracksPage(context, s, albums[i].title, albums[i].tracks, cover: albums[i].coverTrack)),
@@ -1040,7 +1056,7 @@ class LikedTracksPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: services.library,
-        builder: (context, _) => CollectionPage(services: services, title: 'Любимое', tracks: services.library.liked),
+        builder: (context, _) => CollectionPage(services: services, title: 'Любимое', tracks: mobileLikedTracks(services.library)),
       );
 }
 
