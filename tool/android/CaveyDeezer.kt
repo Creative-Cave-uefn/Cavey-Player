@@ -2,6 +2,7 @@ package app.cavey.cave_player
 
 import android.content.Context
 import com.chaquo.python.Python
+import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
@@ -38,13 +39,15 @@ object CaveyDeezer {
         try {
             YtDlp.init(context) // Инициализируем Python (как в CaveyLocalAudio)
             val py = Python.getInstance()
+            py.getModule("sys").get("path").callAttr("insert", 0, dependencies(context).path)
             val scope = py.getBuiltins().callAttr("dict")
             val script = context.assets.open("cavey_diagnostics/deezer_bridge.py")
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
             py.getBuiltins().callAttr("exec", script, scope)
-            val result = scope.callAttr("get", "deezer_download").call(
-                arl, trackId, quality, taskDir.path, dependencies(context).path
-            ).toString()
+            val resultObject = scope.callAttr("get", "deezer_download").call(
+                arl, trackId, quality, taskDir.path
+            )
+            val result = py.getModule("json").callAttr("dumps", resultObject).toString()
             val payload = JSONObject(result)
             if (payload.has("path") && !payload.isNull("path")) {
                 val out = File(payload.getString("path")).canonicalFile

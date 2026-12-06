@@ -3,7 +3,7 @@
 Использует:
   - requests (из bundled wheels)
   - mutagen (из bundled wheels)
-  - Чистый-Python Blowfish (без pycryptodome)
+  - Android JCA Blowfish
 
 Вход:
   scope['deezer_download'](arl, track_id, quality, output_dir) -> dict
@@ -19,9 +19,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import requests
-from Crypto.Cipher import Blowfish
+from java import jclass
 
-# ─── Blowfish (pycryptodome) ──────────────────────────────────────────────────
+# ─── Blowfish (Android JCA) ──────────────────────────────────────────────────
 
 _BF_IV = bytes([0, 1, 2, 3, 4, 5, 6, 7])
 
@@ -36,8 +36,11 @@ def _bf_cbc_stripe_decrypt(data: bytes, key) -> bytes:
         chunk = data[offset:offset + block_size]
         if i % 3 == 0 and len(chunk) == block_size:
             # Каждый блок расшифровывается как отдельная CBC-сессия с фиксированным IV
-            cipher = Blowfish.new(key, Blowfish.MODE_CBC, iv=_BF_IV)
-            chunk = cipher.decrypt(chunk)
+            cipher = jclass("javax.crypto.Cipher").getInstance("Blowfish/CBC/NoPadding")
+            secret = jclass("javax.crypto.spec.SecretKeySpec")(key, "Blowfish")
+            iv = jclass("javax.crypto.spec.IvParameterSpec")(_BF_IV)
+            cipher.init(2, secret, iv)
+            chunk = bytes(cipher.doFinal(chunk))
         out.extend(chunk)
         i += 1
     return bytes(out)

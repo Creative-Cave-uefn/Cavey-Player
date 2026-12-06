@@ -140,6 +140,7 @@ cp tool/android/CaveyNet.kt android/app/src/main/kotlin/app/cavey/cave_player/Ca
 cp tool/android/CaveyAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyAudio.kt
 cp tool/android/CaveyRuntimeDiagnostics.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyRuntimeDiagnostics.kt
 cp tool/android/CaveyLocalAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyLocalAudio.kt
+cp tool/android/CaveyDeezer.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyDeezer.kt
 mkdir -p android/app/src/main/assets/cavey_diagnostics
 cp tool/android/runtime_diagnostics.py tool/android/local_audio_tags.py tool/android/deezer_bridge.py test/fixtures/a.mp3 test/fixtures/c.flac android/app/src/main/assets/cavey_diagnostics/
 python3 tool/build_diagnostic_python.py android/app/src/main/assets/cavey_diagnostics/dependencies.zip
