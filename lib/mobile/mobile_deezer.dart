@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/deezer_catalog_link.dart';
-import '../core/deezer_mobile_download.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/web_info.dart';
@@ -11,7 +10,6 @@ import '../ui/theme.dart';
 import 'mobile_home.dart';
 import 'mobile_kit.dart';
 import 'mobile_pages.dart';
-import 'mobile_youtube_page.dart';
 import 'mobile_hub.dart' show showAddMusic;
 
 typedef _Catalog = ({String title, List<WebTrack> tracks, bool truncated});
@@ -73,40 +71,8 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
     } finally { if (mounted) setState(() => _busy = false); }
   }
 
-  /// Скачивает полный аудио из Deezer по ARL в общую библиотеку
-  Future<void> _downloadFromDeezer(List<WebTrack> tracks) async {
-    if (_busy || tracks.isEmpty) return;
-    final dz = s.deezerDownload;
-    if (!dz.hasArl) {
-      // Показываем поле для ARL
-      final ctl = TextEditingController();
-      final arl = await showDialog<String>(
-        context: context,
-        builder: (d) => AlertDialog(
-          backgroundColor: C.panel,
-          title: const Text('Deezer ARL'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('Вставьте ARL-куку из вашего Deezer-аккаунта.', style: TextStyle(height: 1.4)),
-            const SizedBox(height: 12),
-            TextField(controller: ctl, decoration: const InputDecoration(hintText: 'arl=…'), autofocus: true),
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Отмена')),
-            TextButton(
-              onPressed: () => Navigator.pop(d, ctl.text.trim()),
-              child: const Text('Сохранить и скачать'),
-            ),
-          ],
-        ),
-      );
-      if (arl == null || arl.isEmpty) return;
-      dz.setArl(arl);
-    }
-    final added = dz.enqueueMany(tracks);
-    if (mounted) {
-      toast(context, added == 0 ? 'Все треки уже в очереди' : 'Добавлено в очередь Deezer: $added');
-    }
-  }
+  Future<void> _downloadFromDeezer() =>
+      showAddMusic(context, s, link: widget.link.uri.toString(), initialDeezer: true);
 
   Future<void> _openOfficial() async {
     try {
@@ -140,7 +106,7 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
       return AnimatedBuilder(animation: s.library, builder: (_, __) {
         final found = _matches(catalog.tracks);
         final dz = s.deezerDownload;
-        final downloading = dz.busy;
+        
         return KitPage(services: s, title: catalog.title, subtitle: 'Deezer · ${catalog.tracks.length} треков',
           actions: [IconButton(tooltip: 'Открыть в Deezer', icon: const Icon(Icons.open_in_new_rounded), onPressed: _openOfficial)],
           slivers: [
@@ -172,11 +138,11 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                     backgroundColor: const Color(0xFFA23DFF),
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: _busy || downloading ? null : () => _downloadFromDeezer(catalog.tracks),
+                  onPressed: _busy ? null : _downloadFromDeezer,
                   icon: const Icon(Icons.file_download_rounded),
                   label: Text(
                     dz.hasArl
-                        ? (downloading ? 'Скачивание из Deezer…' : 'Скачать полный аудио из Deezer')
+                        ? 'Выбрать треки для скачивания'
                         : 'Скачать из Deezer (нужен ARL)',
                   ),
                 ),
@@ -189,9 +155,7 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                   OutlinedButton.icon(onPressed: _busy ? null : () => showAddMusic(context, s, catalogTrack: catalog.tracks.single),
                     icon: const Icon(Icons.audio_file_rounded), label: const Text('Импортировать с тегами Deezer')),
                 if (catalog.tracks.length == 1) TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(
-                    services: s, initialInput: '${catalog.tracks.first.artist} ${catalog.tracks.first.title}',
-                  ))),
+                  onPressed: () => showAddMusic(context, s, link: '${catalog.tracks.first.artist} ${catalog.tracks.first.title}', initialDeezer: false),
                   icon: const Icon(Icons.search_rounded), label: const Text('Отдельно поискать на YouTube')),
                 const SizedBox(height: 8),
                 const Text('Каталог предоставляет метаданные и доступные отрывки. Полное аудио из Deezer скачивается по ARL-куке (см. настройки Deezer в загрузках).',
@@ -200,34 +164,6 @@ class _MobileDeezerPageState extends State<MobileDeezerPage> {
                 const SizedBox(height: 14),
               ],
             ))),
-            // Очередь Deezer-загрузок
-            if (dz.jobs.isNotEmpty) ...[
-              const SliverToBoxAdapter(child: KitSection('Очередь Deezer')),
-              SliverList.builder(itemCount: dz.jobs.length,
-                itemBuilder: (_, i) {
-                  final j = dz.jobs[dz.jobs.length - 1 - i];
-                  final active = identical(j, dz.active);
-                  return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: Glass(
-                    radius: 16, color: C.surface, child: Padding(padding: const EdgeInsets.all(12), child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        Text('${j.artist} — ${j.title}', maxLines: 2, overflow: TextOverflow.ellipsis),
-                        const SizedBox(height: 4),
-                        Text(j.status, style: TextStyle(color: j.state == MobileDeezerState.failed ? C.danger : C.muted, fontSize: 13)),
-                        if (active) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: LinearProgressIndicator(value: j.progress > 0 ? j.progress : null)),
-                        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                          if (j.retryable) TextButton(onPressed: () => dz.retry(j), child: const Text('Повторить')),
-                          if ((active && j.state == MobileDeezerState.running) || j.state == MobileDeezerState.queued)
-                            TextButton(onPressed: () => dz.cancel(j), child: const Text('Отмена')),
-                          if (!active && j.state != MobileDeezerState.queued)
-                            IconButton(tooltip: 'Убрать из истории', icon: const Icon(Icons.close_rounded),
-                              onPressed: () => dz.remove(j)),
-                        ]),
-                      ],
-                    )),
-                  ));
-                }),
-            ],
             SliverList.builder(itemCount: catalog.tracks.length,
               itemBuilder: (_, i) => Row(children: [
                 Expanded(child: WebTrackTile(services: s, track: catalog.tracks[i])),
