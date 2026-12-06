@@ -9,34 +9,55 @@ class HomeDiscovery extends StatefulWidget {
 }
 
 class _HomeDiscoveryState extends State<HomeDiscovery> {
+  Timer? _refresh;
+  MobileServices get s => widget.services;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(widget.services.wave.prepareHomeGenres());
-    });
+    s.library.addListener(_schedule);
+    s.social.addListener(_schedule);
+    _schedule();
+    _refresh = Timer.periodic(const Duration(minutes: 2), (_) => _update());
+  }
+
+  void _schedule() {
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _update(); });
+  }
+
+  Future<void> _update() async {
+    if (!mounted || !TickerMode.of(context)) return;
+    await s.wave.refreshHomeMixes();
+    if (!mounted || !TickerMode.of(context)) return;
+    // Enrich genres only after the inexpensive initial snapshot has arrived.
+    await s.wave.prepareHomeGenres();
+    if (mounted && TickerMode.of(context)) await s.wave.refreshHomeMixes();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final s = widget.services;
-    return AnimatedBuilder(animation: Listenable.merge([s.wave, s.library, s.social]), builder: (_, __) {
-      final mixes = s.wave.homeMixes();
-      if (mixes.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) unawaited(s.wave.prepareHomeGenres()); });
-      final radios = mixes.where((m) => m.radio).toList();
-      final other = mixes.where((m) => !m.radio).toList();
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (radios.isNotEmpty) ...[
-          ShelfTitle('Рекомендации для тебя', onMore: () => openPage(context, HomeMixesPage(services: s, radio: true))),
-          _mixShelf(s, radios),
-        ],
-        if (other.isNotEmpty) ...[
-          ShelfTitle('Твои миксы', onMore: () => openPage(context, HomeMixesPage(services: s, radio: false))),
-          _mixShelf(s, other),
-        ],
-      ]);
-    });
+  void dispose() {
+    _refresh?.cancel();
+    s.library.removeListener(_schedule);
+    s.social.removeListener(_schedule);
+    super.dispose();
   }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(animation: s.wave, builder: (_, __) {
+    final mixes = s.wave.homeMixes();
+    final radios = mixes.where((m) => m.radio).toList();
+    final other = mixes.where((m) => !m.radio).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (radios.isNotEmpty) ...[
+        ShelfTitle('Рекомендации для тебя', onMore: () => openPage(context, HomeMixesPage(services: s, radio: true))),
+        _mixShelf(s, radios),
+      ],
+      if (other.isNotEmpty) ...[
+        ShelfTitle('Твои миксы', onMore: () => openPage(context, HomeMixesPage(services: s, radio: false))),
+        _mixShelf(s, other),
+      ],
+    ]);
+  });
 }
 
 Widget _mixShelf(MobileServices s, List<HomeMix> mixes) => SizedBox(
