@@ -19,11 +19,12 @@ enum MobileDownloadState { queued, running, interrupted, done, failed, cancelled
 
 class MobileDownloadJob {
   MobileDownloadJob({required this.id, required this.url, required this.owner,
-    required this.hub, this.folderId, this.title = '', this.state = MobileDownloadState.queued,
+    required this.hub, this.folderId, this.title = '', this.artist = '', this.cover = '', this.sourceTitle = '', this.catalogId, this.state = MobileDownloadState.queued,
     this.status = 'В очереди', this.file, this.pendingId});
   final String id, url, owner, hub;
   final String? folderId;
-  final String title;
+  final String title, artist, cover, sourceTitle;
+  final int? catalogId;
   MobileDownloadState state;
   String status;
   String? file, pendingId;
@@ -35,7 +36,7 @@ class MobileDownloadJob {
 
   Map<String, Object?> toJson() => {
     'id': id, 'url': url, 'owner': owner, 'hub': hub, 'folder': folderId,
-    'title': title, 'state': state.name, 'status': status, 'file': file, 'pending': pendingId,
+    'title': title, 'artist': artist, 'cover': cover, 'sourceTitle': sourceTitle, 'catalogId': catalogId, 'state': state.name, 'status': status, 'file': file, 'pending': pendingId,
   };
 
   static MobileDownloadJob? fromJson(Object? raw) {
@@ -48,6 +49,10 @@ class MobileDownloadJob {
       owner: raw['owner'] as String, hub: raw['hub'] as String,
       folderId: raw['folder'] is String ? raw['folder'] as String : null,
       title: raw['title'] is String ? raw['title'] as String : '',
+      artist: raw['artist'] is String ? raw['artist'] as String : '',
+      cover: raw['cover'] is String ? raw['cover'] as String : '',
+      sourceTitle: raw['sourceTitle'] is String ? raw['sourceTitle'] as String : '',
+      catalogId: raw['catalogId'] is int ? raw['catalogId'] as int : null,
       state: interrupted ? MobileDownloadState.interrupted : saved,
       status: interrupted ? 'Прервано. Проверьте библиотеку перед повтором.' : '${raw['status'] ?? ''}',
       file: raw['file'] is String ? raw['file'] as String : null,
