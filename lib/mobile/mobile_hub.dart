@@ -1246,7 +1246,11 @@ class AddMusicSheet extends StatefulWidget {
 }
 
 class _AddMusicSheetState extends State<AddMusicSheet> {
-  String? _folder;
+  String? get _folder {
+    final sources = s.library.data.sources;
+    final saved = s.settings.viewOf('mobile.uploadFolder', '');
+    return sources.any((x) => x.id == saved) ? saved : sources.firstOrNull?.id;
+  }
   String? _error;
   bool _preparingCatalog = false;
   late bool _filesMode = widget.catalogTrack != null || (widget.files?.isNotEmpty ?? false);
@@ -1257,9 +1261,6 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
   @override
   void initState() {
     super.initState();
-    final sources = s.library.data.sources;
-    final saved = s.settings.viewOf('mobile.uploadFolder', '');
-    _folder = sources.any((x) => x.id == saved) ? saved : (sources.isEmpty ? null : sources.first.id);
     final f = widget.files;
     if (f != null && f.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _upload(f));
   }
@@ -1322,7 +1323,6 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: s.library,
     builder: (context, _) {
-      final sources = s.library.data.sources;
       final up = s.library.upload;
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -1345,14 +1345,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                   title: Text(widget.catalogTrack!.title), subtitle: Text(widget.catalogTrack!.artist)),
                 const Text('Выберите собственную запись. Теги будут записаны в копию, не в исходный файл.', style: TextStyle(color: C.muted)),
               ],
-              DropdownButtonFormField<String>(isExpanded: true,
-                value: sources.any((f) => f.id == _folder) ? _folder : null,
-                decoration: const InputDecoration(labelText: 'Папка библиотеки'),
-                items: [for (final f in sources) DropdownMenuItem(value: f.id, child: Text(f.name.isEmpty ? 'Без названия' : f.name, overflow: TextOverflow.ellipsis))],
-                onChanged: up.running || _preparingCatalog ? null : (v) {
-                  setState(() => _folder = v);
-                  if (v != null) { s.settings.view['mobile.uploadFolder'] = v; unawaited(s.library.saveSettings()); }
-                }),
+              if (_folder == null) const Text('В библиотеке нет доступной папки', style: TextStyle(color: C.muted)),
               const SizedBox(height: 12),
               KitPillButton(icon: Icons.upload_rounded, label: _preparingCatalog ? 'Подготовка аудио…' : 'Выбрать файлы', filled: true,
                 onTap: up.running || _preparingCatalog || _folder == null ? null : _pick),
