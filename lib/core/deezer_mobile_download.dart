@@ -105,6 +105,7 @@ class MobileDeezerService extends ChangeNotifier {
   MobileDeezerJob? get active => _active;
   double get progress => _active?.progress ?? 0;
   String get status => _error.isNotEmpty ? _error : (_active?.status ?? '');
+  String? get queueError => _error.isEmpty ? null : _error;
   String? get error => _error.isNotEmpty ? _error : (_active?.state == MobileDeezerState.failed ? _active?.status : null);
 
   String get _arl => _settings.viewOf('deezer.arl', '');
@@ -150,34 +151,40 @@ class MobileDeezerService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ставит в очередь загрузку одного трека Deezer.
-  /// Возвращает null, если трек уже в очереди или уже загружен в библиотеку.
-  MobileDeezerJob? enqueue(WebTrack track, {String? uploadFolderId, bool localOnly = false}) {
-    final folder = localOnly ? null : (uploadFolderId ?? _defaultFolder);
-    if (!_folderExists(folder) || (folder != null && _owner.isEmpty)) throw StateError('Папка или аккаунт недоступны');
-    if (_jobs.any((j) => _sameAccount(j) && j.folderId == folder && j.trackId == track.id && !j.retryable)) return null;
-    if (_jobs.length >= 200) return null;
-    final job = MobileDeezerJob(
-      id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
-      trackId: track.id,
-      title: track.title,
-      artist: track.artist, cover: track.cover,
-      owner: _owner, hub: _hub, folderId: folder,
-    );
-    _jobs.add(job);
-    _error = '';
-    unawaited(_changed());
-    unawaited(_pump());
-    return job;
+  /// Persist a whole batch before starting the worker, not once per track.
+  Future<MobileDeezerJob?> enqueue(WebTrack track, {String? uploadFolderId, bool localOnly = false}) async {
+    final added = await _enqueue([track], uploadFolderId: uploadFolderId, localOnly: localOnly);
+    return added.firstOrNull;
   }
 
-  /// Ставит в очередь несколько треков (альбом/плейлист).
-  int enqueueMany(Iterable<WebTrack> tracks, {String? uploadFolderId, bool localOnly = false}) {
-    var added = 0;
-    for (final t in tracks) {
-      if (enqueue(t, uploadFolderId: uploadFolderId, localOnly: localOnly) != null) added++;
+  Future<int> enqueueMany(Iterable<WebTrack> tracks, {String? uploadFolderId, bool localOnly = false}) async =>
+      (await _enqueue(tracks, uploadFolderId: uploadFolderId, localOnly: localOnly)).length;
+
+  Future<List<MobileDeezerJob>> _enqueue(Iterable<WebTrack> tracks, {String? uploadFolderId, bool localOnly = false}) async {
+    await ready;
+    final folder = localOnly ? null : (uploadFolderId ?? _defaultFolder);
+    if (!_folderExists(folder) || (folder != null && _owner.isEmpty)) throw StateError('Папка или аккаунт недоступны');
+    final seen = {for (final j in _jobs) if (_sameAccount(j) && j.folderId == folder && !j.retryable) j.trackId};
+    final added = <MobileDeezerJob>[];
+    for (final track in tracks) {
+      if (_jobs.length >= 200) break;
+      if (!seen.add(track.id)) continue;
+      final job = MobileDeezerJob(
+        id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
+        trackId: track.id, title: track.title, artist: track.artist, cover: track.cover,
+        owner: _owner, hub: _hub, folderId: folder,
+      );
+      _jobs.add(job);
+      added.add(job);
     }
-    if (added > 0) unawaited(_changed());
+    if (added.isEmpty) return added;
+    _error = '';
+    if (!await _changed()) {
+      _jobs.removeWhere(added.contains);
+      notifyListeners();
+      throw StateError(_error);
+    }
+    unawaited(_pump());
     return added;
   }
 
@@ -221,9 +228,9 @@ class MobileDeezerService extends ChangeNotifier {
     await _changed();
   }
 
-  void clearFinished() {
-    _jobs.removeWhere((j) => visible(j) && j.terminal);
-    unawaited(_changed());
+  Future<void> clearFinished() async {
+    _jobs.removeWhere((j) => visible(j) && j.terminal && !identical(j, _active));
+    await _changed();
   }
 
   Future<void> _pump() async {
@@ -277,25 +284,29 @@ class MobileDeezerService extends ChangeNotifier {
   /// 2. Получаем путь к скачанному файлу
   /// 3. Проверяем, что файл не пустой
   Future<DeezerDownloadedTrack> _downloadTrack(MobileDeezerJob job) async {
-    final dir = Directory('${work.path}${Platform.pathSeparator}Deezer');
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(job.id)) throw StateError('Некорректный ID задания');
+    final root = Directory('${work.path}${Platform.pathSeparator}Deezer');
+    final dir = Directory('${root.path}${Platform.pathSeparator}download_${job.id}');
     await dir.create(recursive: true);
 
-    // Уже есть полный файл — не скачиваем заново
+    // Kotlin creates an additional deezer-UUID directory. Reuse only the
+    // checkpoint of this job, never another job's local-only audio file.
     final saved = job.file == null ? null : File(job.file!);
-    final existing = saved != null && saved.parent.path == dir.path && await saved.exists()
-        ? saved : _findExistingTrack(dir, job.trackId);
-    if (existing != null && await existing.length() > 1024) {
-      return DeezerDownloadedTrack(existing, job.artist, job.title, '${job.trackId}');
+    if (saved != null && saved.parent.parent.path == dir.path &&
+        saved.parent.uri.pathSegments.where((p) => p.isNotEmpty).last.startsWith('deezer-') &&
+        await saved.exists() && await saved.length() > 1024) {
+      return DeezerDownloadedTrack(saved, job.artist, job.title, '${job.trackId}');
     }
 
     // Скачиваем через Python-мост
     final path = await MobileDownloadGate.run(() async {
       if (_cancelRequested) throw StateError('Отменено');
+      if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Аккаунт или папка изменились');
       return MobileDeezerDownload.download(_arl, job.trackId,
         quality: _quality, outputDir: dir.path);
     });
     final file = File(path);
-    if (!await file.exists()) {
+    if (file.parent.parent.path != dir.path || !await file.exists()) {
       throw StateError('Файл не найден после скачивания');
     }
     final size = await file.length();
@@ -304,20 +315,6 @@ class MobileDeezerService extends ChangeNotifier {
       throw StateError('Скачанный файл пустой');
     }
     return DeezerDownloadedTrack(file, job.artist, job.title, '${job.trackId}');
-  }
-
-  /// Ищет уже скачанный трек (по trackId в имени файла).
-  File? _findExistingTrack(Directory dir, int trackId) {
-    try {
-      for (final entity in dir.listSync()) {
-        if (entity is File &&
-            entity.path.contains('${trackId}_') &&
-            (entity.path.endsWith('.mp3') || entity.path.endsWith('.flac'))) {
-          return entity;
-        }
-      }
-    } catch (_) {}
-    return null;
   }
 
   /// Качество из настроек (mp3 или flac).
