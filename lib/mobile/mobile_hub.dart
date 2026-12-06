@@ -18,10 +18,8 @@ import 'mobile_kit.dart';
 import 'mobile_pages.dart';
 import 'mobile_social.dart' hide plural;
 import 'mobile_system.dart';
-import 'mobile_youtube_service.dart';
 import 'mobile_youtube_page.dart';
 import 'mobile_library_filter.dart';
-import 'mobile_deezer.dart';
 
 part 'mobile_library.dart';
 
@@ -619,7 +617,16 @@ class HomeTab extends StatelessWidget {
     return CaveyRefresh(
       onRefresh: onRefresh,
       child: ListView(physics: const AlwaysScrollableScrollPhysics(), cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
-        HubHeader(services: s, title: _greeting(), onProfile: onProfile),
+        HubHeader(services: s, title: _greeting(), onProfile: onProfile, actions: [
+          HeaderButton(icon: Icons.add_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
+        ]),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Row(children: [
+          Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.music_note_rounded), label: const Text('Deezer'),
+            onPressed: () => showAddMusic(context, s, initialDeezer: true))),
+          const SizedBox(width: 8),
+          Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.play_circle_outline_rounded), label: const Text('YouTube'),
+            onPressed: () => showAddMusic(context, s, initialDeezer: false))),
+        ])),
         if (s.updater.available != null) UpdateBanner(updater: s.updater, onToast: onToast),
         HandoffCard(services: s),
         Padding(
@@ -960,7 +967,7 @@ class DownloadedPage extends StatelessWidget {
     return SubPage(
       services: s,
       title: 'Скачано',
-      actions: [IconButton(tooltip: 'Загрузки музыки', icon: const Icon(Icons.add_link_rounded), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(services: s))))],
+      actions: [IconButton(tooltip: 'Очередь загрузок', icon: const Icon(Icons.list_alt_rounded), onPressed: () => showAddMusic(context, s, initialQueue: true))],
       child: AnimatedBuilder(
         animation: Listenable.merge([s.cache, s.library]),
         builder: (context, _) {
@@ -1108,22 +1115,23 @@ class _StorageBar extends StatelessWidget {
 
 /// Шторка «Добавить музыку»: файлы с телефона на Диск и скачивание по ссылке.
 /// [link] и [files] приходят из «Поделиться» в другом приложении
-Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files, WebTrack? catalogTrack}) =>
+Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files, WebTrack? catalogTrack, bool? initialDeezer, bool initialQueue = false}) =>
     // Лист растёт из жёлтого плюса; из «Поделиться» (кнопки не было) — выезжает снизу
-    Navigator.of(context).push(zoomableRoute<void>(AddMusicSheet(services: s, link: link, files: files, catalogTrack: catalogTrack), sheet: true));
+    Navigator.of(context).push(zoomableRoute<void>(AddMusicSheet(services: s, link: link, files: files, catalogTrack: catalogTrack, initialDeezer: initialDeezer, initialQueue: initialQueue), sheet: true));
 
 class AddMusicSheet extends StatefulWidget {
-  const AddMusicSheet({super.key, required this.services, this.link, this.files, this.catalogTrack});
+  const AddMusicSheet({super.key, required this.services, this.link, this.files, this.catalogTrack, this.initialDeezer, this.initialQueue = false});
   final MobileServices services;
   final String? link;
   final List<String>? files;
   final WebTrack? catalogTrack;
+  final bool? initialDeezer;
+  final bool initialQueue;
   @override
   State<AddMusicSheet> createState() => _AddMusicSheetState();
 }
 
 class _AddMusicSheetState extends State<AddMusicSheet> {
-  late final TextEditingController _link = TextEditingController(text: widget.link ?? '');
   String? _folder;
   String? _error;
   bool _preparingCatalog = false;
@@ -1138,12 +1146,6 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
     _folder = sources.any((x) => x.id == saved) ? saved : (sources.isEmpty ? null : sources.first.id);
     final f = widget.files;
     if (f != null && f.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _upload(f));
-  }
-
-  @override
-  void dispose() {
-    _link.dispose();
-    super.dispose();
   }
 
   Future<void> _pick() async {
@@ -1200,50 +1202,14 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
     unawaited(PhoneBridge.cleanup());
   }
 
-  Future<void> _download() async {
-    final url = firstLink(_link.text.trim()) ?? _link.text.trim();
-    final deezer = DeezerCatalogLink.parse(url);
-    if (deezer != null) {
-      final nav = Navigator.of(context);
-      final route = ModalRoute.of(context);
-      final services = s;
-      nav.pop();
-      if (route != null) await route.completed;
-      if (nav.mounted) await nav.push(MaterialPageRoute<void>(
-        builder: (_) => MobileDeezerPage(services: services, link: deezer),
-      ));
-      return;
-    }
-    if (!MobileYoutubeService.isYoutubeUrl(url)) {
-      if (url.isEmpty) { setState(() => _error = 'Введите ссылку или название'); return; }
-      final nav = Navigator.of(context);
-      final route = ModalRoute.of(context);
-      final services = s;
-      final folder = _folder;
-      nav.pop();
-      if (route != null) await route.completed;
-      if (nav.mounted) await nav.push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(
-        services: services, initialInput: url, initialFolder: folder,
-      )));
-      return;
-    }
-    setState(() => _error = null);
-    HapticFeedback.selectionClick();
-    try {
-      await s.youtube.download(url, uploadFolderId: _folder);
-      if (mounted) toast(context, 'Добавлено в очередь');
-    } catch (e) { if (mounted) setState(() => _error = '$e'); }
-  }
-
   @override
   Widget build(BuildContext context) {
     final sources = s.library.data.sources;
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
     return AnimatedBuilder(
-      animation: Listenable.merge([s.library, s.youtube]),
+      animation: s.library,
       builder: (context, _) {
         final up = s.library.upload;
-        final yt = s.youtube;
         return Padding(
           padding: EdgeInsets.fromLTRB(20, 10, 20, 24 + bottom),
           child: SingleChildScrollView(
@@ -1269,62 +1235,6 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                   ),
                 ]),
               ),
-              const SizedBox(height: 10),
-              _card(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Row(children: [
-                    _badge(Icons.link_rounded),
-                    const SizedBox(width: 14),
-                    const Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('Скачать по ссылке', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                        SizedBox(height: 2),
-                        Text('YouTube · каталог Deezer · поиск', style: TextStyle(fontSize: 13, color: C.muted)),
-                      ]),
-                    ),
-                  ]),
-                  const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _link,
-                        keyboardType: TextInputType.url,
-                        autocorrect: false,
-                        textInputAction: TextInputAction.go,
-                        onSubmitted: (_) => _download(),
-                        decoration: InputDecoration(
-                          hintText: 'Ссылка или название',
-                          isDense: true,
-                          filled: true,
-                          fillColor: const Color(0x40000000),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0x2EFFFFFF))),
-                          suffixIcon: IconButton(
-                            tooltip: 'Вставить',
-                            icon: const Icon(Icons.content_paste_rounded, size: 20),
-                            onPressed: () async {
-                              final d = await Clipboard.getData(Clipboard.kTextPlain);
-                              final t = d?.text;
-                              if (t != null) _link.text = firstLink(t) ?? t;
-                            },
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _download,
-                      style: FilledButton.styleFrom(backgroundColor: C.accent, foregroundColor: C.accentInk, minimumSize: const Size(0, 48)),
-                      child: ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _link,
-                        builder: (_, value, __) => Text(
-                          DeezerCatalogLink.parse(firstLink(value.text) ?? value.text) == null ? 'Скачать' : 'Открыть',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ]),
-                ]),
-              ),
               const SizedBox(height: 14),
               Row(children: [
                 const Text('Куда положить', style: TextStyle(fontSize: 14, color: C.muted)),
@@ -1333,7 +1243,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                   const Text('нет папок', style: TextStyle(fontSize: 14))
                 else
                   DropdownButton<String>(
-                    value: _folder,
+                    value: sources.any((f) => f.id == _folder) ? _folder : null,
                     underline: const SizedBox.shrink(),
                     borderRadius: BorderRadius.circular(14),
                     dropdownColor: C.panel,
@@ -1348,19 +1258,15 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                     },
                   ),
               ]),
-              TextButton.icon(icon: const Icon(Icons.list_alt_rounded), label: const Text('Очередь и поиск музыки'), onPressed: () async {
-                final nav = Navigator.of(context);
-                final route = ModalRoute.of(context);
-                final services = s;
-                final folder = _folder;
-                final initial = _link.text;
-                nav.pop();
-                if (route != null) await route.completed;
-                if (nav.mounted) await nav.push(MaterialPageRoute<void>(builder: (_) => MobileYoutubePage(services: services, initialInput: initial, initialFolder: folder)));
-              }),
+              if (widget.catalogTrack == null) ...[
+                const SizedBox(height: 18),
+                MobileDownloadPanel(services: s, initialInput: firstLink(widget.link ?? '') ?? widget.link ?? '',
+                  initialFolder: _folder, externalFolder: true, initialQueue: widget.initialQueue,
+                  initialDeezer: widget.initialDeezer ?? (DeezerCatalogLink.parse(firstLink(widget.link ?? '') ?? widget.link ?? '') != null)),
+              ],
               if (_error != null)
                 Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: C.danger, fontSize: 14, height: 1.35))),
-              if (up.running || yt.busy || yt.status.isNotEmpty) ...[
+              if (up.running) ...[
                 const Divider(height: 28, color: Color(0x1AFFFFFF)),
                 if (up.running)
                   _progress(
@@ -1368,11 +1274,6 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
                     '${up.done + up.skipped + up.failed + up.deferred + 1} из ${up.total}',
                     up.fileProgress,
                   ),
-                if (yt.busy || yt.status.isNotEmpty) ...[
-                  if (up.running) const SizedBox(height: 12),
-                  _progress(yt.error ?? yt.status, yt.busy ? '${(yt.progress * 100).round()}%' : '', yt.busy ? yt.progress : 1,
-                      failed: yt.error != null),
-                ],
                 const SizedBox(height: 10),
                 const Text('Можно закрыть шторку: загрузка продолжится, пока приложение открыто.',
                     style: TextStyle(fontSize: 13, color: Color(0x99FFFFFF), height: 1.35)),
