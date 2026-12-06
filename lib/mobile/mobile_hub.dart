@@ -439,9 +439,7 @@ List<Track> mobileLikedTracks(LibraryController lib) {
   final old = _likedSnapshots[lib];
   final hub = lib.settings.hubId;
   if (old != null && old.revision == lib.revision && old.owner == lib.me && old.hub == hub) return old.tracks;
-  final tracks = lib.liked;
-  final dates = {for (final t in tracks) t.id: lib.likedAtOf(t)};
-  tracks.sort((a, b) { final n = dates[b.id]!.compareTo(dates[a.id]!); return n == 0 ? a.id.compareTo(b.id) : n; });
+  final tracks = newestFirst(lib.liked, (t) => t.id, lib.likedAtOf);
   final sorted = List<Track>.unmodifiable(tracks);
   _likedSnapshots[lib] = (revision: lib.revision, owner: lib.me, hub: hub, tracks: sorted);
   return sorted;
@@ -882,7 +880,7 @@ class LibraryHub extends StatelessWidget {
               padding: EdgeInsets.zero,
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2, crossAxisSpacing: 8, mainAxisSpacing: 8,
-                mainAxisExtent: (box.maxWidth - 8) / 2 + 56 * MediaQuery.textScalerOf(context).scale(1)),
+                mainAxisExtent: albumGridRowExtent(box.maxWidth, 2, 8, MediaQuery.textScalerOf(context).scale(1))),
               itemCount: added.length,
               itemBuilder: (_, i) => AlbumCard(
                   services: s,
