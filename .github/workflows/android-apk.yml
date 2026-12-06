@@ -68,7 +68,7 @@ jobs:
       - name: Совместимость Python-аудио (offline)
         run: |
           python3 -m venv "$RUNNER_TEMP/cavey-audio-compat"
-          "$RUNNER_TEMP/cavey-audio-compat/bin/python" -m pip install --disable-pip-version-check mutagen==1.47.0 pycryptodome==3.23.0
+          "$RUNNER_TEMP/cavey-audio-compat/bin/python" -m pip install --disable-pip-version-check mutagen==1.47.0 pycryptodome==3.23.0 requests==2.34.2
           "$RUNNER_TEMP/cavey-audio-compat/bin/python" tool/test_deezer_bridge.py
           "$RUNNER_TEMP/cavey-audio-compat/bin/python" tool/test_audio_compat.py
           "$RUNNER_TEMP/cavey-audio-compat/bin/python" tool/test_local_audio_tags.py
