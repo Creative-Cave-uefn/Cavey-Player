@@ -29,6 +29,8 @@ class _SongsPageState extends State<SongsPage> {
   bool _liked = false, _reverse = false, _selecting = false, _busy = false;
   MobileTrackSort _sort = MobileTrackSort.added;
   int _revision = -1;
+  int _layout = 0;
+  double _gridSize = 140;
   Object? _filterKey;
   List<Track> _filtered = const [];
   MobileServices get s => widget.services;
@@ -40,6 +42,8 @@ class _SongsPageState extends State<SongsPage> {
     _sort = MobileTrackSort.values.firstWhere((v) => v.name == saved, orElse: () => MobileTrackSort.added);
     _reverse = s.settings.viewOf('mobile.songs.reverse', '0') == '1';
     _selecting = widget.initialSelection;
+    _layout = int.tryParse(s.settings.viewOf('mobile.songs.layout', '0'))?.clamp(0, 2).toInt() ?? 0;
+    _gridSize = double.tryParse(s.settings.viewOf('mobile.songs.gridSize', '140'))?.clamp(96.0, 220.0).toDouble() ?? 140;
     s.library.addListener(_libraryChanged);
   }
 
@@ -90,6 +94,8 @@ class _SongsPageState extends State<SongsPage> {
   void _stopSelecting() => setState(() { _selecting = false; _selected.clear(); });
 
   Future<void> _saveSort() async {
+    s.settings.view['mobile.songs.layout'] = '$_layout';
+    s.settings.view['mobile.songs.gridSize'] = '$_gridSize';
     s.settings.view['mobile.songs.sort'] = _sort.name;
     s.settings.view['mobile.songs.reverse'] = _reverse ? '1' : '0';
     try {
@@ -321,6 +327,8 @@ class _SongsPageState extends State<SongsPage> {
     }
   }
 
+  Widget _bulkAction(IconData icon, String label, VoidCallback? tap) => Expanded(child: InkWell(onTap: tap, child: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, color: tap == null ? C.faint : C.text), const SizedBox(height: 4), Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: tap == null ? C.faint : C.text))]))));
+
   @override
   Widget build(BuildContext context) {
     final list = _results();
@@ -358,15 +366,36 @@ class _SongsPageState extends State<SongsPage> {
                 }, icon: const Icon(Icons.close_rounded))))),
             IconButton(tooltip: 'Фильтры', icon: Icon(Icons.tune_rounded, color: filtered ? C.accent : C.text), onPressed: _filters),
           ])),
+          if (filtered) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 6, runSpacing: 4, children: [
+            if (_artist.isNotEmpty) InputChip(label: Text(_artist), onDeleted: () => setState(() { _artist = ''; _selected.clear(); })),
+            if (_year.isNotEmpty) InputChip(label: Text(_year), onDeleted: () => setState(() { _year = ''; _selected.clear(); })),
+            if (_liked) InputChip(label: const Text('Любимое'), onDeleted: () => setState(() { _liked = false; _selected.clear(); })),
+          ]))),
           Padding(padding: const EdgeInsets.fromLTRB(18, 0, 8, 4), child: Row(children: [
             Expanded(child: Text('${list.length} треков', style: const TextStyle(color: C.muted, fontSize: 13))),
             TextButton.icon(onPressed: _chooseTag, icon: const Icon(Icons.tag_rounded, size: 18), label: const Text('Теги')),
+            if (!_selecting) PopupMenuButton<int>(tooltip: 'Вид', icon: Icon(_layout == 2 ? Icons.grid_view_rounded : Icons.view_list_rounded), initialValue: _layout,
+              onSelected: (v) { setState(() => _layout = v); unawaited(_saveSort()); }, itemBuilder: (_) => const [PopupMenuItem(value: 0, child: Text('Список')), PopupMenuItem(value: 1, child: Text('Компактно')), PopupMenuItem(value: 2, child: Text('Сетка'))]),
             IconButton(tooltip: 'Изменить направление сортировки',
               icon: Icon(_reverse ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded),
               onPressed: () { setState(() => _reverse = !_reverse); unawaited(_saveSort()); }),
           ])),
+          if (!_selecting && _layout == 2) Row(children: [const SizedBox(width: 16), const Icon(Icons.photo_size_select_small_rounded, color: C.muted), Expanded(child: Slider(value: _gridSize, min: 96, max: 220, divisions: 4, onChanged: (v) => setState(() => _gridSize = v), onChangeEnd: (_) => unawaited(_saveSort()))), const Icon(Icons.photo_size_select_large_rounded, color: C.muted), const SizedBox(width: 16)]),
           if (list.isEmpty) const Expanded(child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted))))
-          else Expanded(child: ListView.builder(
+          else if (!_selecting && _layout == 2) Expanded(child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: _gridSize, childAspectRatio: .77, crossAxisSpacing: 10, mainAxisSpacing: 10),
+            itemCount: list.length, itemBuilder: (_, i) {
+              final t = list[i];
+              return InkWell(borderRadius: BorderRadius.circular(12), onTap: () => playTracks(context, s, list, i),
+                onLongPress: () => _select(t.id),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: LayoutBuilder(builder: (_, box) => TrackCover(services: s, track: t, size: math.min(box.maxWidth, box.maxHeight), radius: 8))),
+                  Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: C.muted)),
+                ]));
+            },
+          )) else Expanded(child: ListView.builder(
             cacheExtent: kCoverLookahead, itemCount: list.length,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             itemBuilder: (_, i) {
@@ -378,6 +407,7 @@ class _SongsPageState extends State<SongsPage> {
                 selected: _selected.contains(t.id),
                 trailing: Checkbox(value: _selected.contains(t.id), onChanged: (_) => _select(t.id)),
                 onTap: () => _select(t.id));
+              if (_layout == 1) return ListTile(dense: true, visualDensity: VisualDensity.compact, leading: TrackCover(services: s, track: t, size: 36), title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis), subtitle: Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () => playTracks(context, s, list, i), onLongPress: () => _select(t.id), trailing: IconButton(tooltip: 'Ещё', icon: const Icon(Icons.more_horiz_rounded), onPressed: () => showTrackMenu(context, s, t)));
               return AnimatedBuilder(key: ValueKey(t.id), animation: s.cache,
                 builder: (_, __) => TrackTile(services: s, track: t,
                   onTap: () => playTracks(context, s, list, i),
@@ -387,9 +417,9 @@ class _SongsPageState extends State<SongsPage> {
           if (_selecting) SafeArea(top: false, child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
             child: Glass(radius: 16, color: C.panel, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              IconButton(tooltip: 'Скачать выбранное', onPressed: _busy || _selected.isEmpty ? null : () => _bulk('download'), icon: const Icon(Icons.download_rounded)),
-              IconButton(tooltip: 'В плейлист', onPressed: _busy || _selected.isEmpty || !signedIn ? null : () => _bulk('playlist'), icon: const Icon(Icons.playlist_add_rounded)),
-              IconButton(tooltip: 'В очередь', onPressed: _busy || _selected.isEmpty ? null : () => _bulk('queue'), icon: const Icon(Icons.queue_music_rounded)),
+              _bulkAction(Icons.download_rounded, 'Скачать', _busy || _selected.isEmpty ? null : () => _bulk('download')),
+              _bulkAction(Icons.playlist_add_rounded, 'Плейлист', _busy || _selected.isEmpty || !signedIn ? null : () => _bulk('playlist')),
+              _bulkAction(Icons.queue_music_rounded, 'В очередь', _busy || _selected.isEmpty ? null : () => _bulk('queue')),
               PopupMenuButton<String>(tooltip: 'Действия', enabled: !_busy && _selected.isNotEmpty,
                 onSelected: _bulk,
                 itemBuilder: (_) => [
