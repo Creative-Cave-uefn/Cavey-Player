@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/deezer_art.dart';
 import '../core/web_info.dart';
+import 'mobile_download_job.dart';
 
 /// Explicitly selected local audio only. The catalog supplies descriptive tags.
 class MobileCatalogImport {
@@ -19,7 +20,7 @@ class MobileCatalogImport {
       // Missing artwork must not prevent local import.
     }
     final date = DateTime.tryParse(track.releaseDate);
-    final raw = await _channel.invokeMethod<String>('prepare', {
+    final raw = await MobileDownloadGate.run(() => _channel.invokeMethod<String>('prepare', {
       'path': path,
       'tags': jsonEncode({
         'artist': track.artist, 'title': track.title, 'album': track.album,
@@ -31,7 +32,7 @@ class MobileCatalogImport {
       }),
       'expectedSeconds': track.seconds,
       if (cover != null && cover.length <= 8 * 1024 * 1024) 'cover': cover,
-    });
+    }));
     final result = jsonDecode(raw ?? '{}') as Map<String, dynamic>;
     switch (result['error']) {
       case 'duration':
