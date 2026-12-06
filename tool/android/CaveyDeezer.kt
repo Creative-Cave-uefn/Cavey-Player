@@ -39,7 +39,7 @@ object CaveyDeezer {
         try {
             YtDlp.init(context) // Инициализируем Python (как в CaveyLocalAudio)
             val py = Python.getInstance()
-            py.getModule("sys").get("path").callAttr("insert", 0, dependencies(context).path)
+            py.getModule("sys").get("path")!!.callAttr("insert", 0, dependencies(context).path)
             val scope = py.getBuiltins().callAttr("dict")
             val script = context.assets.open("cavey_diagnostics/deezer_bridge.py")
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
