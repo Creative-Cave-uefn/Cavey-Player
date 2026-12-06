@@ -31,7 +31,6 @@ import 'mobile_social.dart';
 import 'mobile_system.dart';
 import 'mobile_secret_gate.dart';
 import 'mobile_updater.dart';
-import 'mobile_youtube_page.dart';
 
 part 'mobile_motion.dart';
 part 'mobile_player.dart';
@@ -528,9 +527,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
           pageTitle('Скачано', '', trailing: IconButton(
             tooltip: 'Загрузки музыки',
             icon: Icon(Icons.add_link_rounded, color: C.accent),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => MobileYoutubePage(services: s),
-            )),
+            onPressed: () => showAddMusic(context, s, initialQueue: true),
           )),
           const SizedBox(height: 4),
           Expanded(child: downloads()),
