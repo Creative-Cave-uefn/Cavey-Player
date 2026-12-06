@@ -250,12 +250,12 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     else { message = 'Не более 200 треков за один раз'; }
   });
 
-  Widget _searchBody() {
+  List<Widget> _searchBody() {
     final count = deezer ? selectedTracks.length : selectedVideos.length;
     final total = deezer ? tracks.map((t) => t.id).toSet().length : videos.length;
     final maxSelected = deezer && total > 200 ? 200 : total;
     final allSelected = count == maxSelected;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return [
       if (!widget.controlledSource) KitSegmented<bool>(values: const [true, false], labels: const ['Deezer', 'YouTube'], value: deezer,
         onChanged: (v) { if (!searching) setState(() { deezer = v; _reset(); }); }),
       const SizedBox(height: 10),
@@ -320,7 +320,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
           })),
         if (videos.length > resultLimit) TextButton(onPressed: () => setState(() => resultLimit += 40), child: const Text('Показать ещё')),
       ],
-    ]);
+    ];
   }
 
   Widget _footer() {
@@ -343,7 +343,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   Widget _scrollBody(List<Widget> children, {Widget? footer}) {
     if (!widget.bounded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...children, if (footer != null) footer]);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(child: ListView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: children)),
+      Expanded(child: ListView.builder(cacheExtent: 250, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, itemCount: children.length, itemBuilder: (_, i) => children[i])),
       if (footer != null) footer,
     ]);
   }
@@ -395,7 +395,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
       });
       final body = <Widget>[
         if (message != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(message!, style: const TextStyle(color: C.muted))),
-        if (!queue) _searchBody() else ...[
+        if (!queue) ..._searchBody() else ...[
           if (yt.queueError != null) Text(yt.queueError!, style: const TextStyle(color: C.danger)),
           if (dz.queueError != null) Text(dz.queueError!, style: const TextStyle(color: C.danger)),
           if (yJobs.any((j) => j.terminal) || dJobs.any((j) => j.terminal))
