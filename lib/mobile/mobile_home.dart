@@ -1068,7 +1068,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
           ShelfTitle('Треки', onMore: searchKind == 0 && tracks.length > shownTracks.length ? () => setState(() => searchKind = 1) : null),
           for (var i = 0; i < shownTracks.length && i < 250; i++) TrackTile(services: s, track: shownTracks[i],
             onTap: () { rememberSearch(); play(shownTracks, i); }, onToast: toast),
-          if (shownTracks.length > 250) ListTile(title: const Text('Открыть все результаты'), onTap: () { rememberSearch(); openPage(context, SongsPage(services: s, title: 'Результаты поиска', trackIds: shownTracks.map((t) => t.id).toSet())); }),
+          if (shownTracks.length > 250) ListTile(title: const Text('Открыть все результаты'), onTap: () { rememberSearch(); openPage(SongsPage(services: s, title: 'Результаты поиска', trackIds: shownTracks.map((t) => t.id).toSet())); }),
         ],
         if ((searchKind == 0 || searchKind == 2) && albums.isNotEmpty) ...[
           ShelfTitle('Альбомы', onMore: searchKind == 0 && albums.length > shownAlbums.length ? () => setState(() => searchKind = 2) : null),
