@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/library.dart';
+import '../core/image_tools.dart' show compressImage, imageSizeNative, isGifBytes;
 import '../core/deezer_catalog_link.dart';
 import '../core/web_info.dart';
 import 'mobile_catalog_import.dart';
@@ -44,11 +46,11 @@ void openPlaylist(BuildContext context, MobileServices s, Playlist p) {
 
 /// Правка плейлиста: название, порядок, удаление треков и самого плейлиста
 Future<void> showPlaylistEditor(BuildContext context, MobileServices s, String id) =>
-    Navigator.of(context).push(zoomableRoute<void>(PlaylistEditor(services: s, id: id), sheet: true));
+    Navigator.of(context).push(accountSheetRoute<void>(context, services: s, expanded: true, builder: (_) => PlaylistEditor(services: s, id: id)));
 
 /// Добавление треков из медиатеки с поиском
 Future<void> showAddTracks(BuildContext context, MobileServices s, String id) =>
-    Navigator.of(context).push(zoomableRoute<void>(AddTracksSheet(services: s, id: id), sheet: true));
+    Navigator.of(context).push(accountSheetRoute<void>(context, services: s, expanded: true, builder: (_) => AddTracksSheet(services: s, id: id)));
 
 /// Шапка листа: «Отмена» / заголовок / «Готово»
 class _SheetBar extends StatelessWidget {
@@ -86,6 +88,10 @@ class _PlaylistEditorState extends State<PlaylistEditor> {
   // Порядок и удаления копим здесь и отдаём библиотеке по «Готово»: «Отмена» ничего не меняет
   late List<Track> _items = widget.services.library.playlistTracks(widget.id);
   final Set<String> _removed = {};
+  Uint8List? _cover;
+  bool _clearCover = false, _saving = false;
+  late bool _public = widget.services.library.isPlaylistPublic(widget.id);
+  String? _error;
 
   @override
   void dispose() {
@@ -93,11 +99,44 @@ class _PlaylistEditorState extends State<PlaylistEditor> {
     super.dispose();
   }
 
-  void _save() {
-    final lib = widget.services.library;
+  Future<void> _pickCover() async {
+    if (_saving) return;
+    try {
+      final path = await PhoneBridge.pickImage();
+      if (path == null) return;
+      final file = File(path);
+      final raw = await file.readAsBytes();
+      try { await file.delete(); } catch (_) {}
+      if (raw.length > 10 * 1024 * 1024 || await imageSizeNative(raw) == null) throw const FormatException('Выберите изображение до 10 МБ');
+      final b = isGifBytes(raw) ? raw : await compressImage(raw, maxSide: 1200);
+      if (mounted) setState(() { _cover = b; _clearCover = false; _error = null; });
+    } catch (e) { if (mounted) setState(() => _error = 'Не удалось прочитать обложку'); }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final s = widget.services;
+    final lib = s.library;
     final p = lib.playlist(widget.id);
-    if (p == null) return;
-    final name = _name.text.trim();
+    if (p == null || (p.by.isNotEmpty && p.by != lib.me)) return;
+    final hub = s.settings.hubId;
+    final owner = lib.me;
+    setState(() { _saving = true; _error = null; });
+    try {
+      String? coverId;
+      final bytes = _cover;
+      if (bytes != null) {
+        final ext = isGifBytes(bytes) ? 'gif' : bytes.length > 8 && bytes[0] == 137 && bytes[1] == 80 ? 'png' : 'jpg';
+        coverId = await lib.uploadCover(bytes, ext);
+        await s.covers.seed(coverId, bytes);
+      } else if (_clearCover) { coverId = ''; }
+      if (!mounted || hub != s.settings.hubId || owner != lib.me || lib.playlist(p.id) == null) return;
+      if (coverId != null) lib.setPlaylistCover(p.id, coverId);
+      if (_public != lib.isPlaylistPublic(p.id)) lib.setPlaylistPublic(p.id, _public);
+      final existing = lib.playlistTracks(p.id).map((t) => t.id).toSet();
+      final added = _items.where((t) => !existing.contains(t.id)).map((t) => t.id).toList();
+      if (added.isNotEmpty) lib.addToPlaylist(p.id, added);
+      final name = _name.text.trim();
     if (name.isNotEmpty && name != p.name) lib.renamePlaylist(p.id, name);
     for (final r in _removed) {
       lib.removeFromPlaylist(p.id, r);
@@ -112,8 +151,11 @@ class _PlaylistEditorState extends State<PlaylistEditor> {
         after = tid;
       }
     }
-    HapticFeedback.lightImpact();
-    Navigator.of(context).maybePop();
+      HapticFeedback.lightImpact();
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось сохранить плейлист');
+    } finally { if (mounted) setState(() => _saving = false); }
   }
 
   Future<void> _delete() async {
@@ -135,15 +177,19 @@ class _PlaylistEditorState extends State<PlaylistEditor> {
     final p = s.library.playlist(widget.id);
     final mine = p != null && (p.by.isEmpty || p.by == s.library.me);
     return Material(
-      color: C.panel,
+      color: Colors.transparent,
       child: SafeArea(
         bottom: false,
         child: Column(children: [
-          _SheetBar(title: 'Плейлист', onDone: _save),
+          _SheetBar(title: 'Плейлист', done: _saving ? 'Сохранение…' : 'Готово', onDone: () { if (!_saving) unawaited(_save()); }),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             child: Row(children: [
-              if (p != null) PlaylistArt(services: s, playlist: p, size: 72, radius: 10, tracks: _items),
+              if (p != null) InkWell(onTap: _saving ? null : _pickCover, child: Stack(children: [
+                if (_cover != null) ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(_cover!, width: 72, height: 72, fit: BoxFit.cover))
+                else PlaylistArt(services: s, playlist: p, size: 72, radius: 10, tracks: _items),
+                const Positioned(right: 0, bottom: 0, child: Icon(Icons.edit_rounded, color: Colors.white)),
+              ])),
               const SizedBox(width: 14),
               Expanded(
                 child: TextField(
@@ -160,13 +206,23 @@ class _PlaylistEditorState extends State<PlaylistEditor> {
               KitToggleRow(
                 leading: const KitIconTile(Icons.public_rounded, color: Color(0xFF2E9E6A)),
                 title: 'Виден всем в библиотеке',
-                value: s.library.isPlaylistPublic(p.id),
-                onChanged: (on) => setState(() => s.library.setPlaylistPublic(p.id, on)),
+                value: _public,
+                onChanged: (on) { if (!_saving) setState(() => _public = on); },
               ),
             ]),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: KitPillButton(icon: Icons.add_rounded, label: 'Добавить треки', onTap: () async {
-            await showAddTracks(context, s, widget.id);
-            if (mounted) setState(() { final known = _items.map((t) => t.id).toSet(); _items = [..._items, ...s.library.playlistTracks(widget.id).where((t) => !known.contains(t.id) && !_removed.contains(t.id))]; });
+          if (_cover != null || (s.library.playlistCover(widget.id) ?? '').isNotEmpty) TextButton(onPressed: _saving ? null : () => setState(() { _cover = null; _clearCover = true; }), child: const Text('Сбросить обложку')),
+          if (_error != null) Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text(_error!, style: const TextStyle(color: C.danger))),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: KitPillButton(icon: Icons.add_rounded, label: 'Добавить треки', onTap: _saving ? null : () async {
+            final picked = await Navigator.of(context).push(accountSheetRoute<List<String>>(context, services: s, expanded: true,
+              builder: (_) => AddTracksSheet(services: s, id: widget.id, staged: _items.map((t) => t.id).toSet())));
+            if (!mounted || picked == null) return;
+            setState(() {
+              final known = _items.map((t) => t.id).toSet();
+              for (final id in picked) {
+                final t = s.library.data.tracks[id];
+                if (t != null && known.add(id)) { _items.add(t); _removed.remove(id); }
+              }
+            });
           })),
           Expanded(
             child: _items.isEmpty
@@ -230,7 +286,8 @@ class _PlaylistEditorState extends State<PlaylistEditor> {
 }
 
 class AddTracksSheet extends StatefulWidget {
-  const AddTracksSheet({super.key, required this.services, required this.id});
+  const AddTracksSheet({super.key, required this.services, required this.id, this.staged});
+  final Set<String>? staged;
   final MobileServices services;
   final String id;
   @override
@@ -249,6 +306,7 @@ class _AddTracksSheetState extends State<AddTracksSheet> {
   }
 
   void _done() {
+    if (widget.staged != null) { Navigator.of(context).pop(_picked.toList()); return; }
     if (_picked.isNotEmpty) {
       widget.services.library.addToPlaylist(widget.id, _picked.toList());
       HapticFeedback.lightImpact();
@@ -260,14 +318,14 @@ class _AddTracksSheetState extends State<AddTracksSheet> {
   Widget build(BuildContext context) {
     final s = widget.services;
     final lib = s.library;
-    final inList = {for (final t in lib.playlistTracks(widget.id)) t.id};
+    final inList = widget.staged ?? {for (final t in lib.playlistTracks(widget.id)) t.id};
     final q = _query.trim().toLowerCase();
     final all = lib.allTracks;
     final found = q.isEmpty
         ? all
         : all.where((t) => t.title.toLowerCase().contains(q) || t.displayArtist.toLowerCase().contains(q) || t.album.toLowerCase().contains(q)).toList();
     return Material(
-      color: C.panel,
+      color: Colors.transparent,
       child: SafeArea(
         bottom: false,
         child: Column(children: [
