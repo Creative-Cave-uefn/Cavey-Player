@@ -1417,7 +1417,7 @@ class AlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
         final w = width ?? (c.maxWidth.isFinite ? c.maxWidth : 140.0);
-        final side = math.max(0.0, math.min(w - 10, c.maxHeight.isFinite ? c.maxHeight - 60 * MediaQuery.textScalerOf(context).scale(1) : w - 10));
+        final side = albumCoverSide(w, c.maxHeight, MediaQuery.textScalerOf(context).scale(1));
         return SizedBox(
           width: width,
           child: InkWell(
