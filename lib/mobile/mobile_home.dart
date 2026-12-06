@@ -335,6 +335,23 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   int plFilter = 0;
   bool webSearch = false;
   String query = '';
+  int searchKind = 0;
+  List<String> get searchHistory {
+    try {
+      final raw = jsonDecode(s.settings.viewOf('mobile.searchHistory.${s.settings.hubId}.${s.library.me}', '[]'));
+      return raw is List ? raw.whereType<String>().take(12).toList() : [];
+    } catch (_) { return []; }
+  }
+  void rememberSearch() {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    final history = [q, ...searchHistory.where((v) => v.toLowerCase() != q.toLowerCase())].take(12).toList();
+    s.settings.view['mobile.searchHistory.${s.settings.hubId}.${s.library.me}'] = jsonEncode(history);
+    unawaited(s.library.saveSettings());
+  }
+  void applySearch(String value) {
+    setState(() { query = value; searchCtl.text = value; });
+  }
   final TextEditingController searchCtl = TextEditingController();
 
   /// Какие вкладки стоят на нижней панели и в каком порядке (настраивается, хранится на телефоне)
@@ -989,147 +1006,83 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   Widget search() {
     final q = query.trim().toLowerCase();
     final lib = s.library;
-    final tracks = q.isEmpty
-        ? <Track>[]
-        : lib.allTracks.where((t) => t.title.toLowerCase().contains(q) || t.displayArtist.toLowerCase().contains(q) || t.displayAlbum.toLowerCase().contains(q)).toList();
-    final albums = q.isEmpty ? <Album>[] : lib.albums.where((a) => a.title.toLowerCase().contains(q) || a.artist.toLowerCase().contains(q)).take(12).toList();
-    final artists = q.isEmpty ? <Artist>[] : lib.artists.where((a) => a.name.toLowerCase().contains(q)).take(6).toList();
-    const rowTitle = TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: C.text);
-    const rowSub = TextStyle(fontSize: 13, color: C.muted);
-    Widget segment(String label, bool on, VoidCallback onTap) => Expanded(
-          child: GestureDetector(
-            onTap: onTap,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              decoration: BoxDecoration(color: on ? const Color(0x38FFFFFF) : Colors.transparent, borderRadius: BorderRadius.circular(19)),
-              child: Center(child: Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: on ? C.text : C.muted))),
-            ),
-          ),
-        );
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 12, 0),
-        child: Row(children: [
-          Expanded(
-            child: Container(
-              height: 46,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: const Color(0x4D1A1A24),
-                borderRadius: BorderRadius.circular(23),
-                border: Border.all(color: const Color(0x2EFFFFFF)),
-              ),
-              child: Row(children: [
-                const Icon(Icons.search_rounded, size: 22, color: C.muted),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: searchCtl,
-                    onChanged: (v) => setState(() => query = v),
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
-                    cursorColor: C.accent,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      hintText: 'Трек, альбом или исполнитель',
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                ),
-                if (query.isNotEmpty)
-                  GestureDetector(
-                    onTap: () => setState(() {
-                      query = '';
-                      searchCtl.clear();
-                    }),
-                    child: const Icon(Icons.cancel_rounded, size: 22, color: Color(0x80FFFFFF)),
-                  ),
-              ]),
-            ),
-          ),
-          TextButton(
-            onPressed: () {
-              setState(() {
-                query = '';
-                searchCtl.clear();
-              });
-              FocusManager.instance.primaryFocus?.unfocus();
-              selectTab(hotbar.first);
-            },
-            child: const Text('Отмена', style: TextStyle(color: C.text, fontSize: 16, fontWeight: FontWeight.w700)),
-          ),
-        ]),
-      ),
-      Container(
-        height: 46,
-        margin: const EdgeInsets.fromLTRB(20, 12, 20, 6),
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: const Color(0x331A1A24),
-          borderRadius: BorderRadius.circular(23),
-          border: Border.all(color: const Color(0x2EFFFFFF)),
-        ),
-        child: Row(children: [
-          segment('Библиотека', !webSearch, () => setState(() => webSearch = false)),
-          segment('Интернет', webSearch, () => setState(() => webSearch = true)),
-        ]),
-      ),
-      Expanded(
-        child: webSearch
-            ? WebSearchSection(services: s, query: query)
-            : q.isEmpty
-                ? const Center(child: Text('Поиск по общей библиотеке', style: TextStyle(color: C.muted)))
-                : ListView(cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 12), children: [
-                    if (artists.isNotEmpty) ...[
-                      const SectionTitle('Исполнители'),
-                      for (final a in artists)
-                        InkWell(
-                          onTap: () => openArtistPage(context, s, a),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                            child: Row(children: [
-                              TrackCover(services: s, track: a.coverTrack, size: 56, radius: 28),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  hl(a.name, q, rowTitle.copyWith(fontSize: 17)),
-                                  Text('${a.albums} ${plural(a.albums, 'альбом', 'альбома', 'альбомов')} · ${a.tracks.length} ${plural(a.tracks.length, 'песня', 'песни', 'песен')}', style: rowSub),
-                                ]),
-                              ),
-                              const Icon(Icons.chevron_right_rounded, size: 22, color: Color(0x80FFFFFF)),
-                            ]),
-                          ),
-                        ),
-                    ],
-                    if (albums.isNotEmpty) ...[
-                      const SectionTitle('Альбомы'),
-                      for (final a in albums)
-                        InkWell(
-                          onTap: () => openTracks(a.title, a.tracks, cover: a.coverTrack),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                            child: Row(children: [
-                              TrackCover(services: s, track: a.coverTrack, size: 50, radius: 9),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  hl(a.title, q, rowTitle),
-                                  hl(a.artist, q, rowSub),
-                                ]),
-                              ),
-                            ]),
-                          ),
-                        ),
-                    ],
-                    if (tracks.isNotEmpty) const SectionTitle('Песни'),
-                    for (var i = 0; i < tracks.length && i < 200; i++) TrackTile(services: s, track: tracks[i], onTap: () => play(tracks, i), onToast: toast),
-                    if (tracks.isEmpty && albums.isEmpty && artists.isEmpty)
-                      const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted)))),
-                  ]),
-      ),
+    int score(String value) {
+      final v = value.toLowerCase();
+      return v == q ? 0 : v.startsWith(q) ? 1 : v.contains(q) ? 2 : 3;
+    }
+    int trackRank(Track t) => math.min(score(t.title), math.min(score(t.displayArtist), score(t.displayAlbum)));
+    final tracks = q.isEmpty ? <Track>[] : (lib.allTracks.where((t) => trackRank(t) < 3).toList()
+      ..sort((a, b) { final n = trackRank(a).compareTo(trackRank(b)); return n == 0 ? a.title.compareTo(b.title) : n; }));
+    final albums = q.isEmpty ? <Album>[] : (lib.albums.where((a) => score(a.title) < 3 || score(a.artist) < 3).toList()
+      ..sort((a, b) => score(a.title).compareTo(score(b.title))));
+    final artists = q.isEmpty ? <Artist>[] : (lib.artists.where((a) => score(a.name) < 3).toList()
+      ..sort((a, b) => score(a.name).compareTo(score(b.name))));
+    final shownTracks = searchKind == 0 ? tracks.take(6).toList() : tracks;
+    final shownArtists = searchKind == 0 ? artists.take(3).toList() : artists;
+    final shownAlbums = searchKind == 0 ? albums.take(12).toList() : albums;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(padding: const EdgeInsets.fromLTRB(20, 10, 16, 8), child: Text('Поиск', style: display(30, weight: FontWeight.w700))),
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: TextField(
+        controller: searchCtl, textInputAction: TextInputAction.search,
+        onChanged: (v) => setState(() => query = v), onSubmitted: (_) => rememberSearch(),
+        decoration: InputDecoration(hintText: 'Трек, альбом или исполнитель', prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: query.isEmpty ? null : IconButton(tooltip: 'Очистить', onPressed: () { rememberSearch(); applySearch(''); }, icon: const Icon(Icons.close_rounded))),
+      )),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 4), child: KitSegmented<bool>(
+        values: const [false, true], labels: const ['Библиотека', 'Интернет'], value: webSearch,
+        onChanged: (v) => setState(() { webSearch = v; searchKind = 0; }),
+      )),
+      if (q.isNotEmpty) SizedBox(height: 48, child: ListView.separated(
+        scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: 4, separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (_, i) => ChoiceChip(label: Text(['Все', 'Треки', 'Альбомы', 'Исполнители'][i]), selected: searchKind == i,
+          onSelected: (_) => setState(() => searchKind = i)),
+      )),
+      Expanded(child: q.isEmpty ? ListView(children: [
+        if (searchHistory.isNotEmpty) ...[
+          ShelfTitle('Недавние запросы', onMore: () { setState(() { s.settings.view['mobile.searchHistory.${s.settings.hubId}.${s.library.me}'] = '[]'; }); unawaited(s.library.saveSettings()); }),
+          for (final item in searchHistory) ListTile(leading: const Icon(Icons.history_rounded), title: Text(item), onTap: () => applySearch(item)),
+        ],
+        if (s.wave.topArtists(6).isNotEmpty) ...[
+          const ShelfTitle('Твои исполнители'),
+          for (final entry in s.wave.topArtists(6))
+            if (lib.artist(entry.$1) case final artist?) ListTile(
+              leading: TrackCover(services: s, track: artist.coverTrack, size: 48, radius: 24),
+              title: Text(artist.name), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => openArtistPage(context, s, artist)),
+        ],
+        if (searchHistory.isEmpty && s.wave.topArtists(1).isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Найди трек, альбом или исполнителя.', style: TextStyle(color: C.muted))),
+      ]) : webSearch ? WebSearchSection(services: s, query: query, kind: searchKind)
+      : ListView(cacheExtent: kCoverLookahead, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.only(bottom: 16), children: [
+        if (searchKind == 0 && artists.isNotEmpty && score(artists.first.name) == 0) ...[
+          const ShelfTitle('Лучший результат'),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Glass(radius: 16, child: ListTile(
+            contentPadding: const EdgeInsets.all(12),
+            leading: TrackCover(services: s, track: artists.first.coverTrack, size: 56, radius: 28),
+            title: Text(artists.first.name, style: display(18)), subtitle: const Text('Исполнитель'),
+            trailing: const Icon(Icons.chevron_right_rounded), onTap: () { rememberSearch(); openArtistPage(context, s, artists.first); },
+          ))),
+        ],
+        if ((searchKind == 0 || searchKind == 1) && tracks.isNotEmpty) ...[
+          ShelfTitle('Треки', onMore: searchKind == 0 && tracks.length > shownTracks.length ? () => setState(() => searchKind = 1) : null),
+          for (var i = 0; i < shownTracks.length && i < 250; i++) TrackTile(services: s, track: shownTracks[i],
+            onTap: () { rememberSearch(); play(shownTracks, i); }, onToast: toast),
+          if (shownTracks.length > 250) ListTile(title: const Text('Открыть все результаты'), onTap: () { rememberSearch(); openPage(context, SongsPage(services: s, title: 'Результаты поиска', trackIds: shownTracks.map((t) => t.id).toSet())); }),
+        ],
+        if ((searchKind == 0 || searchKind == 2) && albums.isNotEmpty) ...[
+          ShelfTitle('Альбомы', onMore: searchKind == 0 && albums.length > shownAlbums.length ? () => setState(() => searchKind = 2) : null),
+          if (searchKind == 0) albumShelf(s, shownAlbums) else for (final a in shownAlbums) ListTile(
+            leading: TrackCover(services: s, track: a.coverTrack, size: 50), title: Text(a.title), subtitle: Text(a.artist),
+            onTap: () { rememberSearch(); openTracks(a.title, a.tracks, cover: a.coverTrack); }),
+        ],
+        if ((searchKind == 0 || searchKind == 3) && artists.isNotEmpty) ...[
+          ShelfTitle('Исполнители', onMore: searchKind == 0 && artists.length > shownArtists.length ? () => setState(() => searchKind = 3) : null),
+          for (final a in shownArtists) ListTile(leading: TrackCover(services: s, track: a.coverTrack, size: 52, radius: 26), title: Text(a.name),
+            subtitle: Text('${a.albums} альбомов · ${a.tracks.length} треков'), trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () { rememberSearch(); openArtistPage(context, s, a); }),
+        ],
+        if ((searchKind == 0 && tracks.isEmpty && albums.isEmpty && artists.isEmpty) || (searchKind == 1 && tracks.isEmpty) || (searchKind == 2 && albums.isEmpty) || (searchKind == 3 && artists.isEmpty))
+          const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted)))),
+      ])),
     ]);
   }
 
@@ -2345,7 +2298,8 @@ class StorageCard extends StatelessWidget {
 
 /// Куда перейти из плеера
 class _GoTarget {
-  _GoTarget(this.title, this.tracks, this.cover);
+  _GoTarget(this.title, this.tracks, this.cover, {this.artist});
+  final Artist? artist;
   final String title;
   final List<Track> tracks;
   final Track? cover;
@@ -2380,7 +2334,7 @@ class _GoMenu extends StatelessWidget {
         );
     for (final name in track.artists) {
       final a = library.artist(name.toLowerCase());
-      if (a != null) rows.add(row(Icons.mic_external_on_rounded, 'Перейти к артисту', a.name, _GoTarget(a.name, a.tracks, a.coverTrack)));
+      if (a != null) rows.add(row(Icons.mic_external_on_rounded, 'Перейти к артисту', a.name, _GoTarget(a.name, a.tracks, a.coverTrack, artist: a)));
     }
     final al = library.albumOf(track);
     if (al != null && track.album.isNotEmpty) {
@@ -2847,10 +2801,12 @@ class _TrackMenu extends StatelessWidget {
     final p = services.player;
     final lib = services.library;
     void close() => Navigator.of(context).pop();
-    Future<void> openCollection(String title, List<Track> tracks, Track? cover) async {
+    Future<void> openCollection(String title, List<Track> tracks, Track? cover, {Artist? artist}) async {
       close();
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      nav.push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover)));
+      if (!nav.mounted) return;
+      if (artist != null) { nav.push(MaterialPageRoute<void>(builder: (_) => LocalArtistPage(services: services, keyName: artist.key, fallback: artist))); }
+      else { nav.push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover))); }
     }
 
     Widget item(IconData icon, String text, VoidCallback onTap, {Color color = C.text}) => InkWell(
@@ -3007,7 +2963,7 @@ class _TrackMenu extends StatelessWidget {
                         if (album != null && track.album.isNotEmpty)
                           item(Icons.album_rounded, 'Открыть альбом', () => openCollection(album.title, album.tracks, album.coverTrack)),
                         if (artist != null)
-                          item(Icons.mic_external_on_rounded, 'Страница исполнителя', () => openCollection(artist.name, artist.tracks, artist.coverTrack)),
+                          item(Icons.mic_external_on_rounded, 'Страница исполнителя', () => openCollection(artist.name, artist.tracks, artist.coverTrack, artist: artist)),
                       ]),
                     ),
                   ),
