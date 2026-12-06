@@ -380,6 +380,14 @@ const waveTrialExtended = Duration(days: 7);
 /// Дослушали — больше такого, пропустили в начале — меньше, «не нравится» — больше не ставим.
 /// Ещё волна сама скачивает новые треки похожих исполнителей. Если за сутки трек никто не послушал
 /// второй раз, не лайкнул и не добавил в плейлист — он удаляется с Диска.
+/// A deterministic, read-only snapshot of a personalised playlist.
+class HomeMix {
+  const HomeMix(this.id, this.title, this.tracks, {this.radio = false});
+  final String id, title;
+  final List<Track> tracks;
+  final bool radio;
+}
+
 class WaveService extends ChangeNotifier implements QueueFeeder {
   final AppStore store;
   final LibraryController lib;
@@ -905,6 +913,110 @@ class WaveService extends ChangeNotifier implements QueueFeeder {
         if (e.value > 0 && lib.artist(e.key) != null) (e.key, e.value)
     ]..sort((a, b) => b.$2.compareTo(a.$2));
     return list.take(n).toList();
+  }
+
+  // Home shelves reuse the taste model without touching the active feeder or
+  // automatically downloading any tracks. Snapshots are cached for ten minutes
+  // and regenerated on a new day, account, library or genre-data revision.
+  List<HomeMix> _homeMixCache = const [];
+  String _homeMixKey = '';
+  DateTime _homeMixAt = DateTime(2000);
+  bool _homeGenresBusy = false;
+  DateTime _homeGenresAt = DateTime(2000);
+
+  static const homeGenres = <String, List<String>>{
+    'Alternative Metal': ['alternative metal', 'nu metal', 'post-metal'],
+    'Alternative Rock': ['alternative rock', 'indie rock', 'grunge', 'alternative'],
+    'Rock': ['rock', 'hard rock', 'classic rock', 'progressive rock'],
+    'Metal': ['metal', 'heavy metal', 'thrash metal', 'death metal', 'black metal'],
+    'Electronic': ['electronic', 'electronica', 'idm', 'house', 'techno', 'downtempo'],
+    'Ambient': ['ambient', 'dark ambient', 'drone', 'ambient electronic'],
+    'Hip-Hop': ['hip hop', 'hip-hop', 'rap', 'trap'],
+    'Indie': ['indie', 'indie pop', 'dream pop', 'shoegaze'],
+    'Pop': ['pop', 'synthpop', 'art pop'],
+    'Jazz': ['jazz', 'fusion', 'smooth jazz'],
+    'Classical': ['classical', 'modern classical', 'classical music'],
+    'R&B': ['r&b', 'soul', 'neo soul', 'rhythm and blues'],
+  };
+
+  Future<void> prepareHomeGenres() async {
+    if (_homeGenresBusy || _tagging || !lastfm.available || DateTime.now().difference(_homeGenresAt).inMinutes < 30) return;
+    _homeGenresBusy = true;
+    _homeGenresAt = DateTime.now();
+    try {
+      final keys = <String>{for (final a in topArtists(12)) a.$1};
+      final related = <String>{for (final k in keys) ...(_related[k] ?? const <String>[])};
+      final candidates = <String>{...keys, ...related};
+      for (final k in candidates.where((k) => !_tags.containsKey(k)).take(16)) {
+        final a = lib.artist(k);
+        if (a == null) continue;
+        final tags = await lastfm.artistTags(a.name);
+        if (tags.isNotEmpty) _tags[k] = {for (final t in tags) t.artist: t.match};
+      }
+    } catch (_) {
+      // The local library remains usable without Last.fm.
+    } finally {
+      _homeGenresBusy = false;
+      _homeMixKey = '';
+      _save();
+      notifyListeners();
+    }
+  }
+
+  List<HomeMix> homeMixes() {
+    final now = DateTime.now();
+    final day = '${now.year}-${now.month}-${now.day}';
+    final key = '${lib.me}|${lib.settings.hubId}|${lib.revision}|$day';
+    if (_homeMixKey == key && now.difference(_homeMixAt).inMinutes < 10) return _homeMixCache;
+    final x = _inputs();
+    final aff = WaveEngine.affinity(x);
+    final top = aff.entries.where((e) => e.value > 0 && lib.artist(e.key) != null).toList()
+      ..sort((a, b) { final n = b.value.compareTo(a.value); return n == 0 ? a.key.compareTo(b.key) : n; });
+    final result = <HomeMix>[];
+    void add(String id, String title, Iterable<Track> candidates, {bool radio = false}) {
+      final pool = candidates.where((t) => !x.taste.disliked.contains(t.id)).toList();
+      if (pool.length < 5) return;
+      final inputs = WaveInputs(tracks: pool, liked: x.liked, myPlays: x.myPlays,
+        crowd: x.crowd, favArtists: x.favArtists, related: x.related, taste: x.taste, session: x.session);
+      final ids = WaveEngine.pick(inputs, WaveMode.mix, 40, rnd: Random('$day|$id'.codeUnits.fold<int>(17, (a, b) => (a * 31 + b) & 0x7fffffff)));
+      final byId = {for (final t in pool) t.id: t};
+      final tracks = [for (final id in ids) if (byId[id] case final t?) t];
+      if (tracks.isNotEmpty) result.add(HomeMix(id, title, List.unmodifiable(tracks), radio: radio));
+    }
+    if (top.isNotEmpty) {
+      for (final e in top.take(6)) {
+        final artist = lib.artist(e.key)!;
+        final keys = {e.key, ...(_related[e.key] ?? const <String>[])};
+        // Never call a single artist's catalogue a mixed radio station.
+        final pool = x.tracks.where((t) => t.artists.any((a) => keys.contains(a.toLowerCase()))).toList();
+        if (pool.any((t) => !t.artists.any((a) => a.toLowerCase() == e.key))) add('radio:${e.key}', artist.name, pool, radio: true);
+        add('artist:${e.key}', '${artist.name} Mix', artist.tracks);
+      }
+      final favoriteKeys = top.take(15).map((e) => e.key).toSet();
+      final decades = <int, List<Track>>{};
+      for (final t in x.tracks) {
+        final year = int.tryParse(t.year);
+        if (year != null && year >= 1900 && year <= now.year) (decades[year ~/ 10 * 10] ??= []).add(t);
+      }
+      final ranked = decades.entries.where((e) => e.value.any((t) => t.artists.any((a) => favoriteKeys.contains(a.toLowerCase())))).toList()
+        ..sort((a, b) => b.value.where((t) => t.artists.any((a) => favoriteKeys.contains(a.toLowerCase()))).length.compareTo(a.value.where((t) => t.artists.any((a) => favoriteKeys.contains(a.toLowerCase()))).length));
+      for (final e in ranked.take(3)) { add('decade:${e.key}', '${e.key}s Mix', e.value); }
+      for (final genre in homeGenres.entries) {
+        bool matches(Track t) {
+          final own = _trackTags[t.id];
+          if (own != null && own.isNotEmpty && genre.value.any((tag) => (own[tag] ?? 0) > 0.1)) return true;
+          return t.artists.any((a) => genre.value.any((tag) => (_tags[a.toLowerCase()]?[tag] ?? 0) > 0.1));
+        }
+        final pool = x.tracks.where(matches).toList();
+        if (pool.any((t) => t.artists.any((a) => favoriteKeys.contains(a.toLowerCase())))) add('genre:${genre.key}', '${genre.key} Mix', pool);
+      }
+      // A taste-based recommendation can be made even without Last.fm artist links.
+      final unfamiliar = x.tracks.where((t) => !x.liked.contains(t.id) && !x.taste.heard.contains(t.id) && (x.myPlays[t.id] ?? 0) == 0 && t.artists.any((a) => (aff[a.toLowerCase()] ?? 0) > 0));
+      add('discover', 'Открой новое', unfamiliar, radio: true);
+    }
+    _homeMixKey = key;
+    _homeMixAt = now;
+    return _homeMixCache = List.unmodifiable(result);
   }
 
   void _remember(List<String> ids) {
