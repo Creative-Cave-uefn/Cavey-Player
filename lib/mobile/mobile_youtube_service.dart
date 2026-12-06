@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../core/library.dart';
 import '../core/upload_queue.dart';
+import '../core/web_info.dart';
 import 'mobile_download_job.dart';
 
 Future<String> _downloadDigest(String path) async => (await crypto.md5.bind(File(path).openRead()).first).toString();
@@ -32,6 +33,7 @@ class MobileYoutubeService extends ChangeNotifier {
   double get progress => _latest?.progress ?? 0;
   String get status => _queueError ?? _latest?.status ?? '';
   String? get lastFile => _latest?.file;
+  String? get queueError => _queueError;
   String? get error => _queueError ?? (_latest?.state == MobileDownloadState.failed ? _latest?.status : null);
   String get _owner => library.me ?? '';
   String get _hub => '${library.settings.hubId ?? ''}';
@@ -101,7 +103,8 @@ class MobileYoutubeService extends ChangeNotifier {
   Future<void> download(String url, {String? uploadFolderId}) =>
       enqueue([(url: url, title: '')], uploadFolderId: uploadFolderId).then((_) {});
 
-  Future<int> enqueue(Iterable<({String url, String title})> entries, {String? uploadFolderId}) async {
+  Future<int> enqueue(Iterable<({String url, String title})> entries, {String? uploadFolderId,
+    WebTrack? catalogTrack, Map<String, String> channels = const {}}) async {
     if (!_folderExists(uploadFolderId)) throw StateError('Папка библиотеки недоступна');
     if (uploadFolderId != null && _owner.isEmpty) throw StateError('Сначала войдите в аккаунт');
     final input = entries.toList();
@@ -116,7 +119,9 @@ class MobileYoutubeService extends ChangeNotifier {
       if (_jobs.length >= 500) break;
       final job = MobileDownloadJob(
         id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
-        url: 'https://www.youtube.com/watch?v=$video', title: e.title,
+        url: 'https://www.youtube.com/watch?v=$video', title: catalogTrack?.title ?? e.title,
+        artist: catalogTrack?.artist ?? channels[video] ?? '', cover: catalogTrack?.cover ?? '',
+        catalogId: catalogTrack?.id, sourceTitle: catalogTrack == null ? '' : e.title,
         owner: _owner, hub: _hub, folderId: uploadFolderId);
       _jobs.add(job);
       added.add(job);
@@ -166,6 +171,11 @@ class MobileYoutubeService extends ChangeNotifier {
     // A local file or a deferred Drive transfer must not be deleted when
     // removing its history entry.
     _jobs.remove(job);
+    await _changed();
+  }
+
+  Future<void> clearFinished() async {
+    _jobs.removeWhere((j) => _sameAccount(j) && j.terminal && !identical(j, _active));
     await _changed();
   }
 
