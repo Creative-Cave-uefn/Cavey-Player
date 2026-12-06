@@ -63,7 +63,7 @@ bool lastDownloadDeezer(MobileServices s) {
 
 class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   late final TextEditingController input = TextEditingController(text: widget.initialInput);
-  late final String _ownerKey = _draftKey(s);
+  late final String _ownerKey;
   late bool deezer = widget.initialDeezer;
   late bool queue = widget.initialQueue;
   bool searching = false, addToLibrary = true, showHistory = false;
@@ -80,6 +80,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   @override
   void initState() {
     super.initState();
+    _ownerKey = _draftKey(s);
     final sources = s.library.data.sources;
     final preferred = widget.initialFolder ?? s.settings.viewOf('mobile.uploadFolder', '');
     folder = sources.any((f) => f.id == preferred) ? preferred : sources.firstOrNull?.id;
@@ -204,6 +205,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
   }
 
   Future<void> _enqueue() => _guard(() async {
+    if (_ownerKey != _draftKey(s)) throw StateError('Аккаунт изменился. Откройте загрузки заново');
     if (!validDestination) throw StateError('Выберите доступную папку или сохранение на телефон');
     final target = addToLibrary ? destination : null;
     int count;
@@ -212,7 +214,7 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
       if (requested > 200) throw StateError('Выберите не более 200 треков за один раз');
       if (!s.deezerDownload.hasArl) {
         await _setArl();
-        if (!mounted || !s.deezerDownload.hasArl) return;
+        if (!mounted || _ownerKey != _draftKey(s) || !s.deezerDownload.hasArl) return;
       }
       count = await s.deezerDownload.enqueueMany(tracks.where((t) => selectedTracks.contains(t.id)),
         uploadFolderId: target, localOnly: !addToLibrary);
