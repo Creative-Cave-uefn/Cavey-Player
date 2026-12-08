@@ -1,0 +1,38 @@
+name: Cavey Server PoC
+on:
+  push:
+    branches: [server-poc]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s server -p "test_*.py" -v
+  desktop:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.27.4
+          cache: true
+      - shell: pwsh
+        run: |
+          flutter create --platforms=windows --project-name cave_player --org app.caveplayer .
+          Remove-Item test/widget_test.dart -ErrorAction SilentlyContinue
+          Copy-Item assets/app_icon.ico windows/runner/resources/app_icon.ico -Force
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test test/local_server_test.dart
+          flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cavey-Server-PoC-Windows
+          path: build/windows/x64/runner/Release/

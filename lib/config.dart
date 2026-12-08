@@ -34,3 +34,23 @@ const kBuildBeta = bool.fromEnvironment('BUILD_BETA');
 // Ключ Last.fm для похожих треков в «Моей волне». Он только читает публичные данные,
 // поэтому зашит прямо сюда; при сборке его можно заменить через --dart-define=LASTFM_API_KEY=...
 const kLastFmKey = String.fromEnvironment('LASTFM_API_KEY', defaultValue: '0189af77b8463ffc2e477f0ab6211c3f');
+
+ // Desktop PoC: own server, no Google credentials.
+bool localServerMode = false;
+Uri localServerBase = Uri.parse('http://127.0.0.1:8765');
+String localServerToken = 'local';
+const localAccountEmail = 'local@cavey.invalid';
+const localRootId = 'local_root';
+void configureLocalServer(String url, String? token) {
+  final uri = Uri.parse(url);
+  if (!['http', 'https'].contains(uri.scheme) || uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty || (uri.path.isNotEmpty && uri.path != '/') ||
+      uri.hasQuery || uri.hasFragment) {
+    throw ArgumentError('CAVEY_SERVER_URL must be an HTTP(S) origin');
+  }
+  localServerBase = uri;
+  localServerToken = token == null || token.isEmpty ? 'local' : token;
+  localServerMode = true;
+}
+Uri localServerUri(String path, [Map<String, String>? query]) =>
+    localServerBase.replace(path: path, queryParameters: query);

@@ -6,7 +6,7 @@ on:
   # в плеере: Настройки → Обновления → Тестовые сборки
   push:
     # Мобильные ветки собирает только Android-сборка
-    branches: ['**', '!mobile/**', '!android/release']
+    branches: ['**', '!mobile/**', '!android/release', '!server-poc']
   workflow_dispatch:
   # Ветку удалили — убираем её тестовую сборку
   delete:
@@ -20,7 +20,7 @@ jobs:
   # Validate before compilation and release. Publishing directly from the Windows
   # build runner avoids the GitHub Actions artifact storage quota.
   checks:
-    if: github.event_name != 'delete'
+    if: github.event_name != 'delete' && github.ref_name != 'server-poc'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
@@ -105,7 +105,7 @@ jobs:
           }
 
   build:
-    if: github.event_name != 'delete'
+    if: github.event_name != 'delete' && github.ref_name != 'server-poc'
     needs: checks
     permissions:
       contents: write

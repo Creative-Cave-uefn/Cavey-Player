@@ -4,6 +4,8 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
+import 'package:crypto/crypto.dart';
+import '../config.dart';
 
 /// Локальные файлы приложения: аккаунты, настройки, кэш библиотеки и обложек.
 class AppStore {
@@ -15,7 +17,10 @@ class AppStore {
 
   static Future<AppStore> open() async {
     final base = await getApplicationSupportDirectory();
-    final d = Directory('${base.path}${Platform.pathSeparator}cave_player');
+    final profile = localServerMode
+        ? 'cave_player_server_${sha256.convert(utf8.encode(localServerBase.origin)).toString().substring(0, 16)}'
+        : 'cave_player';
+    final d = Directory('${base.path}${Platform.pathSeparator}$profile');
     await d.create(recursive: true);
     return AppStore._(d);
   }

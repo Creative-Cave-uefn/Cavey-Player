@@ -492,6 +492,15 @@ class LibraryController extends ChangeNotifier {
   /// library.json на Дисках подключённых аккаунтов. Так друзьям не нужна ссылка.
   Future<bool> autoJoin({bool manual = false}) async {
     if (hasHub || accounts.accounts.isEmpty) return hasHub;
+    if (localServerMode) {
+      try {
+        await joinHub(localRootId);
+        return true;
+      } catch (e) {
+        AppLog.warn('Локальный сервер недоступен', e);
+        return false;
+      }
+    }
     // После «Отключиться от библиотеки» ищем только по явной просьбе человека
     if (settings.autoJoinDisabled && !manual) return false;
     if (kDefaultLibraryId.isNotEmpty) {
@@ -2444,6 +2453,7 @@ class LibraryController extends ChangeNotifier {
   DateTime? _brokerCfgAt;
 
   Future<BrokerConfig> brokerConfig({bool force = false}) async {
+    if (localServerMode) throw const BrokerException('no_broker', 'На локальном сервере брокер Google не используется');
     final cached = _brokerCfg;
     final at = _brokerCfgAt;
     if (!force && cached != null && at != null && DateTime.now().difference(at) < const Duration(minutes: 10)) return cached;
@@ -2479,6 +2489,7 @@ class LibraryController extends ChangeNotifier {
   /// Запасного пути «загрузить со своего аккаунта» нет намеренно — иначе место снова тратилось бы у друзей.
   Future<DriveFile> _brokerUpload(File file,
       {required String folderId, required String who, String source = 'manual', void Function(double)? onProgress}) async {
+    if (localServerMode) return drive.uploadFile(who, folderId, file, onProgress: onProgress);
     final cfg = await brokerConfig();
     if (cfg.minClientVersion.isNotEmpty && kAppVersion.isNotEmpty && BrokerConfig.isNewer(cfg.minClientVersion, kAppVersion)) {
       throw BrokerException('outdated', 'Эта версия Cavey устарела для загрузки. Обновитесь до ${cfg.minClientVersion} или новее.');

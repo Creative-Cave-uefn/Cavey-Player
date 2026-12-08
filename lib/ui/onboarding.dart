@@ -1,3 +1,4 @@
+import '../config.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -210,6 +211,22 @@ class _HubScreenState extends State<HubScreen> {
   Widget build(BuildContext context) {
     final app = Services.of(context);
     final me = app.accounts.primary!;
+    if (localServerMode) {
+      return _Frame(width: 560, children: [
+        const Wordmark(size: 30),
+        const SizedBox(height: 32),
+        Text('Локальный сервер', style: display(24)),
+        const SizedBox(height: 12),
+        Text(localServerBase.origin),
+        const SizedBox(height: 12),
+        Text(_searching ? 'Подключаюсь к библиотеке…' :
+            'Не удалось подключиться. Запустите сервер на ПК и проверьте адрес и токен.'),
+        const SizedBox(height: 20),
+        if (_searching) const LinearProgressIndicator() else
+          FilledButton(onPressed: () => _search(manual: true), child: const Text('Повторить')),
+        _ErrorText(_error),
+      ]);
+    }
     if (_searching) {
       return _Frame(children: [
         const Wordmark(size: 30),

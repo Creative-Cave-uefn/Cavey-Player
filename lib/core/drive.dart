@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../config.dart';
 import 'auth.dart';
 import 'native_download.dart';
 
@@ -112,6 +113,7 @@ class DriveChanges {
 /// Достаёт ID папки или файла из ссылки Google Диска (или возвращает строку как есть).
 String? parseDriveId(String input) {
   final s = input.trim();
+  if (localServerMode) return RegExp(r'^local_(?:root|id_[A-Za-z0-9_-]+)$').hasMatch(s) ? s : null;
   if (s.isEmpty) return null;
   final m = RegExp(r'/(?:folders|d)/([A-Za-z0-9_-]{10,})').firstMatch(s) ?? RegExp(r'[?&]id=([A-Za-z0-9_-]{10,})').firstMatch(s);
   if (m != null) return m.group(1);
@@ -119,7 +121,7 @@ String? parseDriveId(String input) {
   return null;
 }
 
-String folderUrl(String id) => 'https://drive.google.com/drive/folders/$id';
+String folderUrl(String id) => localServerMode ? id : 'https://drive.google.com/drive/folders/$id';
 
 class DriveApi {
   final AccountManager accounts;
@@ -142,9 +144,11 @@ class DriveApi {
   }
 
   static Uri api(String path, [Map<String, String>? q]) =>
+      localServerMode ? localServerUri('/api/$path', q) :
       Uri.https('www.googleapis.com', '/drive/v3/$path', {'supportsAllDrives': 'true', ...?q});
 
   static Uri upload(String path, [Map<String, String>? q]) =>
+      localServerMode ? localServerUri('/api/write/$path', q) :
       Uri.https('www.googleapis.com', '/upload/drive/v3/$path', {'supportsAllDrives': 'true', ...?q});
 
   /// Прямая ссылка на содержимое файла (для плеера, с заголовком Authorization)
@@ -158,6 +162,9 @@ class DriveApi {
     List<int>? body,
     bool quick = false,
   }) async {
+    if (localServerMode && uri.origin != localServerBase.origin) {
+      throw DriveException(400, 'Запрос за пределы локального сервера запрещён');
+    }
     final reading = method == 'GET';
     // [quick] — картинки для списков: не держим слот загрузки минутами при сбое сети,
     // повторную попытку позже сделает сам сервис обложек
@@ -167,6 +174,7 @@ class DriveApi {
       final token = await accounts.token(email, force: refreshToken);
       refreshToken = false;
       final req = http.Request(method, uri)..headers['Authorization'] = 'Bearer $token';
+      if (localServerMode) req.followRedirects = false;
       if (headers != null) req.headers.addAll(headers);
       if (body != null) req.bodyBytes = body;
       final http.Response res;
@@ -201,6 +209,9 @@ class DriveApi {
         final retryAfter = int.tryParse(res.headers['retry-after'] ?? '');
         await Future<void>.delayed(retryDelay(attempt, retryAfterSeconds: retryAfter));
         continue;
+      }
+      if (localServerMode && res.statusCode >= 300 && res.statusCode < 400) {
+        throw DriveException(502, 'Перенаправление локального сервера запрещено');
       }
       if (res.statusCode >= 400) throw DriveException(res.statusCode, _errorText(res));
       return res;
@@ -258,11 +269,13 @@ class DriveApi {
   /// Capture this BEFORE scanning. Changes arriving during the full walk are
   /// then seen on the next scan rather than accidentally lost.
   Future<String> startPageToken(String email) async {
+    if (localServerMode) return 'full-scan';
     final res = await send(email, 'GET', api('changes/startPageToken'));
     return (jsonDecode(res.body) as Map)['startPageToken'] as String;
   }
 
   Future<DriveChanges> changesSince(String email, String cursor) async {
+    if (localServerMode) return const DriveChanges('full-scan', {}, {}, unknown: true);
     final ids = <String>{};
     final parents = <String>{};
     var unknown = false;
@@ -495,6 +508,11 @@ class DriveApi {
   /// Создаёт текстовый файл в папке. Возвращает {id, modifiedTime}.
   Future<Map<String, dynamic>> createFile(String email, String parent, String name, String content,
       {String mime = 'application/json'}) async {
+    if (localServerMode) {
+      final res = await send(email, 'POST', localServerUri('/api/upload', {'parent': parent, 'name': name}),
+          headers: {'Content-Type': mime}, body: utf8.encode(content));
+      return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    }
     const boundary = 'cave-player-boundary-7f3a9c';
     final meta = jsonEncode({'name': name, 'parents': [parent], 'mimeType': mime});
     final body = '--$boundary\r\n'
@@ -517,6 +535,7 @@ class DriveApi {
   /// Загружает файл с компьютера в папку на Диске (возобновляемая загрузка, подходит для больших файлов)
   Future<DriveFile> uploadFile(String email, String parent, File file, {void Function(double progress)? onProgress}) async {
     final name = file.uri.pathSegments.where((s) => s.isNotEmpty).last;
+    if (localServerMode) return _localUpload(email, file, {'parent': parent, 'name': name}, onProgress: onProgress);
     final length = await file.length();
     final start = await send(
       email,
@@ -545,6 +564,34 @@ class DriveApi {
     final res = await http.Response.fromStream(await response);
     if (res.statusCode != 200 && res.statusCode != 201) throw DriveException(res.statusCode, _errorText(res));
     return DriveFile.fromJson(jsonDecode(res.body) as Map);
+  }
+
+  Future<DriveFile> _localUpload(String email, File file, Map<String, String> query,
+      {void Function(double)? onProgress}) async {
+    final length = await file.length();
+    final client = http.Client();
+    try {
+      final token = await accounts.token(email);
+      final req = http.StreamedRequest('POST', localServerUri('/api/upload', query))
+        ..followRedirects = false
+        ..headers['Authorization'] = 'Bearer $token'
+        ..contentLength = length;
+      final response = client.send(req);
+      unawaited(response.then<void>((_) {}, onError: (Object _) {}));
+      var sent = 0;
+      await for (final chunk in file.openRead()) {
+        req.sink.add(chunk);
+        sent += chunk.length;
+        if (length > 0) onProgress?.call(sent / length);
+      }
+      await req.sink.close();
+      final res = await http.Response.fromStream(await response.timeout(const Duration(minutes: 5)));
+      if (res.statusCode >= 300) throw DriveException(res.statusCode, _errorText(res));
+      onProgress?.call(1);
+      return DriveFile.fromJson(jsonDecode(utf8.decode(res.bodyBytes)) as Map);
+    } finally {
+      client.close();
+    }
   }
 
   /// Resumable upload chunks must be divisible by 256 KiB (except the last).
@@ -588,6 +635,7 @@ class DriveApi {
        void Function(String status)? onStatus}) async {
     final length = await file.length();
     if (length < 1024) throw DriveException(0, 'Файл для замены пустой');
+    if (localServerMode) return _localUpload(email, file, {'id': id}, onProgress: onProgress);
     onStatus?.call('Google Drive: создаю сессию замены');
     final start = await send(
       email, 'PATCH',
@@ -614,7 +662,7 @@ class DriveApi {
       {required String mime, String? authEmail, void Function(double progress)? onProgress,
        void Function(String status)? onStatus}) async {
     final length = await file.length();
-    if (uri.scheme != 'https' || uri.host != 'www.googleapis.com') {
+    if (localServerMode || uri.scheme != 'https' || uri.host != 'www.googleapis.com') {
       throw DriveException(500, 'Небезопасный адрес сессии Google Диска');
     }
     onStatus?.call('Google Drive: передаю файл по частям');
@@ -764,6 +812,7 @@ class DriveApi {
   /// Первый шаг передачи владения: назначает [newOwner] «ожидающим владельцем» файла. Вызывается от имени нынешнего владельца.
   /// Письмо Google при этом не отправляется; сам перенос завершает принятие владения (в Cavey — через брокера)
   Future<void> offerOwnership(String email, String fileId, String newOwner) async {
+    if (localServerMode) throw DriveException(400, 'Перенос владения не нужен на локальном сервере');
     const fields = 'id,type,role,emailAddress,pendingOwner';
     const json = {'Content-Type': 'application/json; charset=utf-8'};
     final created = await send(
@@ -807,6 +856,7 @@ class DriveApi {
 
   /// Даёт другому человеку доступ к файлу или папке. Google сам пришлёт ему письмо.
   Future<void> share(String email, String fileId, String withEmail, {String role = 'writer', String? message}) async {
+    if (localServerMode) throw DriveException(400, 'Доступ задаётся токеном сервера');
     await send(
       email,
       'POST',

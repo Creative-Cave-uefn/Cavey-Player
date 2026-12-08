@@ -105,7 +105,7 @@ class Updater extends ChangeNotifier {
       {'Accept': 'application/vnd.github+json', 'User-Agent': 'CavePlayer/${kAppVersion.isEmpty ? 'dev' : kAppVersion}'};
 
   /// Обновления работают в установленной версии, собранной в GitHub Actions
-  bool get enabled => kAppVersion.isNotEmpty && Platform.isWindows;
+  bool get enabled => !localServerMode && kAppVersion.isNotEmpty && Platform.isWindows;
   String get currentVersion => kAppVersion.isEmpty ? 'сборка для разработки' : kAppVersion;
 
   /// Эта программа — тестовая сборка ветки

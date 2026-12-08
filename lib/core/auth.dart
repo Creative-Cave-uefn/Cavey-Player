@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../config.dart';
 import 'store.dart';
 
 class AuthException implements Exception {
@@ -68,7 +69,7 @@ class AccountManager extends ChangeNotifier {
 
   String get clientId => settings.clientId;
   String get clientSecret => settings.clientSecret;
-  bool get configured => clientId.isNotEmpty && clientSecret.isNotEmpty;
+  bool get configured => localServerMode || (clientId.isNotEmpty && clientSecret.isNotEmpty);
   bool get signingIn => _cancelSignIn != null;
 
   /// Ключи Google изменились — перерисовать экраны
@@ -88,6 +89,12 @@ class AccountManager extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    if (localServerMode) {
+      accounts.clear();
+      accounts.add(Account(email: localAccountEmail, name: 'Local server', refreshToken: ''));
+      settings.primaryEmail = localAccountEmail;
+      return;
+    }
     final j = await store.readJson('accounts.json');
     if (j is List) {
       for (final a in j) {
@@ -105,6 +112,7 @@ class AccountManager extends ChangeNotifier {
 
   /// Открывает браузер, ждёт входа и добавляет (или обновляет) аккаунт.
   Future<Account> signIn({String? loginHint}) async {
+    if (localServerMode) return primary!;
     if (!configured) throw AuthException('Не заданы Client ID и Client secret');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final redirect = 'http://127.0.0.1:${server.port}';
@@ -198,6 +206,7 @@ class AccountManager extends ChangeNotifier {
   }
 
   Future<void> remove(String email) async {
+    if (localServerMode) return;
     accounts.removeWhere((a) => a.email == email);
     if (settings.primaryEmail == email) {
       settings.primaryEmail = accounts.isNotEmpty ? accounts.first.email : null;
@@ -214,6 +223,7 @@ class AccountManager extends ChangeNotifier {
 
   /// Действующий access-токен; при необходимости обновляет его.
   Future<String> token(String email, {bool force = false}) {
+    if (localServerMode) return Future.value(localServerToken);
     final a = byEmail(email);
     if (a == null) return Future.error(AuthException('Аккаунт $email не подключён'));
     final exp = a.expiry;

@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
+import 'config.dart';
 import 'ui/smooth_scroll.dart';
 import 'core/autostart.dart';
 import 'core/log.dart';
@@ -34,6 +35,7 @@ Future<void> _hideToTray(AppServices app) async {
 
 Future<void> main(List<String> args) async {
   runZonedGuarded(() async {
+    configureLocalServer(Platform.environment['CAVEY_SERVER_URL'] ?? 'http://127.0.0.1:8765', Platform.environment['CAVEY_SERVER_TOKEN']);
     CaveBinding.ensureInitialized();
     // Уже запущена другая копия (возможно, спрятанная в трее) — показываем её и выходим
     final link = linkFromArgs(args);
