@@ -137,6 +137,11 @@ class EncryptedLibrary {
       for (final k in ['t','a','al','aa','y','by','ca','ua','us']) {
         if (tags[k] is String) track[k] = tags[k];
       }
+      for(final k in ['n','dn']){final n=int.tryParse(tags[k]?.toString()??'');if(n!=null&&n>0)track[k]=n;}
+      if(tags['pic'] is String){
+        final p=jsonDecode(tags['pic'] as String);
+        if(p is List&&p.length==3&&p[0] is int&&p[1] is int&&p[2] is String&&p[0]>=0&&p[1]>0&&p[0]+p[1]<=pin.plainSize){track['p']=p;}
+      }
       if ((track['t'] as String).isEmpty) throw const FormatException('Track title missing');
       nextPins[e.key] = pin;
       nextMeta[e.key] = encoded;

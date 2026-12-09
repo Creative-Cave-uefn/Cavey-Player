@@ -8,7 +8,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'package:path_provider/path_provider.dart';
-import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' show Uint8List;
 import 'core/tags.dart';
 import 'core/lyrics.dart';
@@ -54,7 +53,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
   final _server=TextEditingController(),_identifier=TextEditingController(),_password=TextEditingController(),
       _code=TextEditingController(),_search=TextEditingController();
   bool _remember=true,_busy=false,_closing=false;
-  String? _error,_playlist;
+  String? _error,_playlist,_group;
+  String _section='tracks';
   CaveyVpsApi? _api;
   EncryptedLibrary? _encrypted;
   EncryptedJournal? _journal;
@@ -68,7 +68,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
   VpsAssets? _assets;
   VpsStatistics? _stats;
   Map<String,dynamic>? _savedSession;
-  bool _networkError(Object e)=>e is SocketException||e is TimeoutException||e is http.ClientException;
+  bool _networkError(Object e)=>e is SocketException||e is TimeoutException;
 
   @override
   void initState(){super.initState();unawaited(_restore());}
@@ -259,7 +259,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
     }else if(action=='cache'){
       await _run(()async{await _core!.playback.disk.cache(t.id);if(mounted)setState(()=>_message=_core!.playback.disk.has(t.id)?'Зашифрованный файл в кэше':'Кэш занят или недостаточно места');});
     }else if(action=='hide'){
-      await _op({'op':'hideTrack','id':t.id,'on':true});
+      await _op({'op':'hideTrack','id':t.id,'on':!data.hidden.contains(t.id)});
     }else if(action=='add'){
       final id=await showDialog<String>(context:context,builder:(ctx)=>SimpleDialog(title:const Text('Добавить в плейлист'),
         children:[for(final p in data.playlists.where((p)=>p.by==_identity))
@@ -281,7 +281,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await api?.logout();
     }finally{
       api?.dispose();encrypted?.clear();_api=null;_encrypted=null;_core=null;_journal=null;_base=null;
-      _playlist=null;_identity='';_stats=null;_assets?.clear();_assets=null;_profile=null;
+      _playlist=null;_group=null;_section='tracks';_identity='';_stats=null;_assets?.clear();_assets=null;_profile=null;
       _savedSession=null;_refreshToken=null;_offline=false;
       if(mounted)setState(()=>_message='');
     }
@@ -297,6 +297,22 @@ class _VpsDesktopState extends State<VpsDesktop> {
     for(final c in [_server,_identifier,_password,_code,_search]){c.dispose();}
     super.dispose();
   }
+  Future<void> _playlistMenu(Playlist p,String action)async{
+    if(p.by!=_identity)return;
+    if(action=='rename'){
+      final name=await _ask('Название плейлиста',p.name);
+      if(name!=null&&name.isNotEmpty&&mounted)await _op({'op':'renamePlaylist','id':p.id,'name':name});
+    }else if(action=='public'){
+      final on=_core!.library.data.edits['pl:${p.id}']?['pub']!='1';
+      await _op({'op':'setMeta','meta':{'pl:${p.id}':{'pub':on?'1':''}}});
+    }else if(action=='delete'){
+      final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text('Удалить «${p.name}»?'),
+        content:const Text('Треки останутся в библиотеке.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Удалить'))]));
+      if(yes==true&&mounted){if(_playlist==p.id)setState(()=>_playlist=null);await _op({'op':'deletePlaylist','id':p.id});}
+    }
+  }
+  void _select(String section,{String? playlist,String? group})=>setState((){_section=section;_playlist=playlist;_group=group;});
   Future<void> _showStats()=>_run(()async{
     final stats=_stats!;
     if(!stats.historyReady&&!_offline)await stats.importHistory();
@@ -371,21 +387,42 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final d=core.library.data;
     final query=_search.text.toLowerCase();
     final selected=d.playlists.where((p)=>p.id==_playlist).firstOrNull;
-    final source=_playlist=='likes'?core.library.allTracks.where((t)=>d.likes[t.id]?.contains(_identity)==true):
+    final source=_section=='hidden'?d.tracks.values.where((t)=>d.hidden.contains(t.id)):
+      _section=='cached'?core.library.allTracks.where((t)=>core.playback.disk.has(t.id)):
+      _section=='album'&&_group!=null?core.library.allTracks.where((t)=>t.albumKey==_group):
+      _section=='artist'&&_group!=null?core.library.allTracks.where((t)=>t.artists.any((a)=>a.toLowerCase()==_group)):
+      _playlist=='likes'?core.library.allTracks.where((t)=>d.likes[t.id]?.contains(_identity)==true):
       selected!=null?selected.items.map((id)=>d.tracks[d.resolve(id)]).whereType<Track>():core.library.allTracks;
-    final tracks=source.where((t)=>!d.hidden.contains(t.id)&&'${t.title} ${t.artist} ${t.album}'.toLowerCase().contains(query)).toList();
+    final tracks=source.where((t)=>(_section=='hidden'||!d.hidden.contains(t.id))&&'${t.title} ${t.artist} ${t.album}'.toLowerCase().contains(query)).toList();
     return Row(children:[
       SizedBox(width:220,child:Column(children:[
-        ListTile(title:const Text('Все треки'),selected:_playlist==null,onTap:()=>setState(()=>_playlist=null)),
-        ListTile(title:const Text('Избранное'),selected:_playlist=='likes',onTap:()=>setState(()=>_playlist='likes')),
+        ListTile(title:const Text('Все треки'),selected:_section=='tracks'&&_playlist==null,onTap:()=>_select('tracks')),
+        ListTile(title:const Text('Избранное'),selected:_playlist=='likes',onTap:()=>_select('tracks',playlist:'likes')),
+        ListTile(title:const Text('Альбомы'),selected:_section=='album',onTap:()=>_select('album')),
+        ListTile(title:const Text('Исполнители'),selected:_section=='artist',onTap:()=>_select('artist')),
+        ListTile(title:const Text('Загруженные'),selected:_section=='cached',onTap:()=>_select('cached')),
+        ListTile(title:const Text('Скрытые'),selected:_section=='hidden',onTap:()=>_select('hidden')),
         ListTile(title:const Text('Плейлисты'),trailing:IconButton(onPressed:_busy?null:_newPlaylist,icon:const Icon(Icons.add))),
         Expanded(child:ListView(children:[for(final p in d.playlists.where((p)=>p.by==_identity||d.edits['pl:${p.id}']?['pub']=='1'))
-          ListTile(title:Text(p.name),selected:_playlist==p.id,onTap:()=>setState(()=>_playlist=p.id))]))
+          ListTile(title:Text(p.name),selected:_playlist==p.id,onTap:()=>_select('tracks',playlist:p.id),
+            trailing:p.by==_identity?PopupMenuButton<String>(enabled:!_busy,onSelected:(a)=>_playlistMenu(p,a),itemBuilder:(_)=>[
+              const PopupMenuItem(value:'rename',child:Text('Переименовать')),
+              PopupMenuItem(value:'public',child:Text(d.edits['pl:${p.id}']?['pub']=='1'?'Скрыть из общего списка':'Показать в общем списке')),
+              const PopupMenuItem(value:'delete',child:Text('Удалить'))]):null)]))
       ])),
       const VerticalDivider(width:1),
       Expanded(child:Column(children:[
         Padding(padding:const EdgeInsets.all(10),child:TextField(controller:_search,onChanged:(_)=>setState((){}),
           decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Поиск'))),
+        if((_section=='album'||_section=='artist')&&_group==null)
+          Expanded(child:ListView(children:[
+            if(_section=='album')for(final a in core.library.albums.where((a)=>'${a.title} ${a.artist}'.toLowerCase().contains(query)))
+              ListTile(leading:_art(a.coverTrack),title:Text(a.title),subtitle:Text('${a.artist} · ${a.tracks.length} треков'),onTap:()=>_select('album',group:a.coverTrack.albumKey)),
+            if(_section=='artist')for(final a in core.library.artists.where((a)=>a.name.toLowerCase().contains(query)))
+              ListTile(title:Text(a.name),subtitle:Text('${a.tracks.length} треков'),onTap:()=>_select('artist',group:a.name.toLowerCase())),
+          ]))
+        else ...[
+        if(_group!=null)Align(alignment:Alignment.centerLeft,child:TextButton.icon(onPressed:()=>_select(_section),icon:const Icon(Icons.arrow_back),label:const Text('Назад'))),
         Expanded(child:ListView.builder(itemCount:tracks.length,itemBuilder:(_,i){
           final t=tracks[i];final liked=d.likes[t.id]?.contains(_identity)==true;
           return ListTile(leading:_art(t),title:Text(t.title),subtitle:Text('${t.displayArtist} · ${t.displayAlbum}'),
@@ -397,11 +434,12 @@ class _VpsDesktopState extends State<VpsDesktop> {
                 const PopupMenuItem(value:'add',child:Text('В плейлист')),
                 const PopupMenuItem(value:'edit',child:Text('Изменить метаданные')),
                 const PopupMenuItem(value:'cache',child:Text('Сохранить зашифрованный файл')),
-                const PopupMenuItem(value:'hide',child:Text('Скрыть')),
+                PopupMenuItem(value:'hide',child:Text(d.hidden.contains(t.id)?'Вернуть':'Скрыть')),
                 if(selected?.by==_identity)const PopupMenuItem(value:'remove',child:Text('Убрать из плейлиста')),
               ])
             ]));
         })),
+        ],
       ])),
     ]);
   }
