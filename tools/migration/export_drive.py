@@ -187,7 +187,10 @@ def walk(drive, roots, errors, inventory):
         any_listing = False
         for cred in drive.credentials:
             try:
-                children = list(Drive([cred]).children(fid))
+                single = Drive([cred])
+                if single.meta(fid).get("mimeType") != FOLDER:
+                    raise RuntimeError("Not a readable folder")
+                children = list(single.children(fid))
                 any_listing = True
                 for item in children:
                     item_id = check_id(item["id"])
@@ -245,7 +248,7 @@ def run(args):
     desired = required | {fid for fid, m in inventory.items() if not m.get("mimeType","").startswith("application/vnd.google-apps.")}
     files = {k:v for k,v in files.items() if k in desired}
     checkpoint()
-    for fid in sorted(desired):
+    for index, fid in enumerate(sorted(desired)):
         try:
             f = lib if fid == lib_id else drive.export_file(fid, objects, previous.get(fid))
             meta = f["metadata"]
@@ -256,7 +259,8 @@ def run(args):
         except (OSError, RuntimeError, ValueError) as exc:
             files.pop(fid,None)
             errors[fid] = str(exc)
-        checkpoint()
+        if index % 20 == 0:
+            checkpoint()
     if revision(drive.meta(lib_id)) != revision(lib["metadata"]):
         errors[lib_id] = "library changed during export"
     missing = required - set(files)
