@@ -15,6 +15,8 @@ import 'core/lyrics.dart';
 import 'core/vps/vps_assets.dart';
 import 'core/vps/vps_statistics.dart';
 import 'core/vps/windows_upload_queue.dart';
+import 'core/dl/service.dart';
+import 'core/vps/vps_download_host.dart';
 import 'ui/theme.dart';
 import 'core/models.dart';
 import 'core/player.dart';
@@ -71,6 +73,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
   VpsAssets? _assets;
   VpsStatistics? _stats;
   WindowsUploadQueue? _uploads;
+  DownloadService? _downloads;
+  VpsDownloadHost? _downloadHost;
   Map<String,dynamic>? _savedSession;
   bool _networkError(Object e)=>e is SocketException||e is TimeoutException;
 
@@ -172,6 +176,12 @@ class _VpsDesktopState extends State<VpsDesktop> {
       if(!mounted||_closing){await statistics.close();await core.close();library.clear();client.dispose();return;}
       _api=client;_encrypted=library;_journal=journal;_core=core;_base=base;_identity=identity;
       _profile=profile;_assets=assets;_stats=statistics;_uploads=uploads;_offline=offline;
+      final host=VpsDownloadHost(core.library,uploads,journal,identity,(){
+        if(!mounted||_closing||_core==null||_base==null)return;
+        _core!.update(journal.project(_base!));setState(()=>_message='Загрузчик: файл в защищённой очереди');
+      });
+      _downloadHost=host;
+      _downloads=DownloadService(core.library,Directory('${widget.dir.path}${Platform.pathSeparator}downloader-$profile'),alternateHost:host.call);
       _timer?.cancel();
       _timer=Timer.periodic(const Duration(seconds:12),(_){if(mounted&&!_busy&&!_closing)unawaited(_run(_sync));});
       setState(()=>_message=offline?'Офлайн · сохранённая библиотека':'Подключено');
@@ -276,6 +286,57 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await _op({'op':'removeFromPlaylist','id':_playlist,'track':t.id});
     }
   }
+  Future<void> _stopDownloads()async{
+    final downloads=_downloads;
+    _downloads=null;
+    try{await downloads?.shutdown();await _downloadHost?.drain();await _uploads?.drain();}
+    finally{downloads?.dispose();_downloadHost?.clear();_downloadHost=null;}
+  }
+  Future<void> _showDownloads()async{
+    final downloads=_downloads;
+    if(downloads==null||!mounted)return;
+    final input=TextEditingController();
+    String provider=_core!.library.settings.downloadProvider;
+    const providers={'youtube':'YouTube','deezer':'Deezer','sockseek':'Soulseek','bandcamp':'Bandcamp','full':'Авто'};
+    if(!providers.containsKey(provider))provider='youtube';
+    bool makePlaylist=true;
+    try{
+      await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
+        title:const Text('Cavey Downloader'),
+        content:SizedBox(width:660,height:500,child:Column(children:[
+          const Text('Загрузка выполняется на ПК. Используйте только источники и материалы, на которые у вас есть права. На VPS отправляются зашифрованные файлы.'),
+          const SizedBox(height:8),
+          TextField(controller:input,decoration:const InputDecoration(labelText:'Ссылка или запрос')),
+          Row(children:[
+            DropdownButton<String>(value:provider,items:[for(final e in providers.entries)DropdownMenuItem(value:e.key,child:Text(e.value))],
+              onChanged:(v){if(v!=null)refresh(()=>provider=v);}),
+            const SizedBox(width:12),
+            Expanded(child:CheckboxListTile(value:makePlaylist,title:const Text('Создать плейлист'),
+              onChanged:(v)=>refresh(()=>makePlaylist=v??true))),
+            FilledButton(onPressed:(){
+              final job=downloads.enqueue(input.text,'vps',makePlaylist:makePlaylist,provider:provider);
+              if(job!=null)input.clear();
+            },child:const Text('Добавить')),
+          ]),
+          const Divider(),
+          Expanded(child:ListenableBuilder(listenable:downloads,builder:(_,__)=>ListView.builder(
+            itemCount:downloads.jobs.length,itemBuilder:(_,i){
+              final job=downloads.jobs[i];
+              return ExpansionTile(title:Text(job.title,maxLines:2,overflow:TextOverflow.ellipsis),
+                subtitle:Text('${job.state.name} · ${job.done}/${job.total} · ожидают VPS: ${job.deferred}'),
+                trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+                  if(job.state==JobState.running||job.state==JobState.queued)
+                    IconButton(onPressed:()=>downloads.cancel(job),icon:const Icon(Icons.stop_circle_outlined),tooltip:'Отменить'),
+                  if(job.state==JobState.failed||job.state==JobState.cancelled)
+                    IconButton(onPressed:()=>downloads.restart(job),icon:const Icon(Icons.refresh),tooltip:'Повторить'),
+                ]),
+                children:[for(final line in job.log.reversed.take(12))ListTile(dense:true,title:Text(line,maxLines:3,overflow:TextOverflow.ellipsis))]);
+            }))),
+        ])),
+        actions:[TextButton(onPressed:downloads.clearFinished,child:const Text('Очистить завершённые')),
+          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))])));
+    }finally{input.dispose();}
+  }
   Future<void> _logout()=>_run(()async{
     _timer?.cancel();
     final api=_api,core=_core,encrypted=_encrypted;
@@ -283,6 +344,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
     try{
       api?.onSession=null;
       await _vault.delete('session');
+      await _stopDownloads();
       await _stats?.close();
       await core?.close();
       await api?.logout();
@@ -299,7 +361,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final core=_core,api=_api,encrypted=_encrypted;
     api?.onSession=null;
     unawaited(()async{
-      try{await _stats?.close();await core?.close();}finally{encrypted?.clear();api?.dispose();await widget.lock.close();}
+      try{await _stopDownloads();await _stats?.close();await core?.close();}finally{encrypted?.clear();api?.dispose();await widget.lock.close();}
     }());
     for(final c in [_server,_identifier,_password,_code,_search]){c.dispose();}
     super.dispose();
@@ -361,6 +423,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
     return Scaffold(
       appBar:AppBar(title:const Text('Cavey VPS · Windows preview'),actions:[
         if(core!=null)...[
+          IconButton(onPressed:_busy?null:_showDownloads,tooltip:'Cavey Downloader',icon:const Icon(Icons.download)),
           IconButton(onPressed:_busy?null:_showStats,tooltip:'Статистика',icon:const Icon(Icons.bar_chart)),
           IconButton(onPressed:_busy?null:_showLyrics,tooltip:'Текст песни',icon:const Icon(Icons.lyrics)),
           IconButton(onPressed:_busy?null:_upload,tooltip:'Загрузить с E2EE',icon:const Icon(Icons.upload_file)),

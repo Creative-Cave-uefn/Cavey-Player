@@ -92,12 +92,20 @@ class _TransferSession {
   _TransferSession(this.job);
 }
 
+/// Optional alternate storage transport. IPC validation and provider process
+/// lifecycle remain owned by DownloadService.
+typedef DownloadHost = Future<Object?> Function(DownloadJob job, Map call,
+    Future<File> Function(Object? path,{bool image}) validatedFile, void Function(String) log);
+
 class DownloadService extends ChangeNotifier {
   final LibraryController lib;
   final Directory work;
   final AudioCache? cache;
   final CoverService? covers;
   final void Function(String id)? onAudioReplaced;
+  final DownloadHost? alternateHost;
+  bool _shuttingDown=false;
+  Future<void>? _pumpTask;
 
   /// Задание успешно закончилось и скачало хотя бы один трек (например, докачка альбома)
   void Function(DownloadJob job)? onJobDone;
@@ -119,12 +127,13 @@ class DownloadService extends ChangeNotifier {
   int _queuedCovers = 0;
   static const maxQueuedCovers = 16;
 
-  DownloadService(this.lib, this.work, {this.cache, this.covers, this.onAudioReplaced});
+  DownloadService(this.lib, this.work, {this.cache, this.covers, this.onAudioReplaced,this.alternateHost});
 
   Directory get _toolsDir => Directory('${work.parent.path}${Platform.pathSeparator}tools');
   bool get busy => _running || installing || spotifyBusy;
 
   void _notify() {
+    if(_shuttingDown)return;
     if (_notifyTimer?.isActive ?? false) return;
     _notifyTimer = Timer(const Duration(milliseconds: 200), notifyListeners);
   }
@@ -147,22 +156,23 @@ class DownloadService extends ChangeNotifier {
 
   DownloadJob? enqueue(String input, String sourceId,
       {String? folderId, String path = '', bool quiet = false,
-       void Function(Track)? onTrack, bool makePlaylist = true, String? intoAlbum, String? intoAlbumArtist, String? deviceDir, String deviceFormat = 'original'}) {
+       void Function(Track)? onTrack, bool makePlaylist = true, String? intoAlbum, String? intoAlbumArtist, String? deviceDir, String deviceFormat = 'original',String? provider}) {
     final value = input.trim();
-    if (value.isEmpty) return null;
+    if (value.isEmpty||_shuttingDown) return null;
     final source = lib.data.sources.where((s) => s.id == sourceId).firstOrNull;
     final job = DownloadJob(value, sourceId, source?.name ?? 'Cavey',
       folderId: folderId, path: path, quiet: quiet, onTrack: onTrack,
-      makePlaylist: makePlaylist, intoAlbum: intoAlbum, intoAlbumArtist: intoAlbumArtist, deviceDir: deviceDir, deviceFormat: deviceFormat);
+      makePlaylist: makePlaylist, intoAlbum: intoAlbum, intoAlbumArtist: intoAlbumArtist, deviceDir: deviceDir, deviceFormat: deviceFormat,provider:provider);
     jobs.insert(0, job);
     notifyListeners();
-    unawaited(_pump());
+    _schedulePump();
     return job;
   }
 
   /// [url] — необязательная ссылка на нужную версию трека: её получает загрузчик вместо поиска по исполнителю и названию.
   /// Метаданные трека (исполнитель, название, альбом, год) в любом случае берутся из библиотеки
   DownloadJob? enqueueReplacement(Track track, {String? url, String? provider}) {
+    if(alternateHost!=null||_shuttingDown)return null;
     final link = (url ?? '').trim();
     if (link.isEmpty && (track.artist.trim().isEmpty || track.title.trim().isEmpty)) return null;
     if (jobs.any((j) => j.replaceTrackId == track.id &&
@@ -200,6 +210,7 @@ class DownloadService extends ChangeNotifier {
   /// «Перекачать из своего файла»: заменяет аудио трека файлом с компьютера в том же файле Google Диска.
   /// ID, ссылки, лайки, плейлисты и ручные метаданные сохраняются, как и при замене через загрузчик
   Future<bool> replaceFromFile(Track track, File file) async {
+    if(alternateHost!=null||_shuttingDown)return false;
     if (!_replacingFromFile.add(track.id)) {
       lib.messages.add('«${track.title}» уже заменяется');
       return false;
@@ -323,7 +334,7 @@ class DownloadService extends ChangeNotifier {
           ..failedNames.clear()
           ..touch();
         job.add('Перезапуск: скачиваю только то, чего ещё нет в библиотеке.');
-        unawaited(_pump());
+        _schedulePump();
     }
     notifyListeners();
   }
@@ -375,11 +386,16 @@ class DownloadService extends ChangeNotifier {
       (error is StateError &&
           error.toString().contains('Модуль отключился до завершения задания'));
 
+  void _schedulePump(){
+    if(_shuttingDown||_pumpTask!=null)return;
+    _pumpTask=_pump().whenComplete(()=>_pumpTask=null);
+    unawaited(_pumpTask!);
+  }
   Future<void> _pump() async {
     if (_running) return;
     _running = true;
     try {
-      while (true) {
+      while (!_shuttingDown) {
         final job = jobs.reversed.where((j) => j.state == JobState.queued).firstOrNull;
         if (job == null) break;
         job.state = JobState.running;
@@ -648,6 +664,8 @@ class DownloadService extends ChangeNotifier {
   Future<Object?> _hostCall(DownloadJob? job, Map call, void Function(String) log) async {
     final method = '${call['m'] ?? ''}';
     if (job == null) throw const FormatException('Для этого запроса нужно задание');
+    final host=alternateHost;
+    if(host!=null)return host(job,call,_jobFile,log);
     switch (method) {
       case 'existing':
         // На устройство скачиваем всё, даже если трек уже есть в библиотеке
@@ -938,6 +956,7 @@ class DownloadService extends ChangeNotifier {
         },
       };
       if (job?.replaceTrackId != null) {
+        if(alternateHost!=null)throw StateError('Audio replacement unavailable for this backend');
         final t = lib.data.tracks[job!.replaceTrackId];
         if (t == null) throw StateError('Трек удалён из библиотеки.');
         final email = await lib.accessFor(t.source);
@@ -1088,12 +1107,20 @@ class DownloadService extends ChangeNotifier {
           socket.destroy();
         }
       }
+      if(alternateHost!=null){await Future.wait([replyQueue,...uploadLanes]);}
       await server.close();
       installing = false;
       _notify();
     }
   }
 
+  /// Stop the IPC process and wait for accepted storage callbacks before
+  /// releasing the alternate backend's keys and protected queue.
+  Future<void> shutdown()async{
+    _shuttingDown=true;_notifyTimer?.cancel();
+    for(final job in jobs.toList()){cancel(job);}
+    await _pumpTask;
+  }
   @override
   void dispose() {
     _notifyTimer?.cancel();

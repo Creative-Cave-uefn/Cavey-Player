@@ -16,7 +16,12 @@ class WindowsUploadQueue {
   final String profile,identity;
   final EncryptedLibrary library;
   final _items=<Map<String,dynamic>>[];
-  bool _running=false;
+  Future<void> _tail=Future.value();
+  Future<T> _serial<T>(Future<T> Function() task){final next=_tail.then((_)=>task());
+    _tail=next.then<void>((_){},onError:(Object _,StackTrace __){});return next;}
+  Future<void> drain()=>_tail;
+  List<String> get ids=>[for(final row in _items)(row['pin'] as Map)['id'] as String];
+  bool contains(String id)=>ids.contains(id);
   WindowsUploadQueue(this.dir,this.vault,this.profile,this.identity,this.library);
   int get count=>_items.length;
   String get _name=>'uploads-$profile';
@@ -42,8 +47,8 @@ class WindowsUploadQueue {
     }
   }
   Future<void> _save()=>vault.write(_name,{'items':_items});
-  Future<String> enqueue(File source,Map<String,String> tags)async{
-    if(_running)throw StateError('Upload queue busy');
+  Future<String> enqueue(File source,Map<String,String> tags,{String? dedupeKey})=>_serial(()async{
+    if(dedupeKey!=null){for(final row in _items){if(row['dedupe']==dedupeKey)return (row['pin'] as Map)['id'] as String;}}
     if(_items.length>=100)throw StateError('Upload queue full');
     final n=await source.length();
     final reserved=_items.fold<int>(0,(sum,item)=>sum+((item['pin'] as Map)['size'] as int));
@@ -61,19 +66,16 @@ class WindowsUploadQueue {
         'header':hexBytes(header),'kind':'audio'});
       final now=DateTime.now().toUtc().toIso8601String();
       final meta=base64Encode(await sealBytes(library.root,'$id/meta',Uint8List.fromList(utf8.encode(jsonEncode({
-        'audio':pin.toJson(),'tags':{...tags,'by':identity,'ca':now,'ua':now,'us':'manual'}
+        'audio':pin.toJson(),'tags':{...tags,'by':identity,'ca':now,'ua':now,'us':tags['us']??'manual'}
       })))));
       if(meta.length>87000)throw const FormatException('Metadata too large');
       await tmp.rename(target.path);
-      _items.add({'pin':pin.toJson(),'meta':meta});
+      _items.add({'pin':pin.toJson(),'meta':meta,if(dedupeKey!=null)'dedupe':dedupeKey});
       try{await _save();}catch(_){_items.removeLast();await target.delete();rethrow;}
       return id;
     }finally{if(await tmp.exists())await tmp.delete();}
-  }
-  Future<void> flush()async{
-    if(_running)return;
-    _running=true;
-    try{
+  });
+  Future<void> flush()=>_serial(()async{
       while(_items.isNotEmpty){
         final row=_items.first,pin=ObjectPin.fromJson(_items.first['pin'] as Map);
         final id=pin.id,meta=row['meta'] as String;
@@ -124,6 +126,5 @@ class WindowsUploadQueue {
         try{await _save();}catch(_){_items.insert(0,row);rethrow;}
         await local.delete();
       }
-    }finally{_running=false;}
-  }
+  });
 }

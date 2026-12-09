@@ -134,9 +134,11 @@ class EncryptedLibrary {
       final track = <String,dynamic>{
         's':'vps','t':'','sz':pin.plainSize,'m':pin.sha,'by':'',
       };
-      for (final k in ['t','a','al','aa','y','by','ca','ua','us']) {
+      for (final k in ['t','a','al','aa','y','by','ca','ua','us','path']) {
         if (tags[k] is String) track[k] = tags[k];
       }
+      final duration=int.tryParse(tags['d']?.toString()??'');
+      if(duration!=null&&duration>0)track['d']=duration;
       for(final k in ['n','dn']){final n=int.tryParse(tags[k]?.toString()??'');if(n!=null&&n>0)track[k]=n;}
       if(tags['pic'] is String){
         final p=jsonDecode(tags['pic'] as String);
