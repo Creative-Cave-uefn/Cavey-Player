@@ -7,6 +7,15 @@ on:
 jobs:
   server:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cavey
+          POSTGRES_PASSWORD: cavey_ci
+          POSTGRES_DB: cavey
+        ports: ['5432:5432']
+        options: --health-cmd 'pg_isready -U cavey' --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v5
@@ -16,4 +25,19 @@ jobs:
       - run: go mod tidy && go vet ./... && go test -race ./...
         working-directory: server
       - run: python3 -m unittest discover -s tools/migration -p 'test_*.py'
+      - name: Real PostgreSQL API smoke test
+        env:
+          DATABASE_URL: postgresql://cavey:cavey_ci@127.0.0.1:5432/cavey
+        run: |
+          cd server
+          go build -o /tmp/cavey .
+          export CAVEY_STORAGE="$(mktemp -d)"
+          printf '%s\n' ci-only-long-password | /tmp/cavey user-create owner owner@example.net owner
+          printf '%s\n' ci-only-long-password | /tmp/cavey user-create member member@example.net member
+          /tmp/cavey serve &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          cd ..
+          python3 server/tests/smoke.py
       - run: docker build server

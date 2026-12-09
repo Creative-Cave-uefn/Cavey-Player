@@ -14,6 +14,7 @@ import (
  "fmt"
  "io"
  "log"
+ "net"
  "net/http"
  "os"
  "os/signal"
@@ -107,7 +108,7 @@ func run() error {
  mux.HandleFunc("GET /healthz",func(w http.ResponseWriter,r *http.Request){if s.db.Ping(r.Context())!=nil{problem(w,503,"unavailable");return};reply(w,200,map[string]bool{"ok":true})})
  mux.HandleFunc("POST /v1/auth/login",s.login)
  mux.HandleFunc("POST /v1/auth/refresh",s.refresh)
- mux.HandleFunc("POST /v1/auth/logout",s.protected(s.logout))
+ mux.HandleFunc("POST /v1/auth/logout",s.logout)
  mux.HandleFunc("GET /v1/me",s.protected(func(w http.ResponseWriter,r *http.Request,u user){reply(w,200,u)}))
  mux.HandleFunc("GET /v1/library",s.protected(s.library))
  mux.HandleFunc("POST /v1/library/ops",s.protected(s.operation))
@@ -118,6 +119,7 @@ func run() error {
  mux.HandleFunc("POST /v1/uploads",s.protected(s.beginUpload))
  mux.HandleFunc("HEAD /v1/uploads/{id}",s.protected(s.uploadStatus))
  mux.HandleFunc("PATCH /v1/uploads/{id}",s.protected(s.patchUpload))
+ mux.HandleFunc("DELETE /v1/uploads/{id}",s.protected(s.cancelUpload))
  mux.HandleFunc("POST /v1/uploads/{id}/complete",s.protected(s.finishUpload))
  h:=&http.Server{Addr:env("CAVEY_LISTEN",":8080"),Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("X-Content-Type-Options","nosniff"); w.Header().Set("Cache-Control","private, no-store")
@@ -170,7 +172,7 @@ func(s *server) allowLogin(key string)bool{
 func clientIP(r *http.Request)string {
  x:=strings.Split(r.Header.Get("X-Forwarded-For"),",")
  if len(x)>0&&strings.TrimSpace(x[len(x)-1])!=""{return strings.TrimSpace(x[len(x)-1])}
- return strings.Split(r.RemoteAddr,":")[0]
+ host,_,e:=net.SplitHostPort(r.RemoteAddr);if e==nil{return host};return r.RemoteAddr
 }
 func(s *server) login(w http.ResponseWriter,r *http.Request){
  var body struct{ Identifier string `json:"identifier"`; Password string `json:"password"` }
@@ -213,7 +215,14 @@ func(s *server) protected(h func(http.ResponseWriter,*http.Request,user))http.Ha
  WHERE s.access_hash=$1 AND s.access_until>now() AND s.refresh_until>now() AND NOT u.disabled`,digest(t)).Scan(&u.ID,&u.Username,&u.Email,&u.Role)
  if errors.Is(e,pgx.ErrNoRows){problem(w,401,"invalid_session");return};if e!=nil{fail(w,e);return};h(w,r,u)}
 }
-func(s *server) logout(w http.ResponseWriter,r *http.Request,u user){_,e:=s.db.Exec(r.Context(),"DELETE FROM cavey_sessions WHERE user_id=$1 AND access_hash=$2",u.ID,digest(bearer(r)));if e!=nil{fail(w,e);return};w.WriteHeader(204)}
+func(s *server) logout(w http.ResponseWriter,r *http.Request){
+ var body struct{Refresh string `json:"refreshToken"`};if !readJSON(w,r,&body){return}
+ a,refresh:=bearer(r),body.Refresh
+ if tokenOK(a)||tokenOK(refresh){
+  if _,e:=s.db.Exec(r.Context(),"DELETE FROM cavey_sessions WHERE access_hash=$1 OR refresh_hash=$2",digest(a),digest(refresh));e!=nil{fail(w,e);return}
+ }
+ w.WriteHeader(204)
+}
 func(s *server) library(w http.ResponseWriter,r *http.Request,u user){
  var rev int64;var raw json.RawMessage
  e:=s.db.QueryRow(r.Context(),"SELECT revision,snapshot FROM cavey_library WHERE id=1").Scan(&rev,&raw);if e!=nil{fail(w,e);return}

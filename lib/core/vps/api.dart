@@ -16,10 +16,13 @@ class CaveyVpsException implements Exception {
 class CaveyVpsSession {
   final String accessToken, refreshToken;
   final Map<String, dynamic> user;
-  const CaveyVpsSession(this.accessToken, this.refreshToken, this.user);
+  final DateTime expiresAt;
+  CaveyVpsSession(this.accessToken, this.refreshToken, this.user, {int expiresIn = 900})
+      : expiresAt = DateTime.now().add(Duration(seconds: expiresIn));
   factory CaveyVpsSession.fromJson(Map<String, dynamic> json) =>
       CaveyVpsSession(json['accessToken'] as String,
-          json['refreshToken'] as String, Map<String, dynamic>.from(json['user'] as Map));
+          json['refreshToken'] as String, Map<String, dynamic>.from(json['user'] as Map),
+          expiresIn: (json['expiresIn'] as num?)?.toInt() ?? 900);
 }
 
 class CaveyVpsApi {
@@ -57,7 +60,7 @@ class CaveyVpsApi {
       req.headers['Content-Type'] = 'application/json';
       req.body = jsonEncode(body);
     }
-    final res = await http.Response.fromStream(await _client.send(req))
+    final res = await (() async => http.Response.fromStream(await _client.send(req)))()
         .timeout(const Duration(seconds: 30));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       String code = 'request_failed';
@@ -119,6 +122,16 @@ class CaveyVpsApi {
     }
   }
 
+  /// Fresh bearer for the loopback proxy or native media engine.
+  Future<String> mediaToken() async {
+    final current = _session;
+    if (current == null) throw const CaveyVpsException(401, 'invalid_session');
+    if (current.expiresAt.difference(DateTime.now()) < const Duration(minutes: 1)) {
+      return (await _refresh()).accessToken;
+    }
+    return current.accessToken;
+  }
+
   Future<Map<String, dynamic>> library() => request('GET', '/v1/library');
   Future<Map<String, dynamic>> changes(int after) =>
       request('GET', '/v1/changes', query: {'after': '$after'});
@@ -131,7 +144,8 @@ class CaveyVpsApi {
     _session = null;
     _refreshing = null;
     if (old != null) {
-      await _json('POST', _uri('/v1/auth/logout'), token: old.accessToken);
+      await _json('POST', _uri('/v1/auth/logout'), token: old.accessToken,
+          body: {'refreshToken': old.refreshToken});
     }
   }
   void dispose() {

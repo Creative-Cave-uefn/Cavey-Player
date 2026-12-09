@@ -107,10 +107,22 @@ func(s *server) finishUpload(w http.ResponseWriter,r *http.Request,u user){
   track:=doc{"s":"vps","t":str(meta["t"]),"sz":size,"m":hash,"by":u.identity(),"ca":now,"ua":now,"us":"manual"}
   for _,k:=range []string{"a","al","aa","y"}{if v:=str(meta[k]);v!=""&&len(v)<=2048{track[k]=v}}
   sources:=arr(d["sources"]);found:=false;for _,v:=range sources{if str(asDoc(v)["id"])=="vps"{found=true}}
-  if !found{d["sources"]=append(sources,doc{"id":"vps","name":"Cavey Server","by":u.identity(),"at":now})}
+  if !found{d["sources"]=append(sources,doc{"id":"vps","name":"Cavey Server","by":u.identity(),"at":time.Now().UnixMilli()})}
   obj(d,"tracks")[id]=track
   if _,e=saveLibrary(ctx,tx,rev,d,u.ID,"upload-"+id,doc{"type":"track.created","id":id});e!=nil{fail(w,e);return}
  }
  if _,e=tx.Exec(ctx,"UPDATE cavey_uploads SET completed=true WHERE id=$1",id);e!=nil{fail(w,e);return}
  if e=tx.Commit(ctx);e!=nil{fail(w,e);return};_ = os.Remove(s.stagePath(id));reply(w,201,map[string]string{"id":id,"sha256":hash,"size":fmt.Sprint(size)})
+}
+
+func(s *server) cancelUpload(w http.ResponseWriter,r *http.Request,u user){
+ id:=r.PathValue("id");if !uploadRE.MatchString(id){problem(w,404,"not_found");return}
+ ctx:=r.Context();tx,e:=s.db.Begin(ctx);if e!=nil{fail(w,e);return};defer tx.Rollback(ctx)
+ var done bool;e=tx.QueryRow(ctx,"SELECT completed FROM cavey_uploads WHERE id=$1 AND user_id=$2 FOR UPDATE",id,u.ID).Scan(&done)
+ if errors.Is(e,pgx.ErrNoRows){w.WriteHeader(204);return};if e!=nil{fail(w,e);return};if done{problem(w,409,"already_complete");return}
+ if _,e=tx.Exec(ctx,"DELETE FROM cavey_uploads WHERE id=$1",id);e!=nil{fail(w,e);return}
+ if e=tx.Commit(ctx);e!=nil{fail(w,e);return}
+ // Remove after commit: a failed transaction must leave staging recoverable.
+ if e=os.Remove(s.stagePath(id));e!=nil&&!errors.Is(e,os.ErrNotExist){log.Print("staging cleanup pending")}
+ w.WriteHeader(204)
 }

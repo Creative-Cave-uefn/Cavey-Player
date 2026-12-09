@@ -5,6 +5,7 @@ import (
  "encoding/json"
  "errors"
  "net/http"
+ "strconv"
  "strings"
  "time"
 
@@ -55,7 +56,8 @@ func apply(d,op doc,u user)error{
   if len(a)==0{delete(likes,id)}else{likes[id]=a};op["email"]=who;op["id"]=id
  case "createPlaylist":
   p:=asDoc(op["playlist"]);pid:=str(p["id"]);name:=strings.TrimSpace(str(p["name"]));if !objectRE.MatchString(pid)||name==""||len(name)>512{return bad};if existing,_:=find(pid);existing!=nil{return bad}
-  newP:=doc{"id":pid,"name":name,"by":who,"at":time.Now().UTC().Format(time.RFC3339Nano),"items":[]any{}};d["playlists"]=append(playlists,newP);op["playlist"]=newP
+  items:=[]any{};for _,v:=range arr(p["items"]){t:=validTrack(str(v));if t==""||len(items)>=1000{return bad};if !contains(items,t){items=append(items,t)}}
+  newP:=doc{"id":pid,"name":name,"by":who,"at":time.Now().UnixMilli(),"items":items};d["playlists"]=append(playlists,newP);op["playlist"]=newP
  case "renamePlaylist","deletePlaylist","addToPlaylist","removeFromPlaylist","movePlaylistItem":
   p,idx:=find(id);if p==nil||!allowed(u,str(p["by"])){return errors.New("not_allowed_or_missing")}
   a:=arr(p["items"]);edits:=obj(obj(d,"edits"),"pl:"+id)
@@ -63,7 +65,7 @@ func apply(d,op doc,u user)error{
   case "renamePlaylist": n:=strings.TrimSpace(str(op["name"]));if n==""||len(n)>512{return bad};p["name"]=n
   case "deletePlaylist":d["playlists"]=append(playlists[:idx],playlists[idx+1:]...);delete(obj(d,"edits"),"pl:"+id)
   case "addToPlaylist":
-   list,ok:=op["items"].([]any);if !ok||len(list)>1000{return bad};for _,v:=range list{t:=validTrack(str(v));if t==""{return bad};if !contains(a,t){a=append(a,t);edits["t:"+t]=time.Now().UTC().Format(time.RFC3339Nano)}};p["items"]=a
+   list,ok:=op["items"].([]any);if !ok||len(list)>1000{return bad};for _,v:=range list{t:=validTrack(str(v));if t==""{return bad};if !contains(a,t){a=append(a,t);edits["t:"+t]=strconv.FormatInt(time.Now().UnixMilli(),10)}};p["items"]=a
   case "removeFromPlaylist":t:=resolve(d,str(op["track"]));if t==""{return bad};p["items"]=remove(remove(a,str(op["track"])),t);delete(edits,"t:"+t)
   case "movePlaylistItem":
    t:=resolve(d,str(op["track"]));if t==""||!contains(a,t){return bad};a=remove(a,t);pos:=0

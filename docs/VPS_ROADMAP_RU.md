@@ -7,9 +7,9 @@
 - Импорт исходного snapshot в транзакционную PostgreSQL проекцию, авторизация, ограниченный набор операций с лайками/плейлистами/тегами трека, ревизии и idempotency.
 - Хранение неизменных файлов по хешу, оригинальный ID сохраняется, HTTP Range и HEAD, resumable upload, SHA-256, безопасная staging-публикация.
 - Read-only Drive exporter + offline importer, сохранение legacy raw archive.
-- Dart VPS API transport с логином, обновлением токена и тестами; не подключён к UI.
+- Dart VPS API transport и отдельный экспериментальный entrypoint lib/vps_main.dart с логином, чтением библиотеки и воспроизведением; основной UI не переключён.
 - Референс AES-256-GCM поблочного формата с тестами; не используется сервером или рабочим клиентом.
-- CI для Go, Python и Docker. Успех CI нужно проверить; этот документ не утверждает, что тесты уже прошли.
+- CI для Go, Python, Docker и реальной PostgreSQL API smoke проверки. Успех CI нужно проверить; этот документ не утверждает, что тесты уже прошли.
 
 ## Не завершено — обязательные задачи перед production
 
@@ -19,7 +19,7 @@
 
 ### Сервер
 
-Нормализовать snapshot в таблицы tracks, aliases, playlists/items, likes, metadata, memberships, identities, listening aggregates. Сохранить полный compatibility snapshot для первой интеграции; перейти на миграции схемы по версиям. Полная серверная проверка разрешений, включая private cover/metadata access, роли, user identity aliases. Реализовать merge/unmerge, hide, delete requests/approve/restore, replace audio version, все setMeta keys и user profiles, папки, quotas, dedup/GC, upload cancel/expiry, per-user/rate/disk limits, validation/sandbox. Надёжный outbox, WebSocket с авторизацией и replay, delta sync (сигнал ревизии в пилоте — не delta). Реализовать social, listen ledger migration, Jam authoritative state/clock sync and host transfer. Поддержка логов без чувствительных полей, metrics, health/readiness, offsite backups, disaster recovery. Добавить end-to-end DB integration tests, range and resumable crash tests, concurrency tests and fuzzing. Закрепить актуальные версии зависимостей, lockfiles, образы по digest; audit перед открытием.
+Нормализовать snapshot в таблицы tracks, aliases, playlists/items, likes, metadata, memberships, identities, listening aggregates. Сохранить полный compatibility snapshot для первой интеграции; перейти на миграции схемы по версиям. Полная серверная проверка разрешений, включая private cover/metadata access, роли, user identity aliases. Реализовать merge/unmerge, hide, delete requests/approve/restore, replace audio version, все setMeta keys и user profiles, папки, quotas, dedup/GC, upload expiry/GC, per-user/rate/disk limits, validation/sandbox. Надёжный outbox, WebSocket с авторизацией и replay, delta sync (сигнал ревизии в пилоте — не delta). Реализовать social, listen ledger migration, Jam authoritative state/clock sync and host transfer. Поддержка логов без чувствительных полей, metrics, health/readiness, offsite backups, disaster recovery. Добавить end-to-end DB integration tests, range and resumable crash tests, concurrency tests and fuzzing. Закрепить актуальные версии зависимостей, lockfiles, образы по digest; audit перед открытием.
 
 ### E2EE (отдельный режим защиты от хостинга)
 
