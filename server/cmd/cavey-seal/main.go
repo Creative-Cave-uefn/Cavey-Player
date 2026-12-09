@@ -39,12 +39,12 @@ func run(a []string)error{
  return seal(key,a[2],a[3])
 }
 func seal(key []byte,path,out string)error{
- raw,e:=os.ReadFile(path);if e!=nil{return e};var m manifest
+ raw,e:=readLimited(path,maxArchive);if e!=nil{return e};var m manifest
  if e=json.Unmarshal(raw,&m);e!=nil{return e};if m.Version!=1||!m.Complete||!idRE.MatchString(m.LibraryID){return errors.New("source export incomplete")}
  dir:=filepath.Join(filepath.Dir(path),"objects");seen:=map[string]entry{}
  for _,f:=range m.Files{if !idRE.MatchString(f.ID)||!shaRE.MatchString(f.SHA)||f.Size<=0{return errors.New("invalid source entry")};if _,ok:=seen[f.ID];ok{return errors.New("duplicate ID")};seen[f.ID]=f}
  if _,ok:=seen[m.LibraryID];!ok{return errors.New("missing catalog")}
- catalog,e:=os.ReadFile(filepath.Join(dir,m.LibraryID));if e!=nil{return e}
+ catalog,e:=readLimited(filepath.Join(dir,m.LibraryID),maxIndex);if e!=nil{return e}
  var lib struct{Tracks map[string]json.RawMessage `json:"tracks"`};if e=json.Unmarshal(catalog,&lib);e!=nil||lib.Tracks==nil{return errors.New("invalid catalog")}
  result:=manifest{Version:3,Complete:false,LibraryID:m.LibraryID,Files:[]entry{}}
  for id:=range lib.Tracks{if f,ok:=seen[id];!ok||f.Kind!="audio"{return errors.New("missing indexed track")};result.TrackIDs=append(result.TrackIDs,id)}
@@ -60,7 +60,7 @@ func seal(key []byte,path,out string)error{
   result.Files=append(result.Files,entry{ID:id,SHA:hex.EncodeToString(ch.Sum(nil)),Size:cryptoformat.V2StoredSize(n),Kind:kind,CT:"application/octet-stream",Metadata:map[string]any{"e2ee":true}})
   return nil
  }
- for _,f:=range m.Files{src,e:=os.Open(filepath.Join(dir,f.ID));if e!=nil{return e};kind:=f.Kind;if kind!="audio"&&kind!="image"{kind="aux"};if f.ID==m.LibraryID{kind="aux"}
+ for _,f:=range m.Files{src,e:=regularFile(filepath.Join(dir,f.ID));if e!=nil{return e};kind:=f.Kind;if kind!="audio"&&kind!="image"{kind="aux"};if f.ID==m.LibraryID{kind="aux"}
   e=write(f.ID,kind,f.Size,src,f.SHA);src.Close();if e!=nil{return fmt.Errorf("seal %s: %w",f.ID,e)}
  }
  var id [16]byte;if _,e=rand.Read(id[:]);e!=nil{return e};result.ArchiveID=hex.EncodeToString(id[:]);if _,ok:=seen[result.ArchiveID];ok{return errors.New("archive ID collision")}

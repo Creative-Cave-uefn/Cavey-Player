@@ -5,58 +5,109 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 import 'api.dart';
 import 'e2ee.dart';
+import 'trusted_inventory.dart';
 
 class EncryptedLibrary {
   final CaveyVpsApi api;
-  final Uint8List root;
-  EncryptedLibrary(this.api, this.root);
+  final LibraryJoin join;
+  Uint8List get root => join.root;
+  TrustedInventory? _inventory;
+  final _newPins = <String,ObjectPin>{};
+  final _newMeta = <String,String>{};
+  EncryptedLibrary(this.api, this.join);
 
-  Future<V2Reader> reader(String id) async {
+  Future<V2Reader> _pinnedReader(ObjectPin pin) async {
+    final id = pin.id;
     api.mediaUri(id);
     final info = await api.request('GET', '/v1/media/$id/info');
     if ((info['metadata'] as Map?)?['e2ee'] != true ||
-        info['contentType'] != 'application/octet-stream') {
-      throw const FormatException('Unencrypted media rejected');
+        info['contentType'] != 'application/octet-stream' ||
+        info['size'] != pin.size || info['sha256'] != pin.sha ||
+        info['kind'] != pin.kind) {
+      throw const FormatException('Server object differs from trusted inventory');
     }
-    final n = (info['size'] as num).toInt();
-    final hash = info['sha256'] as String;
-    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) throw const FormatException('Invalid object hash');
-    return V2Reader.open(root, id, n, (a, b) => api.range(id, a, b, n, hash));
+    return V2Reader.open(root, id, pin.size, (a, b) async {
+      final bytes = await api.range(id,a,b,pin.size,pin.sha);
+      if (a == 0 && b == v2HeaderSize) pin.checkHeader(bytes);
+      return bytes;
+    });
   }
+
+  Future<V2Reader> reader(String id) async {
+    final pin = _inventory?.objects[id] ?? _newPins[id];
+    if (pin == null) throw const FormatException('Object absent from authenticated inventory');
+    return _pinnedReader(pin);
+  }
+
   Future<Map<String, dynamic>> snapshot() async {
     final res = await api.library();
     final pub = Map<String, dynamic>.from(res['snapshot'] as Map);
-    final catalog = pub['e2eeCatalogId'];
-    final Map<String, dynamic> data;
-    if (catalog is String && catalog.isNotEmpty) {
-      data = Map<String, dynamic>.from(jsonDecode(utf8.decode(await (await reader(catalog)).all())) as Map);
-    } else {
-      data = {'v':1,'sources':<dynamic>[],'tracks':<String,dynamic>{},'playlists':<dynamic>[],
-        'likes':<String,dynamic>{},'members':<String,dynamic>{},'edits':<String,dynamic>{},'hidden':<dynamic>[]};
+    if (pub['e2eeIndexId'] != join.index.id) {
+      throw const FormatException('Library index differs from trusted join code');
     }
-    final tracks = Map<String, dynamic>.from(data['tracks'] as Map);
-    final stubs = Map<String, dynamic>.from(pub['tracks'] as Map);
-    for (final id in tracks.keys) {
-      if (!stubs.containsKey(id)) throw const FormatException('Catalog track missing from encrypted storage');
+    final inventory = _inventory ?? TrustedInventory.parse(
+        await (await _pinnedReader(join.index)).all(),join.index.id);
+    if (pub['e2eeCatalogId'] != inventory.catalogId ||
+        pub['e2eeArchiveId'] != inventory.archiveId) {
+      throw const FormatException('Catalog/archive substitution rejected');
     }
+    final data = Map<String,dynamic>.from(jsonDecode(utf8.decode(
+        await (await _pinnedReader(inventory.objects[inventory.catalogId]!)).all())) as Map);
+    final tracks = Map<String,dynamic>.from(data['tracks'] as Map);
+    final stubs = Map<String,dynamic>.from(pub['tracks'] as Map);
+    if (tracks.length != inventory.tracks.length ||
+        !tracks.keys.every(inventory.tracks.contains) ||
+        !inventory.tracks.every(stubs.containsKey) ||
+        !_newPins.keys.every(stubs.containsKey)) {
+      throw const FormatException('Missing authenticated tracks');
+    }
+    final nextPins = <String,ObjectPin>{};
+    final nextMeta = <String,String>{};
     for (final e in stubs.entries) {
-      final stub = Map<String, dynamic>.from(e.value as Map);
+      final stub = Map<String,dynamic>.from(e.value as Map);
       if (stub['e2ee'] != true) throw const FormatException('Unexpected plaintext track');
-      if (tracks.containsKey(e.key)) {
+      if (inventory.tracks.contains(e.key)) {
+        final pin = inventory.objects[e.key]!;
         final old = Map<String,dynamic>.from(tracks[e.key] as Map);
-        if (old['sz'] != 0 && old['sz'] != stub['sz']) throw const FormatException('Catalog size mismatch');
-        old['sz'] = stub['sz'];
+        if ((old['sz'] != null && old['sz'] != 0 && old['sz'] != pin.plainSize) ||
+            stub['sz'] != pin.plainSize || stub['m'] != pin.sha) {
+          throw const FormatException('Catalog size/version mismatch');
+        }
+        old['sz'] = pin.plainSize;
         tracks[e.key] = old;
         continue;
       }
-      final ct = base64Decode(stub['e2eeTrack'] as String);
-      final meta = jsonDecode(utf8.decode(await (await V2Reader.bytes(root, '${e.key}/meta', ct)).all(maxBytes: 65536))) as Map;
-      final track = <String,dynamic>{...stub}..remove('e2eeTrack')..remove('e2ee');
-      for (final k in ['t','a','al','aa','y']) {
-        if (meta[k] is String) track[k] = meta[k];
+      if (inventory.objects.containsKey(e.key)) {
+        throw const FormatException('Unexpected indexed object in track list');
       }
+      final encoded = stub['e2eeTrack'] as String;
+      if (encoded.length > 90000) throw const FormatException('Metadata too large');
+      final ct = base64Decode(encoded);
+      final meta = jsonDecode(utf8.decode(await (await V2Reader.bytes(root,
+          '${e.key}/meta',ct)).all(maxBytes:65536))) as Map;
+      final pin = ObjectPin.fromJson(meta['audio'] as Map);
+      if (pin.id != e.key || pin.kind != 'audio' ||
+          stub['sz'] != pin.plainSize || stub['m'] != pin.sha ||
+          (_newPins[e.key] != null && !_newPins[e.key]!.same(pin)) ||
+          (_newMeta[e.key] != null && _newMeta[e.key] != encoded)) {
+        throw const FormatException('New track metadata/version mismatch');
+      }
+      final tags = meta['tags'] as Map;
+      final track = <String,dynamic>{
+        's':'vps','t':'','sz':pin.plainSize,'m':pin.sha,'by':'',
+      };
+      for (final k in ['t','a','al','aa','y','by','ca','ua','us']) {
+        if (tags[k] is String) track[k] = tags[k];
+      }
+      if ((track['t'] as String).isEmpty) throw const FormatException('Track title missing');
+      nextPins[e.key] = pin;
+      nextMeta[e.key] = encoded;
       tracks[e.key] = track;
     }
+    // Publish trusted state only after the entire snapshot validates.
+    _inventory = inventory;
+    _newPins.addAll(nextPins);
+    _newMeta.addAll(nextMeta);
     data['tracks'] = tracks;
     final sources = List<dynamic>.from(data['sources'] as List? ?? []);
     if (tracks.values.any((t) => (t as Map)['s'] == 'vps') &&
@@ -77,7 +128,16 @@ class EncryptedLibrary {
       await sealFile(root, id, file, staged);
       final hash = (await sha256.bind(staged.openRead()).first).toString();
       final size = await staged.length();
-      final meta = await sealBytes(root, '$id/meta', Uint8List.fromList(utf8.encode(jsonEncode(tags))));
+      final header = await staged.openRead(0,v2HeaderSize).fold<List<int>>([], (a,b) => a..addAll(b));
+      final pin = ObjectPin.fromJson({'id':id,'sha256':hash,'size':size,
+        'header':hexBytes(header),'kind':'audio'});
+      final user = api.session?.user;
+      final now = DateTime.now().toUtc().toIso8601String();
+      final privateTags = <String,String>{...tags,
+        'by':(user?['email'] ?? user?['username'] ?? '').toString(),
+        'ca':now,'ua':now,'us':'manual'};
+      final meta = await sealBytes(root, '$id/meta', Uint8List.fromList(
+          utf8.encode(jsonEncode({'audio':pin.toJson(),'tags':privateTags}))));
       await api.request('POST','/v1/uploads',body:{'objectId':id,'size':size,'sha256':hash,
         'kind':'audio','contentType':'application/octet-stream',
         'metadata':{'e2ee':true,'e2eeTrack':base64Encode(meta)}});
@@ -110,6 +170,8 @@ class EncryptedLibrary {
       } finally { await f.close(); }
       await api.request('POST','/v1/uploads/$id/complete');
       began = false;
+      _newPins[id] = pin;
+      _newMeta[id] = base64Encode(meta);
       return id;
     } finally {
       if (began) {
@@ -118,7 +180,7 @@ class EncryptedLibrary {
       await dir.delete(recursive:true);
     }
   }
-  void clear() => root.fillRange(0,root.length,0);
+  void clear() { join.clear(); _inventory = null; _newPins.clear(); _newMeta.clear(); }
 }
 
 /// Loopback-only range server. Plaintext is never stored in a temporary file.

@@ -7,7 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'core/audio_engine.dart';
 import 'core/models.dart';
-import 'core/vps/e2ee.dart';
+import 'core/vps/trusted_inventory.dart';
 import 'core/vps/encrypted_library.dart';
 import 'core/vps/api.dart';
 
@@ -58,10 +58,15 @@ class _VpsPilotState extends State<VpsPilot> {
   }
 
   Future<void> _login() => _run(() async {
-    final api = CaveyVpsApi(Uri.parse(_server.text.trim()));
-    final root = rootFromHex(_key.text);
+    final join = LibraryJoin.parse(_key.text);
     _key.clear();
-    final encrypted = EncryptedLibrary(api, root);
+    late final CaveyVpsApi api;
+    try {
+      api = CaveyVpsApi(Uri.parse(_server.text.trim()));
+    } catch (_) {
+      join.clear(); rethrow;
+    }
+    final encrypted = EncryptedLibrary(api,join);
     try {
       await api.login(_identifier.text.trim(), _password.text);
       _password.clear();
@@ -75,6 +80,7 @@ class _VpsPilotState extends State<VpsPilot> {
       setState(() => _data = data);
     } catch (_) {
       encrypted.clear();
+      try { await api.logout(); } catch (_) {}
       api.dispose();
       rethrow;
     }
@@ -194,7 +200,7 @@ class _VpsPilotState extends State<VpsPilot> {
             constraints: const BoxConstraints(maxWidth: 420),
             child: Padding(padding: const EdgeInsets.all(24), child: Column(
               mainAxisSize: MainAxisSize.min, children: [
-                const Text('E2EE pilot. Ключ остаётся на устройстве. Google-библиотека не изменяется.'),
+                const Text('E2EE pilot. Код подключения остаётся на устройстве. Google-библиотека не изменяется.'),
                 TextField(controller: _server, keyboardType: TextInputType.url,
                     decoration: const InputDecoration(labelText: 'https://cavey.example.net')),
                 TextField(controller: _identifier,
@@ -205,7 +211,7 @@ class _VpsPilotState extends State<VpsPilot> {
                     onSubmitted: (_) {}),
                 TextField(controller: _key, obscureText: true,
                     enableSuggestions: false, autocorrect: false,
-                    decoration: const InputDecoration(labelText: 'Ключ библиотеки (64 hex)'),
+                    decoration: const InputDecoration(labelText: 'Код подключения CAVEYJOIN1'),
                     onSubmitted: (_) => _login()),
                 const SizedBox(height: 16),
                 FilledButton(onPressed: _busy ? null : _login, child: const Text('Войти')),

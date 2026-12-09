@@ -104,11 +104,13 @@ def main():
             new_id="0123456789abcdef0123456789abcdef"
             clear = p/"new"; clear.write_bytes(audio)
             encrypted = p/"new.ct"
-            meta = p/"meta"; meta.write_text(json.dumps({"t":marker}))
+            meta = p/"meta"
             encrypted_meta=p/"meta.ct"
             subprocess.run(["/tmp/cavey-seal","seal-object",str(key),new_id,str(clear),str(encrypted)],check=True)
-            subprocess.run(["/tmp/cavey-seal","seal-object",str(key),new_id+"/meta",str(meta),str(encrypted_meta)],check=True)
             new_ct=encrypted.read_bytes()
+            meta.write_text(json.dumps({"audio":{"id":new_id,"sha256":hashlib.sha256(new_ct).hexdigest(),
+                "size":len(new_ct),"header":new_ct[:36].hex(),"kind":"audio"},"tags":{"t":marker}}))
+            subprocess.run(["/tmp/cavey-seal","seal-object",str(key),new_id+"/meta",str(meta),str(encrypted_meta)],check=True)
             new_meta=base64.b64encode(encrypted_meta.read_bytes()).decode()
             b={"objectId":new_id,"size":len(new_ct),"sha256":hashlib.sha256(new_ct).hexdigest(),
                "kind":"audio","contentType":"application/octet-stream","metadata":{"e2ee":True,"e2eeTrack":new_meta}}
