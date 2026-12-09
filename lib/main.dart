@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
+import 'vps_main.dart' as vps;
 import 'ui/smooth_scroll.dart';
 import 'core/autostart.dart';
 import 'core/log.dart';
@@ -33,6 +34,7 @@ Future<void> _hideToTray(AppServices app) async {
 }
 
 Future<void> main(List<String> args) async {
+  if(Platform.isWindows&&args.contains('--vps')){await vps.main();return;}
   runZonedGuarded(() async {
     CaveBinding.ensureInitialized();
     // Уже запущена другая копия (возможно, спрятанная в трее) — показываем её и выходим

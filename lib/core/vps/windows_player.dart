@@ -11,6 +11,7 @@ import '../models.dart';
 import '../player.dart';
 import '../store.dart';
 import 'e2ee.dart';
+import 'windows_cipher_cache.dart';
 import 'encrypted_library.dart';
 import 'windows_vault.dart';
 
@@ -50,13 +51,14 @@ class WindowsPlayback {
   final EncryptedMediaProxy proxy=EncryptedMediaProxy();
   final _readers=<String,Future<V2Reader>>{};
   bool _closed=false;
-  WindowsPlayback(this.encrypted);
+  final WindowsCipherCache disk;
+  WindowsPlayback(this.encrypted,this.disk);
   Future<V2Reader> _reader(Track t){
     if(_closed)throw StateError('Playback closed');
     final key='${t.id}:${t.modified}';
     final existing=_readers.remove(key);
     if(existing!=null){_readers[key]=existing;return existing;}
-    final future=encrypted.reader(t.id).then((r){
+    final future=(()async=>await disk.open(t.id)??await encrypted.reader(t.id))().then((r){
       if(r.plainSize!=t.size)throw const FormatException('Track size mismatch');
       r.cacheCiphertext=true;
       return r;
@@ -77,6 +79,7 @@ class WindowsPlayback {
     _closed=true;
     await proxy.close();
     _readers.clear();
+    await disk.close();
   }
 }
 
@@ -96,9 +99,12 @@ class WindowsPlayerCore {
     final lib=_ProjectionLibrary(store,settings,accounts,drive,vault,profile);
     lib.installExternalProjection(projection);
     final cache=_NoPlainCache(dir,drive,lib,settings);
-    final playback=WindowsPlayback(encrypted);
+    final disk=WindowsCipherCache(Directory('${dir.path}${Platform.pathSeparator}cache-$profile'),encrypted,
+        settings.cacheLimitMb.clamp(0,32768).toInt()*1024*1024);
+    final playback=WindowsPlayback(encrypted,disk);
     final player=PlayerController(lib,accounts,settings,cache,
-        remoteMedia:playback.media,remotePrefetch:playback.prefetch);
+        remoteMedia:playback.media,remotePrefetch:playback.prefetch,
+        remoteCacheNext:(t)=>disk.cache(t.id));
     player.restoreSession();
     return WindowsPlayerCore._(lib,player,cache,accounts,playback);
   }

@@ -33,8 +33,10 @@ class EncryptedLibrary {
     });
   }
 
+  ObjectPin? pinFor(String id)=>_inventory?.objects[id]??_newPins[id];
+
   Future<V2Reader> reader(String id) async {
-    final pin = _inventory?.objects[id] ?? _newPins[id];
+    final pin = pinFor(id);
     if (pin == null) throw const FormatException('Object absent from authenticated inventory');
     return _pinnedReader(pin);
   }

@@ -167,6 +167,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
     if(action=='edit'){
       final name=await _ask('Название трека',t.title);
       if(name!=null&&name.isNotEmpty&&mounted)await _op({'op':'editTrack','id':t.id,'fields':{'t':name}});
+    }else if(action=='cache'){
+      await _run(()async{await _core!.playback.disk.cache(t.id);if(mounted)setState(()=>_message=_core!.playback.disk.has(t.id)?'Зашифрованный файл в кэше':'Кэш занят или недостаточно места');});
     }else if(action=='hide'){
       await _op({'op':'hideTrack','id':t.id,'on':true});
     }else if(action=='add'){
@@ -266,6 +268,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
               PopupMenuButton<String>(enabled:!_busy,onSelected:(a)=>_trackMenu(t,a),itemBuilder:(_)=>[
                 const PopupMenuItem(value:'add',child:Text('В плейлист')),
                 const PopupMenuItem(value:'edit',child:Text('Изменить название')),
+                const PopupMenuItem(value:'cache',child:Text('Сохранить зашифрованный файл')),
                 const PopupMenuItem(value:'hide',child:Text('Скрыть')),
                 if(selected?.by==_identity)const PopupMenuItem(value:'remove',child:Text('Убрать из плейлиста')),
               ])

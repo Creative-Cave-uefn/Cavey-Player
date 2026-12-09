@@ -86,7 +86,7 @@ class EncryptedJournal {
         final j=raw as Map;
         final id=j['id'],seq=j['seq'],prev=j['previous'],hash=j['hash'],ct=j['ciphertext'];
         if(id is! String||!_opRE.hasMatch(id)||(_seen.containsKey(id)||newSeen.containsKey(id))||
-            seq!=cursor+1||prev!=chain||hash is! String||!chainRE.hasMatch(hash)||
+            seq!=cursor+1||prev!=chain||hash is! String||!_hashRE.hasMatch(hash)||
             ct is! String||ct.length>90000||cursor>=head){
           throw const FormatException('Journal sequence mismatch');
         }

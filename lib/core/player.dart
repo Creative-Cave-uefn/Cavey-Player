@@ -169,8 +169,9 @@ class PlayerController extends ChangeNotifier {
   // Explicit alternate transport. Never fall back to Google when it is set.
   final Future<EngineMedia> Function(Track)? remoteMedia;
   final Future<void> Function(Track)? remotePrefetch;
+  final Future<void> Function(Track)? remoteCacheNext;
   PlayerController(this.lib, this.accounts, this.settings, this.cache,
-      {this.remoteMedia,this.remotePrefetch}) {
+      {this.remoteMedia,this.remotePrefetch,this.remoteCacheNext}) {
     position.addListener(_anchorClock);
     _bind(_p);
     unawaited(_p.setVolume(_scaled(settings.volume)));
@@ -598,8 +599,10 @@ class PlayerController extends ChangeNotifier {
     }
     _prepareMix();
     if (nextId == null || cache.has(nextId)) return;
-    cache.enqueue(nextId);
     final t = lib.data.tracks[nextId];
+    final remote=remoteCacheNext;
+    if(remote!=null){if(t!=null)unawaited(remote(t).catchError((Object _){}));}
+    else{cache.enqueue(nextId);}
     if (t != null) warmUp(t);
   }
 
