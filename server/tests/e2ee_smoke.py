@@ -50,6 +50,23 @@ def main():
         sealed = p/"sealed"
         subprocess.run(["/tmp/cavey-seal","keygen",str(key)],check=True)
         subprocess.run(["/tmp/cavey-seal","seal-export",str(key),str(source_manifest),str(sealed)],check=True)
+        subprocess.run(["/tmp/cavey-seal","verify-export",str(key),str(sealed/"manifest.json")],check=True)
+        recovered=p/"recovered"
+        subprocess.run(["/tmp/cavey-seal","unseal-export",str(key),str(sealed/"manifest.json"),str(recovered)],check=True)
+        assert (recovered/"manifest.json").read_bytes()==source_manifest.read_bytes()
+        for f in files:
+            assert (recovered/"objects"/f["id"]).read_bytes()==(src/"objects"/f["id"]).read_bytes()
+        code=p/"join"
+        subprocess.run(["/tmp/cavey-seal","join-code",str(key),str(sealed/"manifest.json"),str(code)],check=True)
+        assert code.read_text().startswith("CAVEYJOIN1:")
+        wrong=p/"wrong"
+        subprocess.run(["/tmp/cavey-seal","keygen",str(wrong)],check=True)
+        assert subprocess.run(["/tmp/cavey-seal","verify-export",str(wrong),str(sealed/"manifest.json")],capture_output=True).returncode!=0
+        bad=sealed/"objects"/"old-track"
+        original_ct=bad.read_bytes()
+        tampered=bytearray(original_ct);tampered[40]^=1;bad.write_bytes(tampered)
+        assert subprocess.run(["/tmp/cavey-seal","verify-export",str(key),str(sealed/"manifest.json")],capture_output=True).returncode!=0
+        bad.write_bytes(original_ct)
         public_manifest = (sealed/"manifest.json").read_text()
         assert marker not in public_manifest and "inventory" not in public_manifest
         assert hashlib.sha256(audio).hexdigest() not in public_manifest
@@ -69,6 +86,7 @@ def main():
             data = j("GET","/v1/library",token=t)["snapshot"]
             assert marker not in json.dumps(data)
             assert data["e2eeCatalogId"] == "catalog"
+            assert data["e2eeIndexId"] == json.loads(public_manifest)["indexId"]
             assert data["tracks"]["old-track"]["sz"] == len(audio)
             ct = (sealed/"objects"/"old-track").read_bytes()
             assert ct[:8] == b"CAVEY02!" and ct != audio

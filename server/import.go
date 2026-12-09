@@ -27,10 +27,11 @@ type legacyManifest struct {
  Files []legacyFile `json:"files"`
  TrackIDs []string `json:"trackIds,omitempty"`
  ArchiveID string `json:"archiveId,omitempty"`
+ IndexID string `json:"indexId,omitempty"`
 }
 func(s *server) importLegacy(ctx context.Context,path string)error{
  raw,e:=os.ReadFile(path);if e!=nil{return e};var m legacyManifest;if e=json.Unmarshal(raw,&m);e!=nil{return e}
- if !m.Complete||!objectRE.MatchString(m.LibraryID)||(s.strictE2EE&&m.Version!=2)||(!s.strictE2EE&&m.Version!=1){return errors.New("incomplete export or security mode mismatch")}
+ if !m.Complete||!objectRE.MatchString(m.LibraryID)||(s.strictE2EE&&m.Version!=3)||(!s.strictE2EE&&m.Version!=1){return errors.New("incomplete export or security mode mismatch")}
  root:=filepath.Dir(path);seen:=map[string]legacyFile{};var snapshot doc
  for _,f:=range m.Files{
   if !objectRE.MatchString(f.ID)||!hexRE.MatchString(f.SHA)||f.Size<1{return fmt.Errorf("invalid manifest entry %s",f.ID)}
@@ -43,9 +44,9 @@ func(s *server) importLegacy(ctx context.Context,path string)error{
   }else if f.ID==m.LibraryID{data,e:=os.ReadFile(p);if e!=nil{return e};if e=json.Unmarshal(data,&snapshot);e!=nil{return e}}
  }
  if s.strictE2EE{
-  if seen[m.LibraryID].Kind!="aux"||seen[m.ArchiveID].Kind!="aux"||m.LibraryID==m.ArchiveID{return errors.New("encrypted catalog/archive missing")}
+  if seen[m.LibraryID].Kind!="aux"||seen[m.ArchiveID].Kind!="aux"||seen[m.IndexID].Kind!="aux"||m.LibraryID==m.ArchiveID||m.LibraryID==m.IndexID||m.ArchiveID==m.IndexID{return errors.New("encrypted catalog/archive/index missing")}
   tracks:=doc{};for _,id:=range m.TrackIDs{f,ok:=seen[id];if !ok||f.Kind!="audio"||tracks[id]!=nil{return errors.New("invalid encrypted track list")};h,e:=readV2Header(filepath.Join(root,"objects",id),f.Size);if e!=nil{return e};tracks[id]=doc{"s":"vps","t":"","sz":h.PlainSize,"m":f.SHA,"e2ee":true}}
-  snapshot=doc{"v":1,"sources":[]any{},"tracks":tracks,"playlists":[]any{},"likes":doc{},"members":doc{},"edits":doc{},"hidden":[]any{},"e2eeCatalogId":m.LibraryID,"e2eeArchiveId":m.ArchiveID}
+  snapshot=doc{"v":1,"sources":[]any{},"tracks":tracks,"playlists":[]any{},"likes":doc{},"members":doc{},"edits":doc{},"hidden":[]any{},"e2eeCatalogId":m.LibraryID,"e2eeArchiveId":m.ArchiveID,"e2eeIndexId":m.IndexID}
   raw,e=json.Marshal(m);if e!=nil{return e}
  }
  if snapshot==nil||asDoc(snapshot["tracks"])==nil{return errors.New("library snapshot missing")}
