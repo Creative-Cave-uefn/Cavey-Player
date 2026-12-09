@@ -123,7 +123,28 @@ def main():
             assert d==new_ct and marker.encode() not in d
             assert subprocess.run(["/tmp/cavey","user-create","other","-","member"],input=b"ci-only-long-password\n",
                  env={**os.environ,"CAVEY_E2EE_REQUIRED":"false"},capture_output=True).returncode!=0
-            print("Encrypted migration and storage smoke passed")
+            zero="0"*64
+            assert j("GET","/v1/e2ee/journal?after=0",token=t)=={"head":0,"hash":zero,"entries":[]}
+            call("GET","/v1/e2ee/journal?after=0",status=401)
+            opid="a"*32
+            opclear=p/"operation";opclear.write_text(json.dumps({"v":1,"seq":1,"previous":zero,
+                "op":{"op":"like","oid":opid,"id":"old-track","email":"owner@example.net","on":True}}))
+            # The server cannot decrypt even a structurally valid envelope.
+            # Seal via a valid local ID for structural tests (Dart tests verify domain binding).
+            opsealed=p/"operation.ct"
+            subprocess.run(["/tmp/cavey-seal","seal-object",str(key),opid,str(opclear),str(opsealed)],check=True)
+            blob=base64.b64encode(opsealed.read_bytes()).decode()
+            op={"id":opid,"base":0,"previous":zero,"ciphertext":blob}
+            committed=j("POST","/v1/e2ee/journal",op,token=t,status=201)
+            assert committed["seq"]==1 and committed["hash"]==hashlib.sha256(opsealed.read_bytes()).hexdigest()
+            assert j("POST","/v1/e2ee/journal",op,token=t)==committed
+            call("POST","/v1/e2ee/journal",{**op,"id":"b"*32},token=t,status=409)
+            call("POST","/v1/e2ee/journal",{**op,"base":1},token=t,status=409)
+            call("POST","/v1/e2ee/journal",{**op,"id":"b"*32,"base":1,"previous":committed["hash"],"ciphertext":"plaintext"},token=t,status=400)
+            assert j("GET","/v1/e2ee/journal?after=0",token=t)["entries"]==[committed]
+            assert j("GET","/v1/e2ee/journal?after=1",token=t)["entries"]==[]
+            call("GET","/v1/e2ee/journal?after=2",token=t,status=409)
+            print("Encrypted migration, storage and journal smoke passed")
         finally:
             proc.terminate(); proc.wait(timeout=20)
 

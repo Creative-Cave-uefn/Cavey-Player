@@ -34,3 +34,5 @@ TLS шифрует транспорт, а не содержимое от VPS. Ф
 Сравнить оригинал и downloaded SHA-256, exact byte Range (200/206/416, suffix and HEAD), token refresh/revocation, resume после убийства процесса, одновременные изменения Desktop/Android, приватность каждой записи/обложки, 400 дней и lifetime counters, Jam/AutoMix/lyrics/Wave, offline recovery, all legacy aliases, backup restoration. Не включать VPS mode в публичном релизе до выполнения критериев. Собственная авторизация не требует Google API, но прежние музыкальные провайдеры остаются внешними источниками по выбору пользователя.
 
 Обновление v3: исходный перенос теперь включает аутентифицированный индекс immutable объектов, независимый код подключения и проверяемое восстановление исходного архива. Подмена базового каталога/версии объекта отклоняется клиентом. Полный журнал изменений и восстановление новых VPS-записей остаются открытыми.
+
+Windows preview update: DPAPI, journal CAS и checkpoint, PlayerController transport, ciphertext cache, isolated UI реализованы в коде. Полный Shell, device key distribution, social/Jam, analyzer/AutoMix и Android остаются открытыми. См. VPS_WINDOWS_RU.md.

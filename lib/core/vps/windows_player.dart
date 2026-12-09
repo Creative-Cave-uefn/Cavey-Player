@@ -68,7 +68,11 @@ class WindowsPlayback {
     while(_readers.length>6){_readers.remove(_readers.keys.first);}
     return future;
   }
-  Future<EngineMedia> media(Track t)async=>EngineMedia((await proxy.register(await _reader(t))).toString());
+  Future<EngineMedia> media(Track t)async{
+    final r=await disk.open(t.id)??await _reader(t);
+    r.cacheCiphertext=true;
+    return EngineMedia((await proxy.register(r)).toString());
+  }
   Future<void> prefetch(Track t)async{
     final r=await _reader(t);
     // Warm both ends for container metadata and first decode. No plaintext disk.

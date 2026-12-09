@@ -93,3 +93,5 @@ flutter run -d windows -t lib/vps_main.dart
 flutter run -d <device-id> -t lib/vps_main.dart
 ```
 Введите HTTPS origin, email или username, пароль и код CAVEYJOIN1. Pilot требует encrypted-only API, расшифровывает каталог и диапазоны через loopback proxy, поддерживает тестовую загрузку. Сессии и ключ только в памяти; основной UI и production E2EE не завершены. Не сохраняет и не изменяет Google AppStore. См. VPS_E2EE_RU.md.
+
+Для нового Windows preview и сохранения сессии см. VPS_WINDOWS_RU.md.

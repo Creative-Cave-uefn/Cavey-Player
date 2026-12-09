@@ -190,21 +190,22 @@ class EncryptedLibrary {
 class EncryptedMediaProxy {
   final _secret = hexBytes(randomBytes(24));
   HttpServer? _server;
+  Future<HttpServer>? _starting;
   final _entries = <String,V2Reader>{};
   var _active = 0;
   bool _closed = false;
   Future<Uri> register(V2Reader reader) async {
     if (_closed) throw StateError('Proxy closed');
-    if (_server == null) {
-      final s = await HttpServer.bind(InternetAddress.loopbackIPv4,0);
-      if (_closed) { await s.close(force:true); throw StateError('Proxy closed'); }
-      _server = s;
-      s.listen((r) => unawaited(_handle(r)));
-    }
+    final s=await (_starting??=()async{
+      final s=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+      if(_closed){await s.close(force:true);throw StateError('Proxy closed');}
+      _server=s;s.listen((r)=>unawaited(_handle(r)));return s;
+    }());
+    if(_closed)throw StateError('Proxy closed');
     final id = hexBytes(randomBytes(16));
     _entries[id] = reader;
     while (_entries.length > 8) { _entries.remove(_entries.keys.first); }
-    return Uri.parse('http://127.0.0.1:${_server!.port}/$_secret/$id');
+    return Uri.parse('http://127.0.0.1:${s.port}/$_secret/$id');
   }
   Future<void> _handle(HttpRequest r) async {
     final out = r.response;

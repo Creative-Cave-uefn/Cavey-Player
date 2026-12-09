@@ -14,6 +14,7 @@ class WindowsCipherCache {
   final int limit;
   final _active=<String,Future<void>>{};
   bool _closed=false;
+  final _inUse=<String>{};
   WindowsCipherCache(this.dir,this.library,this.limit);
   File _file(ObjectPin p)=>File('${dir.path}${Platform.pathSeparator}${p.sha}.ct');
   bool has(String id){
@@ -40,6 +41,7 @@ class WindowsCipherCache {
       // Authenticate the first record before treating the file as usable.
       await r.read(0,min(r.plainSize,v2ChunkSize)).drain<void>();
       await f.setLastModified(DateTime.now());
+      _inUse.add(p.sha);
       return r;
     }catch(_){
       if(await f.exists())await f.delete();
@@ -72,6 +74,7 @@ class WindowsCipherCache {
     files.sort((a,b)=>a.lastModifiedSync().compareTo(b.lastModifiedSync()));
     for(final f in files){
       if(used+p.size<=limit)break;
+      if(_inUse.contains(f.uri.pathSegments.last.split('.').first))continue;
       try{final n=await f.length();await f.delete();used-=n;}catch(_){}
     }
     if(used+p.size>limit)return;
@@ -98,6 +101,7 @@ class WindowsCipherCache {
   }
   Future<void> close()async{
     _closed=true;
+    _inUse.clear();
     await Future.wait(_active.values.map((f)=>f.catchError((Object _){})));
   }
 }
