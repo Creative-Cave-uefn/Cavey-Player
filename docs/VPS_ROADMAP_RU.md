@@ -38,3 +38,5 @@ TLS шифрует транспорт, а не содержимое от VPS. Ф
 Windows preview update: DPAPI, journal CAS и checkpoint, PlayerController transport, ciphertext cache, isolated UI реализованы в коде. Полный Shell, device key distribution, social/Jam, analyzer/AutoMix и Android остаются открытыми. См. VPS_WINDOWS_RU.md.
 
 Windows update: offline catalog/journal checkpoint, stats import + encrypted deltas, local artwork/lyrics, bulk persistent ciphertext upload queue and extended library views added. AutoDJ deferred by request. Full Shell, Downloader, Jam, device keys, production and real-device acceptance still open.
+
+Windows update: alternate Downloader IPC, durable encrypted staging and metadata/playlist bridge; host-authoritative encrypted Jam and opt-in presence/nickname. Existing Shell, separate artwork uploads, device security, production backup and real provider/dual-PC tests remain open. AutoDJ unchanged.

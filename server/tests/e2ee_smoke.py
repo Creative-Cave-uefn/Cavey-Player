@@ -144,7 +144,33 @@ def main():
             assert j("GET","/v1/e2ee/journal?after=0",token=t)["entries"]==[committed]
             assert j("GET","/v1/e2ee/journal?after=1",token=t)["entries"]==[]
             call("GET","/v1/e2ee/journal?after=2",token=t,status=409)
-            print("Encrypted migration, storage and journal smoke passed")
+            subprocess.run(["/tmp/cavey","user-create","guest","-","member"],input=b"ci-only-long-password\n",check=True)
+            guest=j("POST","/v1/auth/login",{"identifier":"guest","password":"ci-only-long-password"})["accessToken"]
+            call("GET","/v1/e2ee/presence",status=401)
+            call("PUT","/v1/e2ee/presence",{"ciphertext":"plaintext"},token=t,status=400)
+            j("PUT","/v1/e2ee/presence",{"ciphertext":new_meta},token=t)
+            call("PUT","/v1/e2ee/presence",{"ciphertext":new_meta},token=t,status=429)
+            peers=j("GET","/v1/e2ee/presence",token=guest)["entries"]
+            assert len(peers)==1 and peers[0]["ciphertext"]==new_meta and marker not in json.dumps(peers)
+            room="c"*32
+            path="/v1/e2ee/jam/"+room
+            call("POST",path,{"base":0,"ciphertext":"plaintext"},token=t,status=400)
+            created=j("POST",path,{"base":0,"ciphertext":new_meta},token=t,status=201)
+            assert created["seq"]==1 and created["ciphertext"]==new_meta
+            assert j("POST",path,{"base":0,"ciphertext":new_meta},token=t)["seq"]==1
+            call("POST","/v1/e2ee/jam/"+"d"*32,{"base":0,"ciphertext":new_meta},token=t,status=409)
+            call("GET",path,status=401)
+            assert j("GET",path,token=guest)["seq"]==1
+            call("PUT",path,{"base":1,"ciphertext":blob},token=guest,status=403)
+            call("DELETE",path,token=guest,status=404)
+            time.sleep(.6)
+            updated=j("PUT",path,{"base":1,"ciphertext":blob},token=t)
+            assert updated["seq"]==2 and updated["ciphertext"]==blob
+            assert j("PUT",path,{"base":1,"ciphertext":blob},token=t)["seq"]==2
+            call("PUT",path,{"base":1,"ciphertext":new_meta},token=t,status=409)
+            call("DELETE",path,token=t,status=204)
+            call("GET",path,token=guest,status=404)
+            print("Encrypted migration, storage, journal, presence and Jam smoke passed")
         finally:
             proc.terminate(); proc.wait(timeout=20)
 

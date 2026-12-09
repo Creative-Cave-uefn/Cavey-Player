@@ -79,7 +79,12 @@ void main(){
    await file.writeAsBytes(source);
    var queue=WindowsUploadQueue(staging,vault,'profile','user',lib);
    await queue.start();
-   final id=await queue.enqueue(file,{'t':'Private Title'});
+   final digest=sha256.convert(source).toString();
+   final first=queue.enqueue(file,{'t':'Private Title'},dedupeKey:digest);
+   final second=queue.enqueue(file,{'t':'Private Title'},dedupeKey:digest);
+   final id=await first;
+   expect(await second,id);
+   expect(queue.count,1);
    await file.delete(); // the source is no longer needed
    await expectLater(queue.flush(),throwsA(isA<SocketException>()));
    expect(queue.count,1);

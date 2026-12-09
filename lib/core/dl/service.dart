@@ -388,7 +388,9 @@ class DownloadService extends ChangeNotifier {
 
   void _schedulePump(){
     if(_shuttingDown||_pumpTask!=null)return;
-    _pumpTask=_pump().whenComplete(()=>_pumpTask=null);
+    _pumpTask=_pump().whenComplete((){_pumpTask=null;
+      if(!_shuttingDown&&jobs.any((j)=>j.state==JobState.queued))_schedulePump();
+    });
     unawaited(_pumpTask!);
   }
   Future<void> _pump() async {
@@ -448,7 +450,7 @@ class DownloadService extends ChangeNotifier {
           if (job.state == JobState.done && job.done > 0 && job.deviceDir != null) {
             lib.messages.add('Скачано на устройство: ${job.done}');
           } else if (job.state == JobState.done && job.done > 0 && !job.quiet && job.replaceTrackId == null) {
-            final added = job.done - job.deferred;
+            final added = (job.done - job.deferred).clamp(0,job.done);
             if (added > 0) lib.onEvent?.call({'k': 'upload', 'n': added, 'folder': job.folderName});
             lib.messages.add(job.deferred == 0
                 ? 'Скачано и добавлено в библиотеку: ${job.done}'

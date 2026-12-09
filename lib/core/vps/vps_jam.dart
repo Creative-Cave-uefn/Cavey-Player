@@ -78,15 +78,14 @@ class VpsJam extends ChangeNotifier {
   }
   Future<void> _tick()async{
     try{
-      if(host){await _publish();}else{await _receive();}
-      if(error!=null){error=null;notifyListeners();}
+      if(host){await _publish();if(error!=null){error=null;notifyListeners();}}else{await _receive();}
     }on CaveyVpsException catch(e){
-      if(e.status==404||e.status==403||e.status==401){
-        if(following)await player.pause();
+      if(e.status==404||e.status==403||e.status==401||e.status==409){
+        if(following){try{await player.pause();}catch(_){}}
         _reset();error='Комната завершена или доступ отозван';notifyListeners();
       }else{error='Jam: ${e.code}';notifyListeners();}
     }on FormatException{
-      if(following)await player.pause();
+      if(following){try{await player.pause();}catch(_){}}
       _reset();error='Jam: нарушение целостности';notifyListeners();
     }catch(_){
       error='Jam: соединение потеряно';
@@ -135,7 +134,7 @@ class VpsJam extends ChangeNotifier {
     }
     if(hostName!=null&&hostName!=name)throw const FormatException('Jam host changed');
     _seq=seq;_lastCipher=ct;hostName=name;
-    if(q.isEmpty){await player.pause();notifyListeners();return;}
+    if(q.isEmpty){await player.pause();error=null;notifyListeners();return;}
     final ids=List<String>.from(q),track=ids[i];
     if(!player.lib.data.tracks.containsKey(track)){
       await player.pause();error='Трек ещё не синхронизирован';notifyListeners();return;
@@ -152,7 +151,7 @@ class VpsJam extends ChangeNotifier {
       if(p&&!player.playing)await player.play();
       if(!p&&player.playing)await player.pause();
     }
-    notifyListeners();
+    error=null;notifyListeners();
   }
   void _reset(){
     _timer?.cancel();_timer=null;
@@ -164,7 +163,7 @@ class VpsJam extends ChangeNotifier {
     final invite=_invite;
     try{
       if(invite!=null&&host){try{await api.request('DELETE','/v1/e2ee/jam/${invite.room}');}catch(_){}}
-      if(following)await player.pause();
+      if(following){try{await player.pause();}catch(_){}}
     }finally{_reset();error=null;notifyListeners();}
   }
   Future<void> close()async{

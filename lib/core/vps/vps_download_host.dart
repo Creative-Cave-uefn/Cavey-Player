@@ -44,13 +44,13 @@ class VpsDownloadHost {
         if(title.isEmpty||artist.isEmpty)return null;
         final t=library.existing(_text(call['artist']),_text(call['title']),
           album:_text(call['album']),duration:(call['duration'] as num?)?.toDouble());
-        if(t!=null)return {'id':t.id,'artist':t.artist,'title':t.title};
+        if(t!=null){if(_metadata.containsKey(t.id)&&t.by==identity)mine.add(t.id);
+          return {'id':t.id,'artist':t.artist,'title':t.title};}
         // Pending tracks already staged during this downloader job.
         for(final e in _metadata.entries){
-          if(!queue.contains(e.key))continue;
+          if(!queue.contains(e.key)&&!library.data.tracks.containsKey(e.key))continue;
           if(_match(e.value['t']??'')==title&&_match(e.value['a']??'')==artist&&
             (_text(call['album']).isEmpty||_match(e.value['al']??'')==_match(_text(call['album'])))){
-            mine.add(e.key);
             return {'id':e.key,'artist':e.value['a'],'title':e.value['t']};
           }
         }
@@ -74,8 +74,8 @@ class VpsDownloadHost {
         };
         final digest=(await sha256.bind(source.openRead()).first).toString();
         final id=await queue.enqueue(source,fields,dedupeKey:digest);
-        mine.add(id);_metadata[id]=fields;
-        job.deferred++;
+        if(mine.add(id))job.deferred++;
+        _metadata[id]=fields;
         log('Cavey VPS: аудио зашифровано и поставлено в постоянную очередь.');
         onChanged();
         return id;
@@ -109,7 +109,7 @@ class VpsDownloadHost {
         final ids=<String>{};
         for(final raw in (call['ids'] as List? ?? const [])){
           final id=_text(raw);
-          if(mine.contains(id)||library.data.tracks.containsKey(id))ids.add(id);
+          if(mine.contains(id)||queue.contains(id)||library.data.tracks.containsKey(id))ids.add(id);
         }
         if(ids.isEmpty)return {'id':'','created':false,'added':0};
         final existing=library.data.playlists.where((p)=>p.by==identity&&_match(p.name)==_match(name)).firstOrNull;
