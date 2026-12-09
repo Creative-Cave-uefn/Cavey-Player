@@ -22,9 +22,15 @@ type manifest struct{Version int `json:"version"`;Complete bool `json:"complete"
 func main(){if e:=run(os.Args[1:]);e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(1)}}
 func run(a []string)error{
  if len(a)==2&&a[0]=="keygen"{key,e:=cryptoformat.NewKey();if e!=nil{return e};defer clear(key);f,e:=os.OpenFile(a[1],os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e};defer f.Close();_,e=fmt.Fprintln(f,hex.EncodeToString(key));if e!=nil{return e};return f.Sync()}
- if len(a)!=4||a[0]!="seal-export"{return errors.New("usage: cavey-seal keygen KEYFILE | cavey-seal seal-export KEYFILE SOURCE_MANIFEST NEW_OUTPUT_DIR")}
+ if !(len(a)==4&&a[0]=="seal-export")&&!(len(a)==5&&a[0]=="seal-object"){return errors.New("usage: cavey-seal keygen KEYFILE | cavey-seal seal-export KEYFILE SOURCE_MANIFEST NEW_OUTPUT_DIR | cavey-seal seal-object KEYFILE ID SOURCE NEW_DEST")}
  keyText,e:=os.ReadFile(a[1]);if e!=nil{return e};defer clear(keyText)
  key,e:=hex.DecodeString(strings.TrimSpace(string(keyText)));if e!=nil||len(key)!=32{return errors.New("invalid key file")};defer clear(key)
+ if a[0]=="seal-object"{
+  id:=a[2];if !idRE.MatchString(id)&&!(strings.HasSuffix(id,"/meta")&&idRE.MatchString(strings.TrimSuffix(id,"/meta"))){return errors.New("invalid object ID")}
+  src,e:=os.Open(a[3]);if e!=nil{return e};defer src.Close();st,e:=src.Stat();if e!=nil{return e};if !st.Mode().IsRegular(){return errors.New("source must be a regular file")}
+  dst,e:=os.OpenFile(a[4],os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e};defer dst.Close()
+  if e=cryptoformat.EncryptV2(dst,src,st.Size(),key,id);e!=nil{return e};return dst.Sync()
+ }
  return seal(key,a[2],a[3])
 }
 func seal(key []byte,path,out string)error{
