@@ -117,6 +117,8 @@ func run() error {
  mux.HandleFunc("GET /v1/library",s.protected(s.library))
  mux.HandleFunc("POST /v1/library/ops",s.protected(s.operation))
  mux.HandleFunc("GET /v1/changes",s.protected(s.changes))
+ mux.HandleFunc("GET /v1/e2ee/journal",s.protected(s.readJournal))
+ mux.HandleFunc("POST /v1/e2ee/journal",s.protected(s.appendJournal))
  mux.HandleFunc("GET /v1/media/{id}",s.protected(s.media))
  mux.HandleFunc("HEAD /v1/media/{id}",s.protected(s.media))
  mux.HandleFunc("GET /v1/media/{id}/info",s.protected(s.mediaInfo))

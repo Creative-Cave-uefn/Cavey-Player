@@ -123,6 +123,9 @@ class V2Reader {
   final CipherRange _fetch;
   V2Reader._(this.header, this.id, this._key, this._fetch);
   int get plainSize => header.plainSize;
+  final _cipherCache = <int,Uint8List>{};
+  bool cacheCiphertext=false;
+  void clearCache()=>_cipherCache.clear();
   static Future<V2Reader> open(Uint8List root, String id, int total, CipherRange fetch) async {
     final h = V2Header.parse(await fetch(0, v2HeaderSize), total);
     return V2Reader._(h, id, await h.key(root, id), fetch);
@@ -135,20 +138,27 @@ class V2Reader {
   Stream<Uint8List> read(int start, int end) async* {
     if (start < 0 || end <= start || end > plainSize) throw RangeError('Invalid plaintext range');
     final last = (end - 1) ~/ v2ChunkSize;
-    for (var i = start ~/ v2ChunkSize; i <= last;) {
-      final j = min(i + 3, last);
-      final offset = header.offsetAt(i);
-      final data = await _fetch(offset, header.offsetAt(j) + header.lengthAt(j) + v2TagSize);
-      if (data.length != header.offsetAt(j) + header.lengthAt(j) + v2TagSize - offset) {
-        throw const FormatException('Incomplete ciphertext range');
+    for (var i = start ~/ v2ChunkSize; i <= last; i++) {
+      var ct=_cipherCache.remove(i);
+      if(ct==null){
+        var j=i;
+        while(j<last&&j<i+3&&!_cipherCache.containsKey(j+1)){j++;}
+        final offset=header.offsetAt(i);
+        final stop=header.offsetAt(j)+header.lengthAt(j)+v2TagSize;
+        final data=await _fetch(offset,stop);
+        if(data.length!=stop-offset)throw const FormatException('Incomplete ciphertext range');
+        for(var k=i;k<=j;k++){
+          final p=header.offsetAt(k)-offset;
+          _cipherCache[k]=Uint8List.fromList(Uint8List.sublistView(data,p,p+header.lengthAt(k)+v2TagSize));
+        }
+        ct=_cipherCache.remove(i)!;
       }
-      for (; i <= j; i++) {
-        final p = header.offsetAt(i) - offset;
-        final clear = await _openBlock(header, i, id, _key,
-            Uint8List.sublistView(data, p, p + header.lengthAt(i) + v2TagSize));
-        final base = i * v2ChunkSize;
-        yield Uint8List.sublistView(clear, max(0, start - base), min(clear.length, end - base));
-      }
+      final clear=await _openBlock(header,i,id,_key,ct);
+      if(cacheCiphertext)_cipherCache[i]=ct;
+      else _cipherCache.remove(i);
+      while(_cipherCache.length>8){_cipherCache.remove(_cipherCache.keys.first);}
+      final base=i*v2ChunkSize;
+      yield Uint8List.sublistView(clear,max(0,start-base),min(clear.length,end-base));
     }
   }
   Future<Uint8List> all({int maxBytes = 32 * 1024 * 1024}) async {

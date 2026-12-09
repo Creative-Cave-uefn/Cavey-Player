@@ -1,0 +1,164 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import '../models.dart';
+import 'api.dart';
+import 'e2ee.dart';
+
+const genesisHash = '0000000000000000000000000000000000000000000000000000000000000000';
+final _hashRE=RegExp(r'^[0-9a-f]{64}$');
+final _opRE=RegExp(r'^[0-9a-f]{32}$');
+
+/// The caller persists this state locally before displaying acknowledged
+/// edits or sending new ones. Only trusted-group operations are supported;
+/// the shared key is not a per-user signature or ACL.
+class JournalState {
+  int seq;
+  String hash;
+  final List<Map<String,dynamic>> pending;
+  JournalState({this.seq=0,this.hash=genesisHash,List<Map<String,dynamic>>? pending})
+      : pending=pending??[];
+  factory JournalState.fromJson(Map j) {
+    final s=j['seq'],h=j['hash'];
+    if(s is! int||s<0||h is! String||!_hashRE.hasMatch(h)||(s==0&&h!=genesisHash)) {
+      throw const FormatException('Invalid checkpoint');
+    }
+    final p=<Map<String,dynamic>>[];
+    final ids=<String>{};
+    for(final raw in (j['pending'] as List? ?? const [])){
+      final op=Map<String,dynamic>.from(raw as Map);
+      if(op['oid'] is! String||!_opRE.hasMatch(op['oid'])||!ids.add(op['oid'])) {
+        throw const FormatException('Invalid pending operation');
+      }
+      p.add(op);
+    }
+    return JournalState(seq:s,hash:h,pending:p);
+  }
+  Map<String,dynamic> toJson()=>{'seq':seq,'hash':hash,'pending':pending};
+}
+
+const _allowed = {'like','createPlaylist','renamePlaylist','deletePlaylist',
+  'addToPlaylist','removeFromPlaylist','movePlaylistItem','editTrack','setMeta',
+  'hideTrack','mergeTracks','unmergeTrack','renameSource'};
+
+/// Full replay is deliberately bounded for the pilot; compaction and per-user
+/// private scopes are subsequent work. An honest server serializes CAS writes;
+/// AEAD authenticates every predecessor, sequence and operation.
+class EncryptedJournal {
+  final CaveyVpsApi api;
+  final Uint8List root;
+  final String indexId;
+  final JournalState state;
+  final Future<void> Function(JournalState) persist;
+  final List<Map<String,dynamic>> _ops=[];
+  final Map<String,Map<String,dynamic>> _seen={};
+  int _seq=0;
+  String _hash=genesisHash;
+  Future<void> _tail=Future.value();
+  EncryptedJournal(this.api,this.root,this.indexId,this.state,this.persist);
+  int get pendingCount=>state.pending.length;
+  Future<T> _serial<T>(Future<T> Function() f){
+    final next=_tail.then((_)=>f());
+    _tail=next.then<void>((_){},onError:(Object _,StackTrace __){});
+    return next;
+  }
+  String _domain(String id)=>'$indexId/journal/$id';
+  // IDs plus canonical operation JSON are stable through process restarts.
+  bool _same(Map a,Map b)=>jsonEncode(a)==jsonEncode(b);
+
+  Future<void> _pull() async {
+    if(_seq>100000) throw const FormatException('Journal compaction required');
+    var pages=0;
+    while(true){
+      if(++pages>3200) throw const FormatException('Journal too large');
+      final page=await api.request('GET','/v1/e2ee/journal',query:{'after':'$_seq'});
+      final head=page['head'],headHash=page['hash'];
+      if(head is! int||head<_seq||head<state.seq||head>100000||
+          headHash is! String||!_hashRE.hasMatch(headHash)){
+        throw const FormatException('Journal rollback or invalid head');
+      }
+      final rows=page['entries'] as List;
+      if(rows.length>32||(_seq<head&&rows.isEmpty))throw const FormatException('Incomplete journal');
+      for(final raw in rows){
+        final j=raw as Map;
+        final id=j['id'],seq=j['seq'],prev=j['previous'],hash=j['hash'],ct=j['ciphertext'];
+        if(id is! String||!_opRE.hasMatch(id)||_seen.containsKey(id)||
+            seq!=_seq+1||prev!=_hash||hash is! String||!_hashRE.hasMatch(hash)||
+            ct is! String||ct.length>90000||_seq>=head){
+          throw const FormatException('Journal sequence mismatch');
+        }
+        final cipher=base64Decode(ct);
+        if(sha256.convert(cipher).toString()!=hash)throw const FormatException('Journal hash mismatch');
+        final clear=await (await V2Reader.bytes(root,_domain(id),cipher)).all(maxBytes:65536);
+        final body=jsonDecode(utf8.decode(clear)) as Map;
+        final op=Map<String,dynamic>.from(body['op'] as Map);
+        if(body['v']!=1||body['seq']!=seq||body['previous']!=prev||
+            op['oid']!=id||!_allowed.contains(op['op'])){
+          throw const FormatException('Invalid authenticated operation');
+        }
+        if(seq==state.seq&&hash!=state.hash)throw const FormatException('Journal fork detected');
+        // Validate own ambiguous retries before dropping durable pending.
+        for(final pending in state.pending){
+          if(pending['oid']==id&&!_same(pending,op))throw const FormatException('Pending operation differs');
+        }
+        _ops.add(op);_seen[id]=op;_seq=seq as int;_hash=hash;
+      }
+      if(_seq==head){
+        if(_hash!=headHash||(_seq==state.seq&&_hash!=state.hash)){
+          throw const FormatException('Journal head mismatch');
+        }
+        break;
+      }
+    }
+    // A restart replays from zero and checks the old durable checkpoint en route.
+    final previousSeq=state.seq,previousHash=state.hash;
+    final previousPending=List<Map<String,dynamic>>.of(state.pending);
+    state.seq=_seq;state.hash=_hash;
+    state.pending.removeWhere((op)=>_seen.containsKey(op['oid']));
+    try{await persist(state);}catch(_){
+      state.seq=previousSeq;state.hash=previousHash;
+      state.pending..clear()..addAll(previousPending);rethrow;
+    }
+  }
+
+  Future<void> pull()=>_serial(_pull);
+  Future<void> enqueue(Map<String,dynamic> operation)=>_serial(() async{
+    if(!_allowed.contains(operation['op']))throw const FormatException('Unsupported operation');
+    if(state.pending.length>=1000)throw StateError('Pending queue full');
+    final op=Map<String,dynamic>.from(jsonDecode(jsonEncode(operation)) as Map);
+    op['oid']=hexBytes(randomBytes(16));
+    if(utf8.encode(jsonEncode(op)).length>60000)throw const FormatException('Operation too large');
+    state.pending.add(op);
+    try{await persist(state);}catch(_){state.pending.removeLast();rethrow;}
+  });
+
+  Future<void> flush()=>_serial(() async{
+    await _pull();
+    var conflicts=0;
+    while(state.pending.isNotEmpty){
+      final op=state.pending.first;
+      final id=op['oid'] as String;
+      final body={'v':1,'seq':_seq+1,'previous':_hash,'op':op};
+      final ct=await sealBytes(root,_domain(id),Uint8List.fromList(utf8.encode(jsonEncode(body))));
+      try{
+        await api.request('POST','/v1/e2ee/journal',body:{
+          'id':id,'base':_seq,'previous':_hash,'ciphertext':base64Encode(ct),
+        });
+      } on CaveyVpsException catch(e){
+        if(e.status!=409||++conflicts>5)rethrow;
+        await _pull();continue;
+      }
+      // Never discard pending from an unverified POST response. Read it back.
+      await _pull();
+      if(!_seen.containsKey(id))throw const FormatException('Committed operation not visible');
+      conflicts=0;
+    }
+  });
+  LibraryData project(Map<String,dynamic> base){
+    // Use existing Cavey reducer; preserve old IDs and overlay operations.
+    final result=LibraryData.fromJson(base);
+    for(final op in _ops){result.apply(Map<String,dynamic>.from(op));}
+    for(final op in state.pending){if(!_seen.containsKey(op['oid']))result.apply(Map<String,dynamic>.from(op));}
+    return result;
+  }
+}

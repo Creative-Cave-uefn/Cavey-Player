@@ -32,6 +32,7 @@ class CaveyVpsApi {
   CaveyVpsSession? _session;
   Future<CaveyVpsSession>? _refreshing;
   int _generation = 0;
+  Future<void> Function(CaveyVpsSession)? onSession;
   CaveyVpsApi(Uri server, {http.Client? client})
       : origin = _validate(server), _client = client ?? http.Client();
 
@@ -83,7 +84,22 @@ class CaveyVpsApi {
     final result = CaveyVpsSession.fromJson(await _json('POST', _uri('/v1/auth/login'),
         body: {'identifier': identifier, 'password': password}));
     if (generation != _generation) throw const CaveyVpsException(401, 'session_changed');
-    return _session = result;
+    _session = result;
+    await onSession?.call(result);
+    if(generation != _generation) throw const CaveyVpsException(401,'session_changed');
+    return result;
+  }
+
+  Future<CaveyVpsSession> restore(String refreshToken) async {
+    final generation=++_generation;
+    _session=null;_refreshing=null;
+    final result=CaveyVpsSession.fromJson(await _json('POST',_uri('/v1/auth/refresh'),
+        body:{'refreshToken':refreshToken}));
+    if(generation!=_generation)throw const CaveyVpsException(401,'session_changed');
+    _session=result;
+    await onSession?.call(result);
+    if(generation!=_generation)throw const CaveyVpsException(401,'session_changed');
+    return result;
   }
 
   Future<CaveyVpsSession> _refresh() {
@@ -95,7 +111,10 @@ class CaveyVpsApi {
         final next = CaveyVpsSession.fromJson(await _json('POST', _uri('/v1/auth/refresh'),
             body: {'refreshToken': old.refreshToken}));
         if (generation != _generation) throw const CaveyVpsException(401, 'session_changed');
-        return _session = next;
+        _session = next;
+        await onSession?.call(next);
+        if(generation != _generation) throw const CaveyVpsException(401,'session_changed');
+        return next;
       } on CaveyVpsException catch (e) {
         if (generation == _generation && e.status == 401) _session = null;
         rethrow;

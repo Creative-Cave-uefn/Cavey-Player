@@ -46,3 +46,15 @@ CREATE TABLE IF NOT EXISTS cavey_legacy_imports (
 );
 
 CREATE TABLE IF NOT EXISTS cavey_security_mode (id integer PRIMARY KEY CHECK(id=1), e2ee_required boolean NOT NULL);
+
+CREATE TABLE IF NOT EXISTS cavey_e2ee_head (
+ id integer PRIMARY KEY CHECK(id=1), seq bigint NOT NULL DEFAULT 0,
+ hash text NOT NULL DEFAULT repeat('0',64)
+);
+INSERT INTO cavey_e2ee_head(id) VALUES(1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS cavey_e2ee_journal (
+ seq bigint PRIMARY KEY, op_id text NOT NULL UNIQUE,
+ actor text NOT NULL REFERENCES cavey_users(id), previous text NOT NULL,
+ hash text NOT NULL, ciphertext text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);

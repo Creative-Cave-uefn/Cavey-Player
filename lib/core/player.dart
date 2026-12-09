@@ -166,7 +166,11 @@ class PlayerController extends ChangeNotifier {
   /// Трек открыт и известна длительность — например, чтобы сразу искать текст
   void Function(Track track, Duration duration)? onTrackReady;
 
-  PlayerController(this.lib, this.accounts, this.settings, this.cache) {
+  // Explicit alternate transport. Never fall back to Google when it is set.
+  final Future<EngineMedia> Function(Track)? remoteMedia;
+  final Future<void> Function(Track)? remotePrefetch;
+  PlayerController(this.lib, this.accounts, this.settings, this.cache,
+      {this.remoteMedia,this.remotePrefetch}) {
     position.addListener(_anchorClock);
     _bind(_p);
     unawaited(_p.setVolume(_scaled(settings.volume)));
@@ -608,6 +612,11 @@ class PlayerController extends ChangeNotifier {
   /// соединение с Диском. Для сохранённых на компьютере ничего не нужно.
   void warmUp(Track t) {
     // На Android трек играет без прокси (см. [_mediaFor]) — заранее скачанное начало не пригодится
+    if (remoteMedia != null) {
+      final prefetch=remotePrefetch;
+      if(prefetch!=null)unawaited(prefetch(t).catchError((Object _){}));
+      return;
+    }
     if (cache.has(t.id) || Platform.isAndroid) return;
     _proxy.warmUp();
     unawaited(_proxy
@@ -629,7 +638,7 @@ class PlayerController extends ChangeNotifier {
     if (_hovered == t.id) return;
     _hovered = t.id;
     _hoverTimer?.cancel();
-    _proxy.warmUp();
+    if(remoteMedia==null)_proxy.warmUp();
     _hoverTimer = Timer(const Duration(milliseconds: 250), () => warmUp(t));
   }
 
@@ -1010,6 +1019,8 @@ class PlayerController extends ChangeNotifier {
 
   /// Что открывать в проигрывателе: сохранённый трек играет с диска, остальные — потоком с Google Диска через прокси
   Future<EngineMedia> _mediaFor(Track t) async {
+    final remote=remoteMedia;
+    if(remote!=null)return remote(t);
     final local = cache.fileFor(t.id);
     if (cache.has(t.id) && local.existsSync()) return EngineMedia(local.path);
     if (Platform.isAndroid) {
@@ -1069,7 +1080,7 @@ class PlayerController extends ChangeNotifier {
     final started = DateTime.now();
     try {
       final fromDisk = cache.has(t.id) && cache.fileFor(t.id).existsSync();
-      AppLog.info('Включаю «${t.title}» ${fromDisk ? 'с компьютера' : 'с Google Диска'}');
+      AppLog.info('Включаю «${t.title}» ${fromDisk ? 'с компьютера' : (remoteMedia != null ? 'с Cavey VPS' : 'с Google Диска')}');
       final media = await _mediaFor(t);
       if (seq != _openSeq) return; // пока готовили, включили другой трек
       cache.touch(t);

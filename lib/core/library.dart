@@ -1452,6 +1452,10 @@ class LibraryController extends ChangeNotifier {
   List<Album> _albums = const [];
   List<Artist> _artists = const [];
 
+  /// Install a verified projection from a non-Drive repository. This does not
+  /// start scanners, timers or Google writes.
+  void installExternalProjection(LibraryData verified) { data=verified; _changed(); }
+
   void _changed() {
     _version++;
     notifyListeners();
