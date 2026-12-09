@@ -68,6 +68,9 @@ def main():
         assert subprocess.run(["/tmp/cavey-seal","verify-export",str(key),str(sealed/"manifest.json")],capture_output=True).returncode!=0
         bad.write_bytes(original_ct)
         public_manifest = (sealed/"manifest.json").read_text()
+        imported_bytes=sum(f["size"] for f in json.loads(public_manifest)["files"])
+        quota=imported_bytes+2*len(audio)+100000
+        os.environ["CAVEY_STORAGE_LIMIT_BYTES"]=str(quota)
         assert marker not in public_manifest and "inventory" not in public_manifest
         assert hashlib.sha256(audio).hexdigest() not in public_manifest
         assert key.read_text().strip() not in public_manifest
@@ -83,6 +86,7 @@ def main():
             auth = j("POST","/v1/auth/login",{"identifier":"owner","password":"ci-only-long-password"})
             t = auth["accessToken"]
             assert j("GET","/v1/security",token=t)["e2eeRequired"]
+            assert j("GET","/v1/storage",token=t)=={"usedBytes":imported_bytes,"reservedBytes":0,"limitBytes":quota}
             data = j("GET","/v1/library",token=t)["snapshot"]
             assert marker not in json.dumps(data)
             assert data["e2eeCatalogId"] == "catalog"
@@ -114,9 +118,26 @@ def main():
             new_meta=base64.b64encode(encrypted_meta.read_bytes()).decode()
             b={"objectId":new_id,"size":len(new_ct),"sha256":hashlib.sha256(new_ct).hexdigest(),
                "kind":"audio","contentType":"application/octet-stream","metadata":{"e2ee":True,"e2eeTrack":new_meta}}
+            call("POST","/v1/uploads",{**b,"objectId":"e"*32,"size":quota},token=t,status=507)
             assert j("POST","/v1/uploads",b,token=t,status=201)["id"]==new_id
+            assert j("GET","/v1/storage",token=t)["reservedBytes"]==len(new_ct)
             call("PATCH","/v1/uploads/"+new_id,new_ct,token=t,headers={"Upload-Offset":"0"},status=204)
             j("POST","/v1/uploads/"+new_id+"/complete",token=t,status=201)
+            assert j("GET","/v1/storage",token=t)=={"usedBytes":imported_bytes+len(new_ct),"reservedBytes":0,"limitBytes":quota}
+            image_id="f"*32
+            image_src=p/"image.png"
+            image_src.write_bytes(b"\x89PNG\r\n\x1a\n"+b"test image bytes")
+            image_ct=p/"image.ct"
+            subprocess.run(["/tmp/cavey-seal","seal-object",str(key),image_id,str(image_src),str(image_ct)],check=True)
+            image=image_ct.read_bytes()
+            image_hash=hashlib.sha256(image).hexdigest()
+            j("POST","/v1/uploads",{"objectId":image_id,"size":len(image),"sha256":image_hash,
+                 "kind":"image","contentType":"application/octet-stream","metadata":{"e2ee":True}},token=t,status=201)
+            call("PATCH","/v1/uploads/"+image_id,image,token=t,headers={"Upload-Offset":"0"},status=204)
+            j("POST","/v1/uploads/"+image_id+"/complete",token=t,status=201)
+            assert j("GET","/v1/media/"+image_id+"/info",token=t)["kind"]=="image"
+            assert call("GET","/v1/media/"+image_id,token=t)[0]==image
+            assert image_id not in j("GET","/v1/library",token=t)["snapshot"]["tracks"]
             s=j("GET","/v1/library",token=t)["snapshot"]["tracks"][new_id]
             assert s["sz"]==len(audio) and s["e2eeTrack"]==new_meta and s["t"]==""
             d,_=call("GET","/v1/media/"+new_id,token=t)
@@ -172,6 +193,11 @@ def main():
             call("GET",path,token=guest,status=404)
             print("Encrypted migration, storage, journal, presence and Jam smoke passed")
         finally:
-            proc.terminate(); proc.wait(timeout=20)
+            proc.terminate(); proc.wait(timeout=50)
+        subprocess.run(["/tmp/cavey","storage-verify"],check=True)
+        path=p/"data"/"objects"/image_hash[:2]/image_hash
+        saved=path.read_bytes();path.write_bytes(saved[:-1]+bytes([saved[-1]^1]))
+        assert subprocess.run(["/tmp/cavey","storage-verify"],capture_output=True).returncode!=0
+        path.write_bytes(saved)
 
 if __name__=="__main__": main()

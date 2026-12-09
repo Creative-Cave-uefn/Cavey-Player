@@ -40,10 +40,19 @@ class VpsAssets {
     _manifest=next;
     try{return await next;}catch(_){if(identical(_manifest,next))_manifest=null;rethrow;}
   }
-  Future<Uint8List?> image(String? id)async{
-    if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')return null;
-    final bytes=await (await reader(id)).all(maxBytes:8*1024*1024);
-    return CoverService.looksLikeImage(bytes)?bytes:null;
+  final _images=<String,Future<Uint8List?>>{};
+  Future<Uint8List?> image(String? id){
+    if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')return Future.value(null);
+    final cached=_images.remove(id);
+    if(cached!=null){_images[id]=cached;return cached;}
+    final f=()async{
+      final bytes=await (await reader(id)).all(maxBytes:8*1024*1024);
+      return CoverService.looksLikeImage(bytes)?bytes:null;
+    }();
+    _images[id]=f;
+    while(_images.length>12){_images.remove(_images.keys.first);}
+    unawaitedFailure(f,(){if(identical(_images[id],f))_images.remove(id);});
+    return f;
   }
   Future<Uint8List?> cover(Track track,{String? albumCover}){
     final key='${track.id}|${track.customCover}|${track.cover}|${track.modified}|$albumCover';
@@ -98,7 +107,7 @@ class VpsAssets {
     _lyrics[key]=f;while(_lyrics.length>16){_lyrics.remove(_lyrics.keys.first);}
     unawaitedFailure(f,()=>_lyrics.remove(key));return f;
   }
-  void clear(){_covers.clear();_lyrics.clear();_manifest=null;}
+  void clear(){_images.clear();_covers.clear();_lyrics.clear();_manifest=null;}
 }
 void unawaitedFailure<T>(Future<T> f,void Function() onFailure){
   f.then<void>((_){},onError:(Object _,StackTrace __){onFailure();});

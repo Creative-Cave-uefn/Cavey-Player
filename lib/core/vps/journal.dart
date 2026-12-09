@@ -67,7 +67,23 @@ class AssetBinding {
     final p=ObjectPin.fromJson(op['pin'] as Map);
     final target=op['target'],field=op['field'];
     if(p.kind!='image'||p.plainSize<=0||p.plainSize>8*1024*1024||
-        !RegExp(r'^[a-f0-9]{32} is deliberately bounded for the pilot; compaction and per-user
+        !RegExp(r'^[a-f0-9]{32}$').hasMatch(p.id)||op['oid']!=p.id||
+        target is! String||target.isEmpty||target.length>1024||field is! String||
+        !(target.startsWith('u:')?['av','bn'].contains(field):field=='cv')){
+      throw const FormatException('Invalid authenticated image binding');
+    }
+    return AssetBinding._(p,target,field);
+  }
+  Map<String,dynamic> toOperation()=>{'op':'setMeta','oid':pin.id,
+    'meta':{target:{field:pin.id}}};
+}
+
+void _validateOp(Map op){
+  if(!_allowed.contains(op['op']))throw const FormatException('Unsupported operation');
+  if(op['op']=='assetPin')AssetBinding.fromOp(op);
+}
+
+/// Full replay is deliberately bounded for the pilot; compaction and per-user
 /// private scopes are subsequent work. An honest server serializes CAS writes;
 /// AEAD authenticates every predecessor, sequence and operation.
 class EncryptedJournal {
