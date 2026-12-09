@@ -38,6 +38,7 @@ type server struct {
  db *pgxpool.Pool
  root string
  maxUpload int64
+ strictE2EE bool
  authSlots chan struct{}
  limitMu sync.Mutex
  limits map[string]attempt
@@ -88,12 +89,14 @@ func run() error {
  db,e:=pgxpool.New(ctx,dsn); if e!=nil{return e}; defer db.Close()
  if e=db.Ping(ctx);e!=nil{return e}
  s:=&server{db:db,root:env("CAVEY_STORAGE","/data"),authSlots:make(chan struct{},2),limits:map[string]attempt{}}
+ mode:=env("CAVEY_E2EE_REQUIRED","false");if mode!="true"&&mode!="false"{return errors.New("CAVEY_E2EE_REQUIRED must be true or false")};s.strictE2EE=mode=="true"
  s.maxUpload,e=strconv.ParseInt(env("CAVEY_MAX_UPLOAD_BYTES","1073741824"),10,64); if e!=nil || s.maxUpload<1 {return errors.New("invalid CAVEY_MAX_UPLOAD_BYTES")}
  for _,p:=range []string{"objects","staging"} { if e=os.MkdirAll(filepath.Join(s.root,p),0700);e!=nil{return e} }
  // Serialize schema initialization even when multiple CLI commands start.
  tx,e:=db.Begin(ctx);if e!=nil{return e}; defer tx.Rollback(ctx)
  if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(69813561)");e!=nil{return e}
- if _,e=tx.Exec(ctx,schema);e!=nil{return e};if e=tx.Commit(ctx);e!=nil{return e}
+ if _,e=tx.Exec(ctx,schema);e!=nil{return e}
+ if e=initSecurityMode(ctx,tx,s.strictE2EE);e!=nil{return e};if e=tx.Commit(ctx);e!=nil{return e}
  if len(os.Args)>1 {
   switch os.Args[1] {
   case "user-create": return s.createUser(ctx,os.Args[2:])
@@ -109,6 +112,7 @@ func run() error {
  mux.HandleFunc("POST /v1/auth/login",s.login)
  mux.HandleFunc("POST /v1/auth/refresh",s.refresh)
  mux.HandleFunc("POST /v1/auth/logout",s.logout)
+ mux.HandleFunc("GET /v1/security",s.protected(func(w http.ResponseWriter,r *http.Request,u user){reply(w,200,map[string]bool{"e2eeRequired":s.strictE2EE})}))
  mux.HandleFunc("GET /v1/me",s.protected(func(w http.ResponseWriter,r *http.Request,u user){reply(w,200,u)}))
  mux.HandleFunc("GET /v1/library",s.protected(s.library))
  mux.HandleFunc("POST /v1/library/ops",s.protected(s.operation))

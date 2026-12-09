@@ -25,17 +25,28 @@ type legacyManifest struct {
  Complete bool `json:"complete"`
  LibraryID string `json:"libraryId"`
  Files []legacyFile `json:"files"`
+ TrackIDs []string `json:"trackIds,omitempty"`
+ ArchiveID string `json:"archiveId,omitempty"`
 }
 func(s *server) importLegacy(ctx context.Context,path string)error{
  raw,e:=os.ReadFile(path);if e!=nil{return e};var m legacyManifest;if e=json.Unmarshal(raw,&m);e!=nil{return e}
- if m.Version!=1||!m.Complete||!objectRE.MatchString(m.LibraryID){return errors.New("incomplete or unsupported export")}
+ if !m.Complete||!objectRE.MatchString(m.LibraryID)||(s.strictE2EE&&m.Version!=2)||(!s.strictE2EE&&m.Version!=1){return errors.New("incomplete export or security mode mismatch")}
  root:=filepath.Dir(path);seen:=map[string]legacyFile{};var snapshot doc
  for _,f:=range m.Files{
   if !objectRE.MatchString(f.ID)||!hexRE.MatchString(f.SHA)||f.Size<1{return fmt.Errorf("invalid manifest entry %s",f.ID)}
   if _,ok:=seen[f.ID];ok{return errors.New("duplicate file ID")};seen[f.ID]=f
   p:=filepath.Join(root,"objects",f.ID)
   if e=verifyFile(p,f.Size,f.SHA);e!=nil{return fmt.Errorf("verify %s: %w",f.ID,e)}
-  if f.ID==m.LibraryID{data,e:=os.ReadFile(p);if e!=nil{return e};if e=json.Unmarshal(data,&snapshot);e!=nil{return e}}
+  if s.strictE2EE{
+   if f.ContentType!="application/octet-stream"||!encryptedMeta(f.Metadata,false)||len(f.Metadata)!=1||(f.Kind!="audio"&&f.Kind!="image"&&f.Kind!="aux"){return errors.New("encrypted export required")}
+   if _,e=readV2Header(p,f.Size);e!=nil{return e}
+  }else if f.ID==m.LibraryID{data,e:=os.ReadFile(p);if e!=nil{return e};if e=json.Unmarshal(data,&snapshot);e!=nil{return e}}
+ }
+ if s.strictE2EE{
+  if seen[m.LibraryID].Kind!="aux"||seen[m.ArchiveID].Kind!="aux"||m.LibraryID==m.ArchiveID{return errors.New("encrypted catalog/archive missing")}
+  tracks:=doc{};for _,id:=range m.TrackIDs{f,ok:=seen[id];if !ok||f.Kind!="audio"||tracks[id]!=nil{return errors.New("invalid encrypted track list")};h,e:=readV2Header(filepath.Join(root,"objects",id),f.Size);if e!=nil{return e};tracks[id]=doc{"s":"vps","t":"","sz":h.PlainSize,"m":f.SHA,"e2ee":true}}
+  snapshot=doc{"v":1,"sources":[]any{},"tracks":tracks,"playlists":[]any{},"likes":doc{},"members":doc{},"edits":doc{},"hidden":[]any{},"e2eeCatalogId":m.LibraryID,"e2eeArchiveId":m.ArchiveID}
+  raw,e=json.Marshal(m);if e!=nil{return e}
  }
  if snapshot==nil||asDoc(snapshot["tracks"])==nil{return errors.New("library snapshot missing")}
  for id:=range asDoc(snapshot["tracks"]){if f,ok:=seen[id];!ok||f.Kind!="audio"{return fmt.Errorf("missing indexed audio %s",id)}}

@@ -1,5 +1,7 @@
 # Cavey VPS — архитектура, состояние и дальнейшая реализация
 
+Обновление: экспериментальный V2 E2EE путь (seal-export, encrypted-only сервер, Dart upload/range proxy) реализован, см. VPS_E2EE_RU.md. Исторический раздел V1 ниже описывает исходный reference codec; V2 использует HKDF и 36-byte header. Ключ группы вручную передаётся по доверенному внешнему каналу, не является production device-key distribution. Остальные блокеры roadmap остаются.
+
 ## Что есть в ветке
 
 - Go API, PostgreSQL и Caddy TLS 1.3, Docker Compose.

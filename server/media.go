@@ -16,18 +16,19 @@ import (
  "time"
 
  "github.com/jackc/pgx/v5"
+
 )
 func(s *server) objectPath(hash string)string{return filepath.Join(s.root,"objects",hash[:2],hash)}
 func(s *server) stagePath(id string)string{return filepath.Join(s.root,"staging",id)}
 func(s *server) mediaInfo(w http.ResponseWriter,r *http.Request,u user){
  var hash,ct,kind string;var size int64;var meta json.RawMessage
- e:=s.db.QueryRow(r.Context(),"SELECT sha256,size,content_type,kind,metadata FROM cavey_objects WHERE id=$1 AND kind IN ('audio','image')",r.PathValue("id")).Scan(&hash,&size,&ct,&kind,&meta)
+ e:=s.db.QueryRow(r.Context(),"SELECT sha256,size,content_type,kind,metadata FROM cavey_objects WHERE id=$1 AND (kind IN ('audio','image') OR ($2 AND metadata->>'e2ee'='true'))",r.PathValue("id"),s.strictE2EE).Scan(&hash,&size,&ct,&kind,&meta)
  if errors.Is(e,pgx.ErrNoRows){problem(w,404,"not_found");return};if e!=nil{fail(w,e);return}
  reply(w,200,map[string]any{"id":r.PathValue("id"),"size":size,"sha256":hash,"contentType":ct,"kind":kind,"metadata":meta})
 }
 func(s *server) media(w http.ResponseWriter,r *http.Request,u user){
  var hash,ct string;var size int64
- e:=s.db.QueryRow(r.Context(),"SELECT sha256,size,content_type FROM cavey_objects WHERE id=$1 AND kind IN ('audio','image')",r.PathValue("id")).Scan(&hash,&size,&ct)
+ e:=s.db.QueryRow(r.Context(),"SELECT sha256,size,content_type FROM cavey_objects WHERE id=$1 AND (kind IN ('audio','image') OR ($2 AND metadata->>'e2ee'='true'))",r.PathValue("id"),s.strictE2EE).Scan(&hash,&size,&ct)
  if errors.Is(e,pgx.ErrNoRows){problem(w,404,"not_found");return};if e!=nil{fail(w,e);return}
  if !hexRE.MatchString(hash){problem(w,500,"invalid_storage");return}
  f,e:=os.Open(s.objectPath(hash));if e!=nil{fail(w,e);return};defer f.Close()
@@ -44,16 +45,18 @@ func validContent(kind,ct string)bool{
  if kind=="image"{return strings.HasPrefix(ct,"image/")||ct=="application/octet-stream"};return false
 }
 func(s *server) beginUpload(w http.ResponseWriter,r *http.Request,u user){
- var b struct{Size int64 `json:"size"`; Hash string `json:"sha256"`; Kind string `json:"kind"`; CT string `json:"contentType"`; Metadata doc `json:"metadata"`}
+ var b struct{Size int64 `json:"size"`; Hash string `json:"sha256"`; Kind string `json:"kind"`; CT string `json:"contentType"`; Metadata doc `json:"metadata"`; ObjectID string `json:"objectId"`}
  if !readJSON(w,r,&b){return}
  if b.Size<1||b.Size>s.maxUpload||!hexRE.MatchString(b.Hash)||!validContent(b.Kind,b.CT)||(b.Kind=="image"&&b.Size>20<<20){problem(w,400,"invalid_upload");return}
  if b.Metadata==nil{b.Metadata=doc{}}
- if b.Kind=="audio"&&(strings.TrimSpace(str(b.Metadata["t"]))==""||len(str(b.Metadata["t"]))>2048){problem(w,400,"title_required");return}
+ if s.strictE2EE{
+  if b.CT!="application/octet-stream"||!uploadRE.MatchString(b.ObjectID)||!encryptedMeta(b.Metadata,b.Kind=="audio"){problem(w,400,"encrypted_object_required");return}
+ }else if b.Kind=="audio"&&(strings.TrimSpace(str(b.Metadata["t"]))==""||len(str(b.Metadata["t"]))>2048){problem(w,400,"title_required");return}
  // Reserve at most 4 incomplete uploads per user; serialize reservations.
  ctx:=r.Context();tx,e:=s.db.Begin(ctx);if e!=nil{fail(w,e);return};defer tx.Rollback(ctx)
  if _,e=tx.Exec(ctx,"SELECT id FROM cavey_users WHERE id=$1 FOR UPDATE",u.ID);e!=nil{fail(w,e);return}
  var count int;if e=tx.QueryRow(ctx,"SELECT count(*) FROM cavey_uploads WHERE user_id=$1 AND NOT completed",u.ID).Scan(&count);e!=nil{fail(w,e);return};if count>=4{problem(w,429,"too_many_uploads");return}
- id:=random(16);meta,e:=json.Marshal(b.Metadata);if e!=nil{fail(w,e);return}
+ id:=random(16);if s.strictE2EE{id=b.ObjectID;var exists bool;if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM cavey_objects WHERE id=$1 UNION ALL SELECT 1 FROM cavey_uploads WHERE id=$1)",id).Scan(&exists);e!=nil{fail(w,e);return};if exists{problem(w,409,"object_exists");return}};meta,e:=json.Marshal(b.Metadata);if e!=nil{fail(w,e);return}
  _,e=tx.Exec(ctx,"INSERT INTO cavey_uploads(id,user_id,size,sha256,kind,content_type,metadata) VALUES($1,$2,$3,$4,$5,$6,$7)",id,u.ID,b.Size,b.Hash,b.Kind,b.CT,meta)
  if e!=nil{fail(w,e);return};if e=tx.Commit(ctx);e!=nil{fail(w,e);return};reply(w,201,map[string]any{"id":id,"offset":0})
 }
@@ -98,6 +101,8 @@ func(s *server) finishUpload(w http.ResponseWriter,r *http.Request,u user){
  e=tx.QueryRow(ctx,"SELECT received,size,sha256,kind,content_type,metadata,completed FROM cavey_uploads WHERE id=$1 AND user_id=$2 FOR UPDATE",id,u.ID).Scan(&received,&size,&hash,&kind,&ct,&raw,&done)
  if errors.Is(e,pgx.ErrNoRows){problem(w,404,"not_found");return};if e!=nil{fail(w,e);return}
  if done{reply(w,200,map[string]string{"id":id});return};if received!=size{problem(w,409,"upload_incomplete");return}
+ plainSize:=size
+ if s.strictE2EE{var meta doc;if e=json.Unmarshal(raw,&meta);e!=nil||!encryptedMeta(meta,kind=="audio"){problem(w,400,"encrypted_object_required");return};h,err:=readV2Header(s.stagePath(id),size);if err!=nil{problem(w,422,"invalid_encrypted_object");return};plainSize=h.PlainSize}
  if e=s.publishFile(s.stagePath(id),hash,size);e!=nil{log.Printf("publish failed: %T",e);problem(w,422,"checksum_or_storage_error");return}
  if _,e=tx.Exec(ctx,"INSERT INTO cavey_objects(id,sha256,size,kind,content_type,owner_id,metadata) VALUES($1,$2,$3,$4,$5,$6,$7)",id,hash,size,kind,ct,u.ID,raw);e!=nil{fail(w,e);return}
  if kind=="audio"{
@@ -105,8 +110,8 @@ func(s *server) finishUpload(w http.ResponseWriter,r *http.Request,u user){
   var meta doc;if e=json.Unmarshal(raw,&meta);e!=nil{fail(w,e);return}
   // Only metadata strings are accepted from the uploader, never ownership or paths.
   now:=time.Now().UTC().Format(time.RFC3339Nano)
-  track:=doc{"s":"vps","t":str(meta["t"]),"sz":size,"m":hash,"by":u.identity(),"ca":now,"ua":now,"us":"manual"}
-  for _,k:=range []string{"a","al","aa","y"}{if v:=str(meta[k]);v!=""&&len(v)<=2048{track[k]=v}}
+  track:=doc{"s":"vps","t":str(meta["t"]),"sz":plainSize,"m":hash,"by":u.identity(),"ca":now,"ua":now,"us":"manual"}
+  if s.strictE2EE{track["t"]="";track["e2ee"]=true;track["e2eeTrack"]=meta["e2eeTrack"]}else{for _,k:=range []string{"a","al","aa","y"}{if v:=str(meta[k]);v!=""&&len(v)<=2048{track[k]=v}}}
   sources:=arr(d["sources"]);found:=false;for _,v:=range sources{if str(asDoc(v)["id"])=="vps"{found=true}}
   if !found{d["sources"]=append(sources,doc{"id":"vps","name":"Cavey Server","by":u.identity(),"at":time.Now().UnixMilli()})}
   obj(d,"tracks")[id]=track

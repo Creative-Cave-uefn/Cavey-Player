@@ -20,6 +20,7 @@ services:
     environment:
       DATABASE_URL: postgresql://cavey:${DB_PASSWORD}@db:5432/cavey
       CAVEY_STORAGE: /data
+      CAVEY_E2EE_REQUIRED: ${E2EE_REQUIRED:-true}
       CAVEY_MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-1073741824}
     volumes:
       - ${MEDIA_DIR:?Set MEDIA_DIR}:/data

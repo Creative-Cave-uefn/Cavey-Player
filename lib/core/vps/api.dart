@@ -3,6 +3,7 @@
 library;
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 class CaveyVpsException implements Exception {
@@ -130,6 +131,56 @@ class CaveyVpsApi {
       return (await _refresh()).accessToken;
     }
     return current.accessToken;
+  }
+
+  /// Raw, authenticated request with a bounded response. No redirects.
+  Future<http.Response> binary(String method, String path,
+      {Map<String, String> headers = const {}, Uint8List? bytes,
+      int maxResponse = 1024 * 1024}) async {
+    if (!path.startsWith('/v1/')) throw ArgumentError('Invalid API path');
+    final generation = _generation;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final token = await mediaToken();
+      if (generation != _generation) throw const CaveyVpsException(401, 'session_changed');
+      final req = http.Request(method, _uri(path))..followRedirects = false;
+      req.headers.addAll(headers);
+      req.headers['Authorization'] = 'Bearer $token';
+      if (bytes != null) req.bodyBytes = bytes;
+      final res = await _client.send(req).timeout(const Duration(seconds: 30));
+      final builder = BytesBuilder(copy: false);
+      await for (final part in res.stream.timeout(const Duration(seconds: 30))) {
+        if (builder.length + part.length > maxResponse) {
+          throw const CaveyVpsException(502, 'response_too_large');
+        }
+        builder.add(part);
+      }
+      if (generation != _generation) throw const CaveyVpsException(401, 'session_changed');
+      if (res.statusCode == 401 && attempt == 0) {
+        if (_session?.accessToken == token) await _refresh();
+        continue;
+      }
+      return http.Response.bytes(builder.takeBytes(), res.statusCode, headers: res.headers);
+    }
+    throw const CaveyVpsException(401, 'invalid_session');
+  }
+
+  Future<Uint8List> range(String id, int start, int end, int total, String hash) async {
+    mediaUri(id); // validate ID
+    if (start < 0 || end <= start || end > total || end - start > 2 * 1024 * 1024) {
+      throw ArgumentError('Invalid ciphertext range');
+    }
+    final res = await binary('GET', '/v1/media/$id', headers: {
+      'Range': 'bytes=$start-${end - 1}',
+      'If-Match': '"sha256-$hash"',
+      'Accept-Encoding': 'identity',
+    }, maxResponse: end - start + 4096);
+    if (res.statusCode != 206 ||
+        res.headers['content-range'] != 'bytes $start-${end - 1}/$total' ||
+        res.headers['etag'] != '"sha256-$hash"' ||
+        res.bodyBytes.length != end - start) {
+      throw const CaveyVpsException(502, 'invalid_ciphertext_range');
+    }
+    return res.bodyBytes;
   }
 
   Future<Map<String, dynamic>> library() => request('GET', '/v1/library');

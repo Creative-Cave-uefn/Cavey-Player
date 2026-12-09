@@ -3,10 +3,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'core/audio_engine.dart';
 import 'core/models.dart';
-import 'core/stream_proxy.dart';
+import 'core/vps/e2ee.dart';
+import 'core/vps/encrypted_library.dart';
 import 'core/vps/api.dart';
 
 void main() {
@@ -30,8 +32,10 @@ class _VpsPilotState extends State<VpsPilot> {
   final _identifier = TextEditingController();
   final _password = TextEditingController();
   final _search = TextEditingController();
+  final _key = TextEditingController();
   CaveyVpsApi? _api;
-  StreamProxy? _proxy;
+  EncryptedMediaProxy? _proxy;
+  EncryptedLibrary? _encrypted;
   AudioEngine? _engine;
   LibraryData? _data;
   Track? _current;
@@ -55,26 +59,32 @@ class _VpsPilotState extends State<VpsPilot> {
 
   Future<void> _login() => _run(() async {
     final api = CaveyVpsApi(Uri.parse(_server.text.trim()));
+    final root = rootFromHex(_key.text);
+    _key.clear();
+    final encrypted = EncryptedLibrary(api, root);
     try {
       await api.login(_identifier.text.trim(), _password.text);
       _password.clear();
-      final res = await api.library();
-      final data = LibraryData.fromJson(res['snapshot']);
-      if (!mounted) { api.dispose(); return; }
+      final mode = await api.request('GET', '/v1/security');
+      if (mode['e2eeRequired'] != true) throw const CaveyVpsException(409, 'encrypted_server_required');
+      final data = LibraryData.fromJson(await encrypted.snapshot());
+      if (!mounted) { encrypted.clear(); api.dispose(); return; }
       _api = api;
-      if (!Platform.isAndroid) _proxy = StreamProxy(urlFor: api.mediaUri);
+      _encrypted = encrypted;
+      _proxy = EncryptedMediaProxy();
       setState(() => _data = data);
     } catch (_) {
+      encrypted.clear();
       api.dispose();
       rethrow;
     }
   });
 
   Future<void> _reload() => _run(() async {
-    final api = _api;
-    if (api == null) return;
-    final res = await api.library();
-    if (mounted) setState(() => _data = LibraryData.fromJson(res['snapshot']));
+    final encrypted = _encrypted;
+    if (encrypted == null) return;
+    final snapshot = await encrypted.snapshot();
+    if (mounted) setState(() => _data = LibraryData.fromJson(snapshot));
   });
 
   AudioEngine _audio() {
@@ -98,21 +108,28 @@ class _VpsPilotState extends State<VpsPilot> {
   }
 
   Future<void> _play(Track track) => _run(() async {
-    final api = _api;
-    if (api == null) return;
+    final encrypted = _encrypted;
     final proxy = _proxy;
-    final EngineMedia media;
-    if (proxy != null) {
-      final url = await proxy.register(track.id, size: track.size,
-          version: track.modified, token: api.mediaToken);
-      media = EngineMedia(url.toString());
-    } else {
-      final token = await api.mediaToken();
-      media = EngineMedia(api.mediaUri(track.id).toString(),
-          headers: {'Authorization': 'Bearer $token'});
-    }
-    await _audio().open(media);
+    if (encrypted == null || proxy == null) return;
+    final reader = await encrypted.reader(track.id);
+    if (reader.plainSize != track.size) throw const FormatException('Track size mismatch');
+    final url = await proxy.register(reader);
+    await _audio().open(EngineMedia(url.toString()));
     if (mounted) setState(() => _current = track);
+  });
+
+  Future<void> _upload() => _run(() async {
+    final encrypted = _encrypted;
+    if (encrypted == null) return;
+    final selected = await openFile(acceptedTypeGroups: [
+      const XTypeGroup(label: 'Audio', extensions: ['flac','mp3','m4a','ogg','opus','wav','aac']),
+    ]);
+    if (selected == null) return;
+    final name = selected.name;
+    final dot = name.lastIndexOf('.');
+    await encrypted.uploadAudio(File(selected.path), {'t':dot>0?name.substring(0,dot):name});
+    final snapshot = await encrypted.snapshot();
+    if (mounted) setState(() => _data = LibraryData.fromJson(snapshot));
   });
 
   Future<void> _logout() => _run(() async {
@@ -125,6 +142,8 @@ class _VpsPilotState extends State<VpsPilot> {
       api?.dispose();
       _api = null;
       _proxy = null;
+      _encrypted?.clear();
+      _encrypted = null;
       _current = null;
       if (mounted) setState(() => _data = null);
     }
@@ -138,6 +157,8 @@ class _VpsPilotState extends State<VpsPilot> {
     final proxy = _proxy;
     if (proxy != null) unawaited(proxy.close());
     _api?.dispose();
+    _encrypted?.clear();
+    _key.dispose();
     _server.dispose();
     _identifier.dispose();
     _password.dispose();
@@ -159,6 +180,7 @@ class _VpsPilotState extends State<VpsPilot> {
     return Scaffold(
       appBar: AppBar(title: const Text('Cavey VPS · Pilot'), actions: [
         if (data != null) ...[
+          IconButton(onPressed: _busy ? null : _upload, icon: const Icon(Icons.upload_file)),
           IconButton(onPressed: _busy ? null : _reload, icon: const Icon(Icons.refresh)),
           IconButton(onPressed: _busy ? null : _logout, icon: const Icon(Icons.logout)),
         ]
@@ -172,7 +194,7 @@ class _VpsPilotState extends State<VpsPilot> {
             constraints: const BoxConstraints(maxWidth: 420),
             child: Padding(padding: const EdgeInsets.all(24), child: Column(
               mainAxisSize: MainAxisSize.min, children: [
-                const Text('Тестовый VPS. Текущая библиотека не изменяется.'),
+                const Text('E2EE pilot. Ключ остаётся на устройстве. Google-библиотека не изменяется.'),
                 TextField(controller: _server, keyboardType: TextInputType.url,
                     decoration: const InputDecoration(labelText: 'https://cavey.example.net')),
                 TextField(controller: _identifier,
@@ -180,6 +202,10 @@ class _VpsPilotState extends State<VpsPilot> {
                 TextField(controller: _password, obscureText: true,
                     enableSuggestions: false, autocorrect: false,
                     decoration: const InputDecoration(labelText: 'Пароль'),
+                    onSubmitted: (_) {}),
+                TextField(controller: _key, obscureText: true,
+                    enableSuggestions: false, autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Ключ библиотеки (64 hex)'),
                     onSubmitted: (_) => _login()),
                 const SizedBox(height: 16),
                 FilledButton(onPressed: _busy ? null : _login, child: const Text('Войти')),

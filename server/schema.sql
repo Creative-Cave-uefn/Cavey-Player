@@ -44,3 +44,5 @@ CREATE TABLE IF NOT EXISTS cavey_changes (
 CREATE TABLE IF NOT EXISTS cavey_legacy_imports (
  id text PRIMARY KEY, manifest jsonb NOT NULL, imported_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS cavey_security_mode (id integer PRIMARY KEY CHECK(id=1), e2ee_required boolean NOT NULL);

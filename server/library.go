@@ -21,6 +21,7 @@ func remove(a []any,s string)[]any{out:=[]any{};for _,v:=range a{if str(v)!=s{ou
 func resolve(d doc,id string)string{m:=asDoc(d["merged"]);seen:=map[string]bool{};for i:=0;i<100;i++{if seen[id]{return ""};seen[id]=true;n:=str(m[id]);if n==""||n==id{return id};id=n};return ""}
 func allowed(u user,owner string)bool{return u.Role=="owner"||u.Role=="admin"||u.identity()==owner}
 func(s *server) operation(w http.ResponseWriter,r *http.Request,u user){
+ if s.strictE2EE{problem(w,409,"encrypted_sync_not_available");return}
  var body struct{ID string `json:"id"`; Op doc `json:"op"`}
  if !readJSON(w,r,&body){return};if !objectRE.MatchString(body.ID)||body.Op==nil{problem(w,400,"invalid_operation");return}
  ctx:=r.Context();tx,e:=s.db.Begin(ctx);if e!=nil{fail(w,e);return};defer tx.Rollback(ctx)
