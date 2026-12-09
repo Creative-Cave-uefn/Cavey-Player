@@ -52,8 +52,12 @@ void main(){
   await j.flush();expect(j.pendingCount,0);expect(rows.length,1);
   expect(persisted['seq'],1);
   final restored=EncryptedJournal(api,root,'index',JournalState.fromJson(persisted),(_)async{});
+  expect(restored.project(base).likes['t'],contains('user')); // no network yet
   await restored.pull();
   expect(restored.project(base).likes['t'],contains('user'));
+  await restored.enqueue({'op':'listenDelta','email':'user','day':'2026-12-09','track':'t','plays':1,'ms':32000});
+  expect(restored.operations.where((op)=>op['op']=='listenDelta').length,1);
+  expect(restored.project(base).tracks['t']!.title,'Track');
   final different=EncryptedJournal(api,root,'index',JournalState(seq:1,hash:List.filled(64,'f').join()),(_)async{});
   await expectLater(different.pull(),throwsFormatException);
   rows.clear();

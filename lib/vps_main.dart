@@ -194,12 +194,13 @@ class _VpsDesktopState extends State<VpsDesktop> {
       final mode=await _api!.request('GET','/v1/security');
       if(mode['e2eeRequired']!=true)throw const FormatException('Encrypted mode required');
       await j.flush();
-      await _uploads?.flush();
+      Object? uploadError;
+      try{await _uploads?.flush();}catch(e){if(_networkError(e))rethrow;uploadError=e;}
       final base=await e.snapshot();
       await _vault.write('catalog-${_profile!}',e.offlineState(base));
       _base=base;_core!.update(j.project(base));
       _offline=false;
-      if(mounted)setState(()=>_message='Синхронизировано');
+      if(mounted)setState(()=>_message=uploadError==null?'Синхронизировано':'Библиотека синхронизирована · очередь загрузок требует повторной попытки');
     }catch(error){
       if(_networkError(error)){
         _offline=true;

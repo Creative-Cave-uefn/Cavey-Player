@@ -90,6 +90,13 @@ void main() {
     expect(data['tracks']['legacy']['t'],'Original');
     expect(data['tracks']['fresh']['t'],'New');
     expect(await (await lib.reader('legacy')).all(),audio);
+    final offline=Map<String,dynamic>.from(jsonDecode(jsonEncode(lib.offlineState(data))) as Map);
+    final restarted=EncryptedLibrary(api,LibraryJoin.parse(joinCode(root,pin('index',idx,'aux'))));
+    expect(restarted.restoreOffline(offline)['tracks']['fresh']['t'],'New');
+    expect(restarted.pinFor('fresh')!.sha,freshPin['sha256']);
+    final broken=Map<String,dynamic>.from(jsonDecode(jsonEncode(offline)) as Map);
+    (broken['base']['tracks'] as Map).remove('fresh');
+    expect(()=>restarted.restoreOffline(broken),throwsFormatException);
     lieAboutHeader=true;
     await expectLater(lib.reader('legacy'),throwsFormatException);
     lieAboutHeader=false;
@@ -98,7 +105,8 @@ void main() {
     snapshot['e2eeCatalogId']='catalog';
     (snapshot['tracks'] as Map).remove('fresh');
     await expectLater(lib.snapshot(),throwsFormatException);
-    lib.clear();
+    await expectLater(restarted.snapshot(),throwsFormatException);
+    restarted.clear();lib.clear();
     api.dispose();
   });
 }

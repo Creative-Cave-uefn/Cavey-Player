@@ -71,7 +71,13 @@ class VpsStatistics {
     entry[1]+=step.inMilliseconds;_heard+=step;
     if(!_counted&&_heard>=const Duration(seconds:30)){entry[0]++;_counted=true;}
   }
-  Future<void> flush()async{
+  Future<void> _tail=Future.value();
+  Future<void> flush(){
+    final next=_tail.then((_)=>_flush());
+    _tail=next.then<void>((_){},onError:(Object _,StackTrace __){});
+    return next;
+  }
+  Future<void> _flush()async{
     // One delta per day/track. Move a copy into the durable journal before
     // subtracting it, so a failed local write does not lose counts.
     for(final key in _unflushed.keys.toList()){

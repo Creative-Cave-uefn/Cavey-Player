@@ -36,3 +36,5 @@ TLS шифрует транспорт, а не содержимое от VPS. Ф
 Обновление v3: исходный перенос теперь включает аутентифицированный индекс immutable объектов, независимый код подключения и проверяемое восстановление исходного архива. Подмена базового каталога/версии объекта отклоняется клиентом. Полный журнал изменений и восстановление новых VPS-записей остаются открытыми.
 
 Windows preview update: DPAPI, journal CAS и checkpoint, PlayerController transport, ciphertext cache, isolated UI реализованы в коде. Полный Shell, device key distribution, social/Jam, analyzer/AutoMix и Android остаются открытыми. См. VPS_WINDOWS_RU.md.
+
+Windows update: offline catalog/journal checkpoint, stats import + encrypted deltas, local artwork/lyrics, bulk persistent ciphertext upload queue and extended library views added. AutoDJ deferred by request. Full Shell, Downloader, Jam, device keys, production and real-device acceptance still open.

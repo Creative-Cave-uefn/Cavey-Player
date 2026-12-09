@@ -47,18 +47,18 @@ class VpsAssets {
     final f=()async{
       for(final id in [track.customCover,track.cover]){
         if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')continue;
-        final b=await (await reader(id)).all(maxBytes:20*1024*1024);
+        final b=await (await reader(id)).all(maxBytes:8*1024*1024);
         if(CoverService.looksLikeImage(b))return b;
       }
       final pic=track.pic;
-      if(pic!=null&&pic.length>0&&pic.length<=20*1024*1024){
+      if(pic!=null&&pic.length>0&&pic.length<=8*1024*1024){
         final b=await range(track.id,pic.offset,pic.offset+pic.length);
         if(CoverService.looksLikeImage(b))return b;
       }
       return null;
     }();
     _covers[key]=f;
-    while(_covers.length>24){_covers.remove(_covers.keys.first);}
+    while(_covers.length>12){_covers.remove(_covers.keys.first);}
     // Failed network loads can be retried on a later visit.
     unawaitedFailure(f,()=>_covers.remove(key));
     return f;

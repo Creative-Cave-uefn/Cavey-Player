@@ -117,8 +117,9 @@ class WindowsUploadQueue {
         }
         // Confirm publication in the authenticated catalog before removing the
         // only local staging copy; a missing/changed track stops the queue.
-        await library.snapshot();
+        final base=await library.snapshot();
         if(library.pinFor(id)?.same(pin)!=true)throw const FormatException('Uploaded track not visible');
+        await vault.write('catalog-$profile',library.offlineState(base));
         _items.removeAt(0);
         try{await _save();}catch(_){_items.insert(0,row);rethrow;}
         await local.delete();
