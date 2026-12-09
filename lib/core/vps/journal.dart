@@ -67,24 +67,27 @@ class EncryptedJournal {
   bool _same(Map a,Map b)=>jsonEncode(a)==jsonEncode(b);
 
   Future<void> _pull() async {
-    if(_seq>100000) throw const FormatException('Journal compaction required');
+    var cursor=_seq, chain=_hash;
+    final added=<Map<String,dynamic>>[];
+    final newSeen=<String,Map<String,dynamic>>{};
+    if(cursor>100000) throw const FormatException('Journal compaction required');
     var pages=0;
     while(true){
       if(++pages>3200) throw const FormatException('Journal too large');
-      final page=await api.request('GET','/v1/e2ee/journal',query:{'after':'$_seq'});
+      final page=await api.request('GET','/v1/e2ee/journal',query:{'after':'$cursor'});
       final head=page['head'],headHash=page['hash'];
-      if(head is! int||head<_seq||head<state.seq||head>100000||
+      if(head is! int||head<cursor||head<state.seq||head>100000||
           headHash is! String||!_hashRE.hasMatch(headHash)){
         throw const FormatException('Journal rollback or invalid head');
       }
       final rows=page['entries'] as List;
-      if(rows.length>32||(_seq<head&&rows.isEmpty))throw const FormatException('Incomplete journal');
+      if(rows.length>32||(cursor<head&&rows.isEmpty))throw const FormatException('Incomplete journal');
       for(final raw in rows){
         final j=raw as Map;
         final id=j['id'],seq=j['seq'],prev=j['previous'],hash=j['hash'],ct=j['ciphertext'];
-        if(id is! String||!_opRE.hasMatch(id)||_seen.containsKey(id)||
-            seq!=_seq+1||prev!=_hash||hash is! String||!_hashRE.hasMatch(hash)||
-            ct is! String||ct.length>90000||_seq>=head){
+        if(id is! String||!_opRE.hasMatch(id)||(_seen.containsKey(id)||newSeen.containsKey(id))||
+            seq!=cursor+1||prev!=chain||hash is! String||!chainRE.hasMatch(hash)||
+            ct is! String||ct.length>90000||cursor>=head){
           throw const FormatException('Journal sequence mismatch');
         }
         final cipher=base64Decode(ct);
@@ -101,10 +104,10 @@ class EncryptedJournal {
         for(final pending in state.pending){
           if(pending['oid']==id&&!_same(pending,op))throw const FormatException('Pending operation differs');
         }
-        _ops.add(op);_seen[id]=op;_seq=seq as int;_hash=hash;
+        added.add(op);newSeen[id]=op;cursor=seq as int;chain=hash;
       }
-      if(_seq==head){
-        if(_hash!=headHash||(_seq==state.seq&&_hash!=state.hash)){
+      if(cursor==head){
+        if(chain!=headHash||(cursor==state.seq&&chain!=state.hash)){
           throw const FormatException('Journal head mismatch');
         }
         break;
@@ -113,12 +116,13 @@ class EncryptedJournal {
     // A restart replays from zero and checks the old durable checkpoint en route.
     final previousSeq=state.seq,previousHash=state.hash;
     final previousPending=List<Map<String,dynamic>>.of(state.pending);
-    state.seq=_seq;state.hash=_hash;
-    state.pending.removeWhere((op)=>_seen.containsKey(op['oid']));
+    state.seq=cursor;state.hash=chain;
+    state.pending.removeWhere((op)=>_seen.containsKey(op['oid'])||newSeen.containsKey(op['oid']));
     try{await persist(state);}catch(_){
       state.seq=previousSeq;state.hash=previousHash;
       state.pending..clear()..addAll(previousPending);rethrow;
     }
+    _seq=cursor;_hash=chain;_ops.addAll(added);_seen.addAll(newSeen);
   }
 
   Future<void> pull()=>_serial(_pull);
