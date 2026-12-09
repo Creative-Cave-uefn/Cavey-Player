@@ -175,11 +175,12 @@ class _VpsDesktopState extends State<VpsDesktop> {
         _refreshToken=saved['refresh'] as String;
         client.onSession=save;
       }
+      library.installAssetPins(journal.assetPins);
       core=await WindowsPlayerCore.create(library,_vault,profile,widget.dir,journal.project(base));
       final assets=VpsAssets(library,core.playback.disk);
       statistics=VpsStatistics(identity,profile,_vault,assets,journal,core.player);
       await statistics.start();
-      final uploads=WindowsUploadQueue(Directory('${widget.dir.path}${Platform.pathSeparator}uploads-$profile'),_vault,profile,identity,library);
+      final uploads=WindowsUploadQueue(Directory('${widget.dir.path}${Platform.pathSeparator}uploads-$profile'),_vault,profile,identity,library,journal:journal);
       await uploads.start();
       if(!mounted||_closing){await statistics.close();await core.close();library.clear();client.dispose();return;}
       _api=client;_encrypted=library;_journal=journal;_core=core;_base=base;_identity=identity;
@@ -216,6 +217,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await j.flush();
       Object? uploadError;
       try{await _uploads?.flush();}catch(e){if(_networkError(e))rethrow;uploadError=e;}
+      await j.flush();
+      e.installAssetPins(j.assetPins);
       final base=await e.snapshot();
       await _vault.write('catalog-${_profile!}',e.offlineState(base));
       _base=base;_core!.update(j.project(base));
@@ -286,6 +289,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
             FilledButton(onPressed:()=>Navigator.pop(ctx,fields.map((k,v)=>MapEntry(k,v.text.trim()))),child:const Text('Сохранить'))]));
       }finally{for(final c in fields.values){c.dispose();}}
       if(result!=null&&result['t']!.isNotEmpty&&mounted)await _op({'op':'editTrack','id':t.id,'fields':result});
+    }else if(action=='cover'){
+      await _pickImage(t.id,'cv');
     }else if(action=='cache'){
       await _run(()async{await _core!.playback.disk.cache(t.id);if(mounted)setState(()=>_message=_core!.playback.disk.has(t.id)?'Зашифрованный файл в кэше':'Кэш занят или недостаточно места');});
     }else if(action=='hide'){
@@ -299,6 +304,18 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await _op({'op':'removeFromPlaylist','id':_playlist,'track':t.id});
     }
   }
+  Future<void> _pickImage(String target,String field)=>_run(()async{
+    final selected=await openFile(acceptedTypeGroups:[const XTypeGroup(label:'Изображение',extensions:['png','jpg','jpeg','webp'])]);
+    if(selected==null)return;
+    await _uploads!.enqueueImage(File(selected.path),target,field);
+    await _sync();
+  });
+  Widget _image(String? id,{double size=44,IconData fallback=Icons.person_outline})=>
+    FutureBuilder<Uint8List?>(future:_assets!.image(id),builder:(_,s){
+      final b=s.data;
+      return SizedBox(width:size,height:size,child:b==null?Icon(fallback):
+        Image.memory(b,fit:BoxFit.cover,cacheWidth:160,errorBuilder:(_,__,___)=>Icon(fallback)));
+    });
   Future<void> _stopJam()async{
     final jam=_jam;_jam=null;
     jam?.removeListener(_jamChanged);
@@ -344,19 +361,25 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Компания'),
       content:SizedBox(width:560,child:ListView(shrinkWrap:true,children:[
-        ListTile(title:Text(_nickname),subtitle:Text(_identity),trailing:TextButton(onPressed:()=>Navigator.pop(ctx,'nick'),child:const Text('Изменить'))),
+        ListTile(leading:_image(core.library.data.edits['u:$_identity']?['av']),title:Text(_nickname),subtitle:Text(_identity),trailing:TextButton(onPressed:()=>Navigator.pop(ctx,'nick'),child:const Text('Изменить'))),
+        ListTile(title:const Text('Аватар'),onTap:()=>Navigator.pop(ctx,'avatar')),
+        ListTile(title:const Text('Баннер'),onTap:()=>Navigator.pop(ctx,'banner'),leading:_image(core.library.data.edits['u:$_identity']?['bn'],fallback:Icons.image_outlined)),
         SwitchListTile(value:publish,title:const Text('Показывать, что я слушаю'),subtitle:const Text('Только доверенной группе. Статус истекает через 45 секунд.'),
           onChanged:(_)=>Navigator.pop(ctx,'presence')),
         const Divider(),
         if(peer.members.isEmpty)const Text('Нет полученных активных статусов.'),
         for(final e in peer.members.values)if(e['email']!=_identity)
-          ListTile(leading:const Icon(Icons.person_outline),title:Text('${e['name']}'),
+          ListTile(leading:_image(core.library.data.edits['u:${e['email']}']?['av']),title:Text('${e['name']}'),
             subtitle:Text(core.library.data.tracks[e['track']]?.title??'В сети')),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
     if(!mounted)return;
     if(action=='nick'){
       final name=await _ask('Имя профиля',_nickname);
       if(name!=null&&name.isNotEmpty&&name.length<=100&&mounted)await _op({'op':'setMeta','meta':{'u:$_identity':{'nick':name}}});
+    }else if(action=='avatar'){
+      await _pickImage('u:$_identity','av');
+    }else if(action=='banner'){
+      await _pickImage('u:$_identity','bn');
     }else if(action=='presence'){
       await _run(()async{
         core.library.settings.view['vps.presence']=publish?'0':'1';
@@ -448,7 +471,9 @@ class _VpsDesktopState extends State<VpsDesktop> {
   }
   Future<void> _playlistMenu(Playlist p,String action)async{
     if(p.by!=_identity)return;
-    if(action=='rename'){
+    if(action=='cover'){
+      await _pickImage('pl:${p.id}','cv');
+    }else if(action=='rename'){
       final name=await _ask('Название плейлиста',p.name);
       if(name!=null&&name.isNotEmpty&&mounted)await _op({'op':'renamePlaylist','id':p.id,'name':name});
     }else if(action=='public'){
@@ -492,7 +517,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
         });
       })),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
   }
-  Widget _art(Track t)=>FutureBuilder<Uint8List?>(future:_assets!.cover(t),builder:(_,s){
+  Widget _art(Track t)=>FutureBuilder<Uint8List?>(future:_assets!.cover(t,albumCover:_core!.library.albumCover(t.albumKey)),builder:(_,s){
     final b=s.data;
     return SizedBox(width:44,height:44,child:b==null?const Icon(Icons.album):
       Image.memory(b,fit:BoxFit.cover,cacheWidth:96,errorBuilder:(_,__,___)=>const Icon(Icons.album)));
@@ -559,9 +584,10 @@ class _VpsDesktopState extends State<VpsDesktop> {
         ListTile(title:const Text('Скрытые'),selected:_section=='hidden',onTap:()=>_select('hidden')),
         ListTile(title:const Text('Плейлисты'),trailing:IconButton(onPressed:_busy?null:_newPlaylist,icon:const Icon(Icons.add))),
         Expanded(child:ListView(children:[for(final p in d.playlists.where((p)=>p.by==_identity||d.edits['pl:${p.id}']?['pub']=='1'))
-          ListTile(title:Text(p.name),selected:_playlist==p.id,onTap:()=>_select('tracks',playlist:p.id),
+          ListTile(leading:_image(d.edits['pl:${p.id}']?['cv'],fallback:Icons.queue_music),title:Text(p.name),selected:_playlist==p.id,onTap:()=>_select('tracks',playlist:p.id),
             trailing:p.by==_identity?PopupMenuButton<String>(enabled:!_busy,onSelected:(a)=>_playlistMenu(p,a),itemBuilder:(_)=>[
               const PopupMenuItem(value:'rename',child:Text('Переименовать')),
+              const PopupMenuItem(value:'cover',child:Text('Обложка')),
               PopupMenuItem(value:'public',child:Text(d.edits['pl:${p.id}']?['pub']=='1'?'Скрыть из общего списка':'Показать в общем списке')),
               const PopupMenuItem(value:'delete',child:Text('Удалить'))]):null)]))
       ])),
@@ -588,6 +614,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
               PopupMenuButton<String>(enabled:!_busy,onSelected:(a)=>_trackMenu(t,a),itemBuilder:(_)=>[
                 const PopupMenuItem(value:'add',child:Text('В плейлист')),
                 const PopupMenuItem(value:'edit',child:Text('Изменить метаданные')),
+                const PopupMenuItem(value:'cover',child:Text('Изменить обложку')),
                 const PopupMenuItem(value:'cache',child:Text('Сохранить зашифрованный файл')),
                 PopupMenuItem(value:'hide',child:Text(d.hidden.contains(t.id)?'Вернуть':'Скрыть')),
                 if(selected?.by==_identity)const PopupMenuItem(value:'remove',child:Text('Убрать из плейлиста')),

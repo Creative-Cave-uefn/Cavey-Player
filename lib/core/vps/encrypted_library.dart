@@ -14,6 +14,7 @@ class EncryptedLibrary {
   TrustedInventory? _inventory;
   final _newPins = <String,ObjectPin>{};
   final _newMeta = <String,String>{};
+  final _assetPins=<String,ObjectPin>{};
   EncryptedLibrary(this.api, this.join);
 
   Future<V2Reader> _pinnedReader(ObjectPin pin) async {
@@ -69,7 +70,18 @@ class EncryptedLibrary {
     return base;
   }
 
-  ObjectPin? pinFor(String id)=>_inventory?.objects[id]??_newPins[id];
+  void installAssetPins(Iterable<ObjectPin> pins){
+    final next=<String,ObjectPin>{};
+    for(final pin in pins){
+      if(pin.kind!='image'||pin.id==join.index.id||_inventory?.objects.containsKey(pin.id)==true||
+          _newPins.containsKey(pin.id)||(next[pin.id]!=null&&!next[pin.id]!.same(pin))){
+        throw const FormatException('Conflicting image pin');
+      }
+      next[pin.id]=pin;
+    }
+    _assetPins..clear()..addAll(next);
+  }
+  ObjectPin? pinFor(String id)=>_inventory?.objects[id]??_newPins[id]??_assetPins[id];
 
   Future<V2Reader> reader(String id) async {
     final pin = pinFor(id);
@@ -115,7 +127,7 @@ class EncryptedLibrary {
         tracks[e.key] = old;
         continue;
       }
-      if (inventory.objects.containsKey(e.key)) {
+      if (inventory.objects.containsKey(e.key)||_assetPins.containsKey(e.key)) {
         throw const FormatException('Unexpected indexed object in track list');
       }
       final encoded = stub['e2eeTrack'] as String;
@@ -225,7 +237,7 @@ class EncryptedLibrary {
       await dir.delete(recursive:true);
     }
   }
-  void clear() { join.clear(); _inventory = null; _newPins.clear(); _newMeta.clear(); }
+  void clear() { join.clear(); _inventory = null; _newPins.clear(); _newMeta.clear(); _assetPins.clear(); }
 }
 
 /// Loopback-only range server. Plaintext is never stored in a temporary file.

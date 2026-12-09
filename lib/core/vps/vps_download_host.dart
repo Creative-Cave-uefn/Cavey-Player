@@ -100,7 +100,10 @@ class VpsDownloadHost {
           await journal.enqueue({'op':'editTrack','id':id,'fields':fields});
           _metadata[id]={...?_metadata[id],...fields};
         }
-        if(call['coverFile'] is String)log('Отдельная обложка пока не переносится; встроенная сохранена.');
+        if(call['coverFile'] is String){
+          try{final cover=await file(call['coverFile'],image:true);await queue.enqueueImage(cover,id,'cv');}
+          catch(_){log('Не удалось подготовить отдельную обложку; аудио сохранено.');}
+        }
         onChanged();return true;
       case 'playlist':
         if(!job.makePlaylist)return {'id':'','created':false,'added':0};
@@ -123,8 +126,11 @@ class VpsDownloadHost {
         job.playlistId=id;job.playlistName=name;onChanged();
         return {'id':id,'created':existing==null,'added':fresh.length};
       case 'playlistCover':
-        log('Отдельные обложки плейлистов пока не переносятся в VPS.');
-        return true;
+        final id=_text(call['id']);
+        if(id.isEmpty||id!=job.playlistId)throw const FormatException('Cannot edit another playlist');
+        try{await queue.enqueueImage(await file(call['file'],image:true),'pl:$id','cv');}
+        catch(_){log('Не удалось подготовить обложку плейлиста.');}
+        onChanged();return true;
       default:
         throw const FormatException('Unsupported VPS downloader operation');
     }

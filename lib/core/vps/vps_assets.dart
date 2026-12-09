@@ -40,12 +40,17 @@ class VpsAssets {
     _manifest=next;
     try{return await next;}catch(_){if(identical(_manifest,next))_manifest=null;rethrow;}
   }
-  Future<Uint8List?> cover(Track track){
-    final key='${track.id}|${track.customCover}|${track.cover}|${track.modified}';
+  Future<Uint8List?> image(String? id)async{
+    if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')return null;
+    final bytes=await (await reader(id)).all(maxBytes:8*1024*1024);
+    return CoverService.looksLikeImage(bytes)?bytes:null;
+  }
+  Future<Uint8List?> cover(Track track,{String? albumCover}){
+    final key='${track.id}|${track.customCover}|${track.cover}|${track.modified}|$albumCover';
     final found=_covers.remove(key);
     if(found!=null){_covers[key]=found;return found;}
     final f=()async{
-      for(final id in [track.customCover,track.cover]){
+      for(final id in [track.customCover,albumCover,track.cover]){
         if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')continue;
         final b=await (await reader(id)).all(maxBytes:8*1024*1024);
         if(CoverService.looksLikeImage(b))return b;
