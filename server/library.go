@@ -10,7 +10,7 @@ import (
 
  "github.com/jackc/pgx/v5"
 )
-type doc map[string]any
+type doc = map[string]any
 func asDoc(v any) doc { m,_:=v.(map[string]any);return m }
 func str(v any) string { s,_:=v.(string);return s }
 func arr(v any) []any { a,_:=v.([]any);return a }
@@ -70,6 +70,9 @@ func apply(d,op doc,u user)error{
    if op["after"]!=nil{after:=resolve(d,str(op["after"]));if !contains(a,after){return bad};for i,v:=range a{if str(v)==after{pos=i+1;break}}}
    a=append(a,nil);copy(a[pos+1:],a[pos:]);a[pos]=t;p["items"]=a
   }
+ case "setPlaylistPublic":
+  p,_:=find(id);on,ok:=op["on"].(bool);if p==nil||!ok||!allowed(u,str(p["by"])){return errors.New("not_allowed_or_missing")}
+  value:="";if on{value="1"};obj(obj(d,"edits"),"pl:"+id)["pub"]=value
  case "editTrack":
   t:=asDoc(tracks[id]);if t==nil||!allowed(u,str(t["by"])){return errors.New("not_allowed_or_missing")}
   fields:=asDoc(op["fields"]);if len(fields)==0{return bad};allowedFields:=map[string]bool{"t":true,"a":true,"al":true,"aa":true,"y":true,"n":true,"dn":true}
@@ -77,4 +80,24 @@ func apply(d,op doc,u user)error{
  default:return errors.New("operation_not_supported")
  }
  return nil
+}
+
+ // Never send another user's private playlist in the compatibility snapshot.
+ // Change notifications expose revisions only; callers reload their own projection.
+func visibleSnapshot(d doc,u user)doc{
+ edits:=obj(d,"edits");visible:=[]any{};hidden:=map[string]bool{}
+ for _,v:=range arr(d["playlists"]){
+  p:=asDoc(v);id,by:=str(p["id"]),str(p["by"])
+  if by==""||by==u.identity()||str(asDoc(edits["pl:"+id])["pub"])=="1"{visible=append(visible,v)}else{hidden[id]=true;delete(edits,"pl:"+id)}
+ }
+ d["playlists"]=visible
+ for k,v:=range edits{
+  if !strings.HasPrefix(k,"u:")||k=="u:"+u.identity(){continue}
+  m:=asDoc(v);for id:=range hidden{delete(m,"fp:"+id)}
+  // Pins are personal settings; another person's pin order is unnecessary.
+  delete(m,"pins")
+ }
+ // Old operation IDs are imported but not exposed to unrelated accounts.
+ delete(d,"appliedOps")
+ return d
 }

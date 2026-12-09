@@ -166,11 +166,17 @@ func(s *server) allowLogin(key string)bool{
  if len(s.limits)>4096{for k,a:=range s.limits{if now.After(a.until){delete(s.limits,k)}};if len(s.limits)>4096{return false}}
  a:=s.limits[key];if now.After(a.until){a=attempt{until:now.Add(time.Minute)}};a.count++;s.limits[key]=a;return a.count<=12
 }
+// API is only reachable on the private Docker network; Caddy overwrites untrusted XFF.
+func clientIP(r *http.Request)string {
+ x:=strings.Split(r.Header.Get("X-Forwarded-For"),",")
+ if len(x)>0&&strings.TrimSpace(x[len(x)-1])!=""{return strings.TrimSpace(x[len(x)-1])}
+ return strings.Split(r.RemoteAddr,":")[0]
+}
 func(s *server) login(w http.ResponseWriter,r *http.Request){
  var body struct{ Identifier string `json:"identifier"`; Password string `json:"password"` }
  if !readJSON(w,r,&body){return}
  id:=strings.ToLower(strings.TrimSpace(body.Identifier));if len(id)>254||len(id)==0||len(body.Password)>256{problem(w,401,"invalid_credentials");return}
- if !s.allowLogin(id){problem(w,429,"rate_limited");return}
+ if !s.allowLogin("user:"+id)||!s.allowLogin("ip:"+clientIP(r)){problem(w,429,"rate_limited");return}
  select{case s.authSlots<-struct{}{}:defer func(){<-s.authSlots}();default:problem(w,429,"rate_limited");return}
  var u user;var hash string;var disabled bool
  ctx:=r.Context()
@@ -212,11 +218,13 @@ func(s *server) library(w http.ResponseWriter,r *http.Request,u user){
  var rev int64;var raw json.RawMessage
  e:=s.db.QueryRow(r.Context(),"SELECT revision,snapshot FROM cavey_library WHERE id=1").Scan(&rev,&raw);if e!=nil{fail(w,e);return}
  tag:=fmt.Sprintf("\"library-%d\"",rev);w.Header().Set("ETag",tag);if r.Header.Get("If-None-Match")==tag{w.WriteHeader(304);return}
- reply(w,200,map[string]any{"revision":rev,"snapshot":raw})
+ var d doc
+ if e=json.Unmarshal(raw,&d);e!=nil{fail(w,e);return}
+ reply(w,200,map[string]any{"revision":rev,"snapshot":visibleSnapshot(d,u)})
 }
 func(s *server) changes(w http.ResponseWriter,r *http.Request,u user){
  after,e:=strconv.ParseInt(r.URL.Query().Get("after"),10,64);if e!=nil||after<0{problem(w,400,"invalid_cursor");return}
- rows,e:=s.db.Query(r.Context(),"SELECT revision,event FROM cavey_changes WHERE revision>$1 ORDER BY revision LIMIT 200",after);if e!=nil{fail(w,e);return};defer rows.Close()
- events:=[]map[string]any{};for rows.Next(){var rev int64;var raw json.RawMessage;if e=rows.Scan(&rev,&raw);e!=nil{fail(w,e);return};events=append(events,map[string]any{"revision":rev,"event":raw})};if e=rows.Err();e!=nil{fail(w,e);return}
+ rows,e:=s.db.Query(r.Context(),"SELECT revision FROM cavey_changes WHERE revision>$1 ORDER BY revision LIMIT 200",after);if e!=nil{fail(w,e);return};defer rows.Close()
+ events:=[]map[string]any{};for rows.Next(){var rev int64;if e=rows.Scan(&rev);e!=nil{fail(w,e);return};events=append(events,map[string]any{"revision":rev,"type":"library.changed"})};if e=rows.Err();e!=nil{fail(w,e);return}
  reply(w,200,map[string]any{"events":events})
 }
