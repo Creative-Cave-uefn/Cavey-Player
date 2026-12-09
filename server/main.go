@@ -38,6 +38,7 @@ type server struct {
  db *pgxpool.Pool
  root string
  maxUpload int64
+ storageLimit int64
  strictE2EE bool
  authSlots chan struct{}
  limitMu sync.Mutex
@@ -91,6 +92,7 @@ func run() error {
  s:=&server{db:db,root:env("CAVEY_STORAGE","/data"),authSlots:make(chan struct{},2),limits:map[string]attempt{}}
  mode:=env("CAVEY_E2EE_REQUIRED","false");if mode!="true"&&mode!="false"{return errors.New("CAVEY_E2EE_REQUIRED must be true or false")};s.strictE2EE=mode=="true"
  s.maxUpload,e=strconv.ParseInt(env("CAVEY_MAX_UPLOAD_BYTES","1073741824"),10,64); if e!=nil || s.maxUpload<1 {return errors.New("invalid CAVEY_MAX_UPLOAD_BYTES")}
+ s.storageLimit,e=strconv.ParseInt(env("CAVEY_STORAGE_LIMIT_BYTES","0"),10,64);if e!=nil||s.storageLimit<0{return errors.New("invalid CAVEY_STORAGE_LIMIT_BYTES")}
  for _,p:=range []string{"objects","staging"} { if e=os.MkdirAll(filepath.Join(s.root,p),0700);e!=nil{return e} }
  // Serialize schema initialization even when multiple CLI commands start.
  tx,e:=db.Begin(ctx);if e!=nil{return e}; defer tx.Rollback(ctx)
@@ -103,6 +105,7 @@ func run() error {
   case "user-password": return s.changePassword(ctx,os.Args[2:])
   case "user-disable": if len(os.Args)!=3{return errors.New("usage: user-disable username")}; return s.disableUser(ctx,os.Args[2])
   case "import-legacy": if len(os.Args)!=3{return errors.New("usage: import-legacy /export/manifest.json")}; return s.importLegacy(ctx,os.Args[2])
+  case "storage-verify": if len(os.Args)!=2{return errors.New("usage: storage-verify")};return s.verifyStorage(ctx)
   case "serve":
   default: return errors.New("unknown command")
   }
@@ -113,6 +116,7 @@ func run() error {
  mux.HandleFunc("POST /v1/auth/refresh",s.refresh)
  mux.HandleFunc("POST /v1/auth/logout",s.logout)
  mux.HandleFunc("GET /v1/security",s.protected(func(w http.ResponseWriter,r *http.Request,u user){reply(w,200,map[string]bool{"e2eeRequired":s.strictE2EE})}))
+ mux.HandleFunc("GET /v1/storage",s.protected(s.storageStatus))
  mux.HandleFunc("GET /v1/me",s.protected(func(w http.ResponseWriter,r *http.Request,u user){reply(w,200,u)}))
  mux.HandleFunc("GET /v1/library",s.protected(s.library))
  mux.HandleFunc("POST /v1/library/ops",s.protected(s.operation))
@@ -138,9 +142,13 @@ func run() error {
   mux.ServeHTTP(w,r)
  }),ReadHeaderTimeout:5*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:32768}
  stop,done:=signal.NotifyContext(ctx,os.Interrupt,syscall.SIGTERM);defer done()
- go func(){<-stop.Done();c,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel();_ = h.Shutdown(c)}()
+ shutdownDone:=make(chan struct{})
+ go func(){defer close(shutdownDone);<-stop.Done();c,cancel:=context.WithTimeout(context.Background(),40*time.Second);defer cancel();if h.Shutdown(c)!=nil{_ = h.Close()}}()
  log.Print("Cavey server listening on ",h.Addr)
- if e=h.ListenAndServe(); e!=nil && !errors.Is(e,http.ErrServerClosed){return e};return nil
+ e=h.ListenAndServe()
+ done()
+ <-shutdownDone
+ if e!=nil&&!errors.Is(e,http.ErrServerClosed){return e};return nil
 }
 func reply(w http.ResponseWriter,status int,v any){ w.Header().Set("Content-Type","application/json");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v) }
 func problem(w http.ResponseWriter,status int,code string){reply(w,status,map[string]string{"error":code})}

@@ -55,6 +55,9 @@ func(s *server) beginUpload(w http.ResponseWriter,r *http.Request,u user){
  // Reserve at most 4 incomplete uploads per user; serialize reservations.
  ctx:=r.Context();tx,e:=s.db.Begin(ctx);if e!=nil{fail(w,e);return};defer tx.Rollback(ctx)
  if _,e=tx.Exec(ctx,"SELECT id FROM cavey_users WHERE id=$1 FOR UPDATE",u.ID);e!=nil{fail(w,e);return}
+ if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(69813562)");e!=nil{fail(w,e);return}
+ used,reserved,e:=storageTotals(ctx,tx);if e!=nil{fail(w,e);return}
+ if !withinQuota(s.storageLimit,used,reserved,b.Size){problem(w,507,"storage_quota_exceeded");return}
  var count int;if e=tx.QueryRow(ctx,"SELECT count(*) FROM cavey_uploads WHERE user_id=$1 AND NOT completed",u.ID).Scan(&count);e!=nil{fail(w,e);return};if count>=4{problem(w,429,"too_many_uploads");return}
  id:=random(16);if s.strictE2EE{id=b.ObjectID;var exists bool;if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM cavey_objects WHERE id=$1 UNION ALL SELECT 1 FROM cavey_uploads WHERE id=$1)",id).Scan(&exists);e!=nil{fail(w,e);return};if exists{problem(w,409,"object_exists");return}};meta,e:=json.Marshal(b.Metadata);if e!=nil{fail(w,e);return}
  _,e=tx.Exec(ctx,"INSERT INTO cavey_uploads(id,user_id,size,sha256,kind,content_type,metadata) VALUES($1,$2,$3,$4,$5,$6,$7)",id,u.ID,b.Size,b.Hash,b.Kind,b.CT,meta)

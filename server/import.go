@@ -55,9 +55,15 @@ func(s *server) importLegacy(ctx context.Context,path string)error{
  // Import is offline-only; immutable objects are copied into same-filesystem staging.
  // DB is committed only after all referenced files pass verification.
  tx,e:=s.db.Begin(ctx);if e!=nil{return e};defer tx.Rollback(ctx)
+ if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(69813562)");e!=nil{return e}
  rev,_,e:=lockLibrary(ctx,tx);if e!=nil{return e}
  var already bool;if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM cavey_legacy_imports WHERE id=$1)",importID).Scan(&already);e!=nil{return e};if already{return nil}
  if rev!=0{return errors.New("refusing to overwrite an active library; use a fresh database for final import")}
+ used,reserved,e:=storageTotals(ctx,tx);if e!=nil{return e}
+ for _,f:=range m.Files{
+  if !withinQuota(s.storageLimit,used,reserved,f.Size){return errors.New("import exceeds storage quota")}
+  if f.Size>int64(^uint64(0)>>1)-used{return errors.New("storage size overflow")};used+=f.Size
+ }
  for _,f:=range m.Files{
   ct:=f.ContentType;kind:=f.Kind;if kind!="audio"&&kind!="image"{kind="aux";ct="application/octet-stream"}else if !validContent(kind,ct){ct="application/octet-stream"}
   target:=s.objectPath(f.SHA)
