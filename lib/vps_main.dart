@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard,ClipboardData;
 import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'package:path_provider/path_provider.dart';
 import 'dart:typed_data' show Uint8List;
@@ -17,6 +18,8 @@ import 'core/vps/vps_statistics.dart';
 import 'core/vps/windows_upload_queue.dart';
 import 'core/dl/service.dart';
 import 'core/vps/vps_download_host.dart';
+import 'core/vps/vps_jam.dart';
+import 'core/vps/vps_presence.dart';
 import 'ui/theme.dart';
 import 'core/models.dart';
 import 'core/player.dart';
@@ -75,6 +78,11 @@ class _VpsDesktopState extends State<VpsDesktop> {
   WindowsUploadQueue? _uploads;
   DownloadService? _downloads;
   VpsDownloadHost? _downloadHost;
+  VpsJam? _jam;
+  VpsPresence? _presence;
+  String get _nickname=>_core?.library.data.edits['u:$_identity']?['nick']??_identity;
+  bool get _following=>_jam?.following??false;
+  void _jamChanged(){if(mounted&&!_closing)setState((){});}
   Map<String,dynamic>? _savedSession;
   bool _networkError(Object e)=>e is SocketException||e is TimeoutException;
 
@@ -180,6 +188,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
         if(!mounted||_closing||_core==null||_base==null)return;
         _core!.update(journal.project(_base!));setState(()=>_message='Загрузчик: файл в защищённой очереди');
       });
+      _jam=VpsJam(client,core.player,join.index.id,identity)..addListener(_jamChanged);
+      _presence=VpsPresence(client,join.root,join.index.id,identity,core.player);
       _downloadHost=host;
       _downloads=DownloadService(core.library,Directory('${widget.dir.path}${Platform.pathSeparator}downloader-$profile'),alternateHost:host.call);
       _timer?.cancel();
@@ -210,10 +220,13 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await _vault.write('catalog-${_profile!}',e.offlineState(base));
       _base=base;_core!.update(j.project(base));
       _offline=false;
+      try{
+        await _presence?.refresh(nickname:_nickname,publish:_core!.library.settings.viewOf('vps.presence','0')=='1');
+      }catch(_){_presence?.clear();}
       if(mounted)setState(()=>_message=uploadError==null?'Синхронизировано':'Библиотека синхронизирована · очередь загрузок требует повторной попытки');
     }catch(error){
       if(_networkError(error)){
-        _offline=true;
+        _offline=true;_presence?.clear();
         if(mounted)setState(()=>_message='Офлайн · изменения сохранены локально');
         return;
       }
@@ -286,6 +299,72 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await _op({'op':'removeFromPlaylist','id':_playlist,'track':t.id});
     }
   }
+  Future<void> _stopJam()async{
+    final jam=_jam;_jam=null;
+    jam?.removeListener(_jamChanged);
+    try{await jam?.close();}finally{_presence?.clear();_presence=null;}
+  }
+  Future<void> _showJam()async{
+    final jam=_jam;if(jam==null)return;
+    if(jam.active){
+      final choice=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+        title:Text(jam.host?'Jam · организатор':'Jam · слушатель'),
+        content:Text('Организатор: ${jam.hostName??"—"}\nКод комнаты содержит секретный ключ. Передавайте только участникам.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть')),
+          TextButton(onPressed:()=>Navigator.pop(ctx,'copy'),child:const Text('Копировать приглашение')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,'leave'),child:Text(jam.host?'Завершить':'Выйти'))]));
+      if(!mounted)return;
+      if(choice=='copy'&&jam.code!=null){await Clipboard.setData(ClipboardData(text:jam.code!));}
+      if(choice=='leave')await _run(jam.leave);
+      return;
+    }
+    final choice=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Совместное прослушивание'),
+      content:const Text('Один организатор управляет очередью и позицией. Музыка воспроизводится каждым клиентом отдельно, без Google Drive и ntfy.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Отмена')),
+        TextButton(onPressed:()=>Navigator.pop(ctx,'join'),child:const Text('Подключиться')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,'create'),child:const Text('Создать комнату'))]));
+    if(!mounted)return;
+    if(choice=='create'){
+      await _run(()async{await jam.create();});
+      if(mounted&&jam.active)await _showJam();
+    }else if(choice=='join'){
+      final c=TextEditingController();
+      try{
+        final code=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Код CAVEYJAM1'),
+          content:TextField(controller:c,obscureText:true,enableSuggestions:false,autocorrect:false),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Отмена')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,c.text.trim()),child:const Text('Войти'))]));
+        if(code!=null&&mounted)await _run(()=>jam.join(code));
+      }finally{c.dispose();}
+    }
+  }
+  Future<void> _showCompany()async{
+    final core=_core,peer=_presence;if(core==null||peer==null)return;
+    final publish=core.library.settings.viewOf('vps.presence','0')=='1';
+    final action=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Компания'),
+      content:SizedBox(width:560,child:ListView(shrinkWrap:true,children:[
+        ListTile(title:Text(_nickname),subtitle:Text(_identity),trailing:TextButton(onPressed:()=>Navigator.pop(ctx,'nick'),child:const Text('Изменить'))),
+        SwitchListTile(value:publish,title:const Text('Показывать, что я слушаю'),subtitle:const Text('Только доверенной группе. Статус истекает через 45 секунд.'),
+          onChanged:(_)=>Navigator.pop(ctx,'presence')),
+        const Divider(),
+        if(peer.members.isEmpty)const Text('Нет полученных активных статусов.'),
+        for(final e in peer.members.values)if(e['email']!=_identity)
+          ListTile(leading:const Icon(Icons.person_outline),title:Text('${e['name']}'),
+            subtitle:Text(core.library.data.tracks[e['track']]?.title??'В сети')),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
+    if(!mounted)return;
+    if(action=='nick'){
+      final name=await _ask('Имя профиля',_nickname);
+      if(name!=null&&name.isNotEmpty&&name.length<=100&&mounted)await _op({'op':'setMeta','meta':{'u:$_identity':{'nick':name}}});
+    }else if(action=='presence'){
+      await _run(()async{
+        core.library.settings.view['vps.presence']=publish?'0':'1';
+        await core.library.saveSettings();
+        await _sync();
+      });
+    }
+  }
   Future<void> _stopDownloads()async{
     final downloads=_downloads;
     _downloads=null;
@@ -345,6 +424,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
       api?.onSession=null;
       await _vault.delete('session');
       await _stopDownloads();
+      await _stopJam();
       await _stats?.close();
       await core?.close();
       await api?.logout();
@@ -361,7 +441,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final core=_core,api=_api,encrypted=_encrypted;
     api?.onSession=null;
     unawaited(()async{
-      try{await _stopDownloads();await _stats?.close();await core?.close();}finally{encrypted?.clear();api?.dispose();await widget.lock.close();}
+      try{await _stopDownloads();await _stopJam();await _stats?.close();await core?.close();}finally{encrypted?.clear();api?.dispose();await widget.lock.close();}
     }());
     for(final c in [_server,_identifier,_password,_code,_search]){c.dispose();}
     super.dispose();
@@ -408,7 +488,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
           final active=ly.synced?ly.indexAt(pos):-1;
           return ListView.builder(itemCount:ly.lines.length,itemBuilder:(_,i)=>ListTile(
             title:Text(ly.lines[i].text,style:TextStyle(color:i==active?Theme.of(ctx).colorScheme.primary:null)),
-            onTap:ly.lines[i].at==null?null:()=>p.seek(ly.lines[i].at!)));
+            onTap:_following||ly.lines[i].at==null?null:()=>p.seek(ly.lines[i].at!)));
         });
       })),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
   }
@@ -423,6 +503,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
     return Scaffold(
       appBar:AppBar(title:const Text('Cavey VPS · Windows preview'),actions:[
         if(core!=null)...[
+          IconButton(onPressed:_busy||_offline?null:_showJam,tooltip:'Jam',icon:Icon(Icons.groups,color:_jam?.active==true?Theme.of(context).colorScheme.primary:null)),
+          IconButton(onPressed:_busy?null:_showCompany,tooltip:'Компания',icon:const Icon(Icons.people_outline)),
           IconButton(onPressed:_busy?null:_showDownloads,tooltip:'Cavey Downloader',icon:const Icon(Icons.download)),
           IconButton(onPressed:_busy?null:_showStats,tooltip:'Статистика',icon:const Icon(Icons.bar_chart)),
           IconButton(onPressed:_busy?null:_showLyrics,tooltip:'Текст песни',icon:const Icon(Icons.lyrics)),
@@ -433,6 +515,9 @@ class _VpsDesktopState extends State<VpsDesktop> {
       ]),
       body:Column(children:[
         if(_busy)const LinearProgressIndicator(),
+        if(_jam?.active==true||_jam?.error!=null)ListTile(dense:true,leading:const Icon(Icons.groups),
+          title:Text(_jam?.error??(_following?'Jam · слушатель':'Jam · организатор')),
+          trailing:TextButton(onPressed:_busy?null:()=>_run(_jam!.leave),child:const Text('Выйти'))),
         if(_error!=null)Padding(padding:const EdgeInsets.all(8),child:Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error))),
         if(core==null)Expanded(child:Center(child:SingleChildScrollView(child:SizedBox(width:460,child:Padding(
           padding:const EdgeInsets.all(24),child:Column(children:[
@@ -496,7 +581,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
         Expanded(child:ListView.builder(itemCount:tracks.length,itemBuilder:(_,i){
           final t=tracks[i];final liked=d.likes[t.id]?.contains(_identity)==true;
           return ListTile(leading:_art(t),title:Text(t.title),subtitle:Text('${t.displayArtist} · ${t.displayAlbum}'),
-            onTap:()=>core.player.playTracks(tracks,i,playlistId:selected?.id),
+            onTap:_following?null:()=>core.player.playTracks(tracks,i,playlistId:selected?.id),
             trailing:Row(mainAxisSize:MainAxisSize.min,children:[
               IconButton(onPressed:_busy?null:()=>_op({'op':'like','id':t.id,'email':_identity,'on':!liked,'ts':DateTime.now().millisecondsSinceEpoch}),
                 icon:Icon(liked?Icons.favorite:Icons.favorite_border)),
@@ -518,13 +603,13 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final pos=p.position.value.inMilliseconds.clamp(0,max);
     return Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Column(children:[
       Text(p.current?.title??'Ничего не воспроизводится'),
-      Slider(value:pos.toDouble(),max:max>0?max.toDouble():1,onChanged:max>0?(v)=>p.seek(Duration(milliseconds:v.round())):null),
+      Slider(value:pos.toDouble(),max:max>0?max.toDouble():1,onChanged:max>0&&!_following?(v)=>p.seek(Duration(milliseconds:v.round())):null),
       Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-        IconButton(onPressed:p.toggleShuffle,icon:Icon(Icons.shuffle,color:p.shuffle?Theme.of(context).colorScheme.primary:null)),
-        IconButton(onPressed:p.previous,icon:const Icon(Icons.skip_previous)),
-        IconButton(onPressed:p.toggle,icon:Icon(p.playing?Icons.pause_circle:Icons.play_circle,size:36)),
-        IconButton(onPressed:()=>p.next(),icon:const Icon(Icons.skip_next)),
-        IconButton(onPressed:p.cycleRepeat,icon:Icon(p.repeat==RepeatSetting.one?Icons.repeat_one:Icons.repeat,
+        IconButton(onPressed:_following?null:p.toggleShuffle,icon:Icon(Icons.shuffle,color:p.shuffle?Theme.of(context).colorScheme.primary:null)),
+        IconButton(onPressed:_following?null:p.previous,icon:const Icon(Icons.skip_previous)),
+        IconButton(onPressed:_following?null:p.toggle,icon:Icon(p.playing?Icons.pause_circle:Icons.play_circle,size:36)),
+        IconButton(onPressed:_following?null:()=>p.next(),icon:const Icon(Icons.skip_next)),
+        IconButton(onPressed:_following?null:p.cycleRepeat,icon:Icon(p.repeat==RepeatSetting.one?Icons.repeat_one:Icons.repeat,
           color:p.repeat!=RepeatSetting.off?Theme.of(context).colorScheme.primary:null)),
         SizedBox(width:120,child:Slider(value:p.volume.clamp(0,100).toDouble(),max:100,onChanged:(v)=>p.setVolume(v,save:true))),
         SizedBox(width:135,child:DropdownButton<int>(value:p.settings.crossfadeSec,

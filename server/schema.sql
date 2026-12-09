@@ -58,3 +58,19 @@ CREATE TABLE IF NOT EXISTS cavey_e2ee_journal (
  hash text NOT NULL, ciphertext text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Volatile status only: no listening history or room payload in change_log.
+CREATE TABLE IF NOT EXISTS cavey_e2ee_presence (
+ user_id text PRIMARY KEY REFERENCES cavey_users(id) ON DELETE CASCADE,
+ ciphertext text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS cavey_e2ee_jam (
+ id text PRIMARY KEY CHECK(id ~ '^[0-9a-f]{32}$'),
+ host_id text NOT NULL UNIQUE REFERENCES cavey_users(id) ON DELETE CASCADE,
+ seq bigint NOT NULL CHECK(seq>0),
+ ciphertext text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cavey_e2ee_jam_expiry ON cavey_e2ee_jam(expires_at);
