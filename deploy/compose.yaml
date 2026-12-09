@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cavey
+      POSTGRES_USER: cavey
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cavey -d cavey"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+  api:
+    build: ../server
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://cavey:${DB_PASSWORD}@db:5432/cavey
+      CAVEY_STORAGE: /data
+      CAVEY_MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-1073741824}
+    volumes:
+      - ${MEDIA_DIR:?Set MEDIA_DIR}:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [private]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CAVEY_DOMAIN: ${CAVEY_DOMAIN:?Set CAVEY_DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    networks: [private, public]
+    depends_on: [api]
+networks:
+  private:
+    internal: true
+  public: {}
+volumes:
+  pgdata: {}
+  caddydata: {}
+  caddyconfig: {}
