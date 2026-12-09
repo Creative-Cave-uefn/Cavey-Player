@@ -62,8 +62,15 @@ class CaveyVpsApi {
       req.headers['Content-Type'] = 'application/json';
       req.body = jsonEncode(body);
     }
-    final res = await (() async => http.Response.fromStream(await _client.send(req)))()
-        .timeout(const Duration(seconds: 30));
+    final res = await (() async {
+      final stream=await _client.send(req);
+      final b=BytesBuilder(copy:false);
+      await for(final part in stream.stream){
+        if(b.length+part.length>32*1024*1024)throw const CaveyVpsException(502,'response_too_large');
+        b.add(part);
+      }
+      return http.Response.bytes(b.takeBytes(),stream.statusCode,headers:stream.headers);
+    })().timeout(const Duration(seconds: 30));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       String code = 'request_failed';
       try {

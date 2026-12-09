@@ -33,6 +33,42 @@ class EncryptedLibrary {
     });
   }
 
+  String? get archiveId=>_inventory?.archiveId;
+  Map<String,dynamic> offlineState(Map<String,dynamic> base){
+    final inv=_inventory;
+    if(inv==null)throw StateError('No verified catalog');
+    return {'version':1,'index':join.index.toJson(),'inventory':inv.toJson(),
+      'newPins':_newPins.map((k,v)=>MapEntry(k,v.toJson())),
+      'newMeta':_newMeta,'base':base};
+  }
+  // Accept only from the current-user protected Windows vault. This is a
+  // previously verified snapshot, not an assertion from the remote server.
+  Map<String,dynamic> restoreOffline(Map<String,dynamic> saved){
+    if(saved['version']!=1||!join.index.same(ObjectPin.fromJson(saved['index'] as Map))){
+      throw const FormatException('Offline catalog belongs to another library');
+    }
+    final inv=TrustedInventory.parse(Uint8List.fromList(utf8.encode(jsonEncode(saved['inventory']))),join.index.id);
+    final pins=<String,ObjectPin>{};
+    final meta=Map<String,String>.from(saved['newMeta'] as Map);
+    (saved['newPins'] as Map).forEach((id,raw){
+      final pin=ObjectPin.fromJson(raw as Map);
+      if(pin.id!=id||pin.kind!='audio'||inv.objects.containsKey(id)||!meta.containsKey(id)){
+        throw const FormatException('Invalid cached media pin');
+      }
+      pins[pin.id]=pin;
+    });
+    final base=Map<String,dynamic>.from(saved['base'] as Map);
+    final tracks=base['tracks'] as Map;
+    if(tracks.length!=inv.tracks.length+pins.length||!inv.tracks.every(tracks.containsKey)||
+      !pins.keys.every(tracks.containsKey)||meta.length!=pins.length)throw const FormatException('Incomplete offline catalog');
+    for(final e in tracks.entries){
+      final pin=inv.objects[e.key]??pins[e.key];
+      if(pin==null||(e.value as Map)['sz']!=pin.plainSize)throw const FormatException('Cached track size mismatch');
+    }
+    _inventory=inv;_newPins..clear()..addAll(pins);_newMeta..clear()..addAll(meta);
+    return base;
+  }
+
   ObjectPin? pinFor(String id)=>_inventory?.objects[id]??_newPins[id];
 
   Future<V2Reader> reader(String id) async {

@@ -72,6 +72,8 @@ class TrustedInventory {
   final Map<String,ObjectPin> objects;
   final Set<String> tracks;
   TrustedInventory._(this.catalogId,this.archiveId,this.objects,this.tracks);
+  Map<String,dynamic> toJson()=>{'version':1,'libraryId':catalogId,'archiveId':archiveId,
+    'trackIds':tracks.toList(),'objects':objects.map((id,p)=>MapEntry(id,p.toJson()))};
   factory TrustedInventory.parse(Uint8List data, String indexId) {
     final j = jsonDecode(utf8.decode(data)) as Map;
     if (j['version'] != 1) throw const FormatException('Unsupported trusted index');

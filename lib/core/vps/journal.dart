@@ -16,7 +16,8 @@ class JournalState {
   int seq;
   String hash;
   final List<Map<String,dynamic>> pending;
-  JournalState({this.seq=0,this.hash=genesisHash,List<Map<String,dynamic>>? pending})
+  List<Map<String,dynamic>>? verified;
+  JournalState({this.seq=0,this.hash=genesisHash,List<Map<String,dynamic>>? pending,this.verified})
       : pending=pending??[];
   factory JournalState.fromJson(Map j) {
     final s=j['seq'],h=j['hash'];
@@ -32,14 +33,26 @@ class JournalState {
       }
       p.add(op);
     }
-    return JournalState(seq:s,hash:h,pending:p);
+    final raw=j['verified'];
+    List<Map<String,dynamic>>? verified;
+    if(raw!=null){
+      if(raw is! List||raw.length!=s||raw.length>100000)throw const FormatException('Invalid cached journal');
+      verified=[for(final item in raw)Map<String,dynamic>.from(item as Map)];
+      final seen=<String>{};
+      for(final op in verified){
+        if(op['oid'] is! String||!_opRE.hasMatch(op['oid'])||!seen.add(op['oid'])||!_allowed.contains(op['op'])){
+          throw const FormatException('Invalid cached operation');
+        }
+      }
+    }
+    return JournalState(seq:s,hash:h,pending:p,verified:verified);
   }
-  Map<String,dynamic> toJson()=>{'seq':seq,'hash':hash,'pending':pending};
+  Map<String,dynamic> toJson()=>{'seq':seq,'hash':hash,'pending':pending,if(verified!=null)'verified':verified};
 }
 
 const _allowed = {'like','createPlaylist','renamePlaylist','deletePlaylist',
   'addToPlaylist','removeFromPlaylist','movePlaylistItem','editTrack','setMeta',
-  'hideTrack','mergeTracks','unmergeTrack','renameSource'};
+  'hideTrack','mergeTracks','unmergeTrack','renameSource','listenDelta'};
 
 /// Full replay is deliberately bounded for the pilot; compaction and per-user
 /// private scopes are subsequent work. An honest server serializes CAS writes;
@@ -55,7 +68,19 @@ class EncryptedJournal {
   int _seq=0;
   String _hash=genesisHash;
   Future<void> _tail=Future.value();
-  EncryptedJournal(this.api,this.root,this.indexId,this.state,this.persist);
+  EncryptedJournal(this.api,this.root,this.indexId,this.state,this.persist){
+    // DPAPI-authenticated local state only. Legacy checkpoints replay from zero.
+    final cached=state.verified;
+    if(cached!=null){
+      _ops.addAll(cached);
+      for(final op in cached){_seen[op['oid'] as String]=op;}
+      _seq=state.seq;_hash=state.hash;
+    }
+  }
+  Iterable<Map<String,dynamic>> get operations sync*{
+    yield* _ops;
+    for(final op in state.pending){if(!_seen.containsKey(op['oid']))yield op;}
+  }
   int get pendingCount=>state.pending.length;
   Future<T> _serial<T>(Future<T> Function() f){
     final next=_tail.then((_)=>f());
@@ -114,12 +139,12 @@ class EncryptedJournal {
       }
     }
     // A restart replays from zero and checks the old durable checkpoint en route.
-    final previousSeq=state.seq,previousHash=state.hash;
+    final previousSeq=state.seq,previousHash=state.hash,previousVerified=state.verified;
     final previousPending=List<Map<String,dynamic>>.of(state.pending);
-    state.seq=cursor;state.hash=chain;
+    state.seq=cursor;state.hash=chain;state.verified=[..._ops,...added];
     state.pending.removeWhere((op)=>_seen.containsKey(op['oid'])||newSeen.containsKey(op['oid']));
     try{await persist(state);}catch(_){
-      state.seq=previousSeq;state.hash=previousHash;
+      state.seq=previousSeq;state.hash=previousHash;state.verified=previousVerified;
       state.pending..clear()..addAll(previousPending);rethrow;
     }
     _seq=cursor;_hash=chain;_ops.addAll(added);_seen.addAll(newSeen);
@@ -161,8 +186,7 @@ class EncryptedJournal {
   LibraryData project(Map<String,dynamic> base){
     // Use existing Cavey reducer; preserve old IDs and overlay operations.
     final result=LibraryData.fromJson(base);
-    for(final op in _ops){result.apply(Map<String,dynamic>.from(op));}
-    for(final op in state.pending){if(!_seen.containsKey(op['oid']))result.apply(Map<String,dynamic>.from(op));}
+    for(final op in operations){if(op['op']!='listenDelta')result.apply(Map<String,dynamic>.from(op));}
     return result;
   }
 }

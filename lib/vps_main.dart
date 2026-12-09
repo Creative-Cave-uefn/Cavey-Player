@@ -8,6 +8,13 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'package:path_provider/path_provider.dart';
+import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart' show Uint8List;
+import 'core/tags.dart';
+import 'core/lyrics.dart';
+import 'core/vps/vps_assets.dart';
+import 'core/vps/vps_statistics.dart';
+import 'ui/theme.dart';
 import 'core/models.dart';
 import 'core/player.dart';
 import 'core/vps/api.dart';
@@ -31,7 +38,7 @@ Future<void> main() async {
   // Separate profile and single process writer; never open Google AppStore.
   final lock=await File('${dir.path}${Platform.pathSeparator}instance.lock').open(mode:FileMode.append);
   try{await lock.lock(FileLock.exclusive);}catch(_){await lock.close();return;}
-  runApp(MaterialApp(title:'Cavey VPS Desktop',theme:ThemeData.dark(useMaterial3:true),
+  runApp(MaterialApp(title:'Cavey VPS Desktop',theme:buildTheme(),
     home:VpsDesktop(dir:dir,lock:lock)));
 }
 
@@ -56,6 +63,13 @@ class _VpsDesktopState extends State<VpsDesktop> {
   Timer? _timer;
   String _identity='';
   String _message='';
+  String? _profile,_refreshToken;
+  bool _offline=false;
+  VpsAssets? _assets;
+  VpsStatistics? _stats;
+  Map<String,dynamic>? _savedSession;
+  bool _networkError(Object e)=>e is SocketException||e is TimeoutException||e is http.ClientException;
+
   @override
   void initState(){super.initState();unawaited(_restore());}
 
@@ -72,12 +86,14 @@ class _VpsDesktopState extends State<VpsDesktop> {
     if(saved==null)return;
     _server.text=saved['origin'] as String;
     _identifier.text=saved['identifier'] as String;
+    _savedSession=saved;
     await _connect(saved['code'] as String,refresh:saved['refresh'] as String);
   });
   Future<void> _login()=>_run(()async{
     final code=_code.text.trim();
     final pw=_password.text;
     _code.clear();_password.clear();
+    _savedSession=null;
     if(!_remember)await _vault.delete('session');
     await _connect(code,password:pw);
   });
@@ -87,51 +103,104 @@ class _VpsDesktopState extends State<VpsDesktop> {
     CaveyVpsApi? api;
     EncryptedLibrary? encrypted;
     WindowsPlayerCore? core;
+    VpsStatistics? statistics;
     try{
       final client=CaveyVpsApi(Uri.parse(origin));api=client;
-      Future<void> save(CaveyVpsSession s)=>_vault.write('session',{
-        'origin':origin,'identifier':identifier,'code':code,'refresh':s.refreshToken,
-      });
-      // During restoration, persist every rotation immediately. For first
-      // login, only save after the independently pinned catalog validates.
-      if(refresh!=null&&_remember)client.onSession=save;
-      final session=refresh==null?await client.login(identifier,password!):await client.restore(refresh);
-      final mode=await client.request('GET','/v1/security');
-      if(mode['e2eeRequired']!=true)throw const FormatException('Encrypted mode required');
       final library=EncryptedLibrary(client,join);encrypted=library;
-      final base=await library.snapshot();
-      final uid=session.user['id'] as String;
-      final identity=(session.user['email']??session.user['username']) as String;
-      final profile=sha256.convert(utf8.encode('${client.origin}|${join.index.id}|$uid')).toString();
-      final state=JournalState.fromJson(await _vault.read('journal-$profile')??{'seq':0,'hash':genesisHash});
-      final journal=EncryptedJournal(client,join.root,join.index.id,state,
-          (s)=>_vault.write('journal-$profile',s.toJson()));
-      await journal.pull();
-      core=await WindowsPlayerCore.create(library,_vault,profile,widget.dir,journal.project(base));
-      if(_remember){
+      Map<String,dynamic>? previous=refresh!=null?_savedSession:null;
+      String profileFor(String uid)=>sha256.convert(utf8.encode('${client.origin}|${join.index.id}|$uid')).toString();
+      Future<void> save(CaveyVpsSession s)async{
+        final uid=s.user['id'] as String;
+        final identity=(s.user['email']??s.user['username']) as String;
+        if(previous?['uid']!=null&&previous!['uid']!=uid)throw const FormatException('Account changed');
+        final record=<String,dynamic>{'origin':origin,'identifier':identifier,'code':code,
+          'refresh':s.refreshToken,'uid':uid,'identity':identity,'profile':profileFor(uid)};
+        if(_remember)await _vault.write('session',record);
+        previous=record;_savedSession=record;_refreshToken=s.refreshToken;
+      }
+      if(refresh!=null)client.onSession=save;
+      late String profile,identity;
+      late Map<String,dynamic> base;
+      late EncryptedJournal journal;
+      Future<EncryptedJournal> loadJournal(String p)async{
+        final state=JournalState.fromJson(await _vault.read('journal-$p')??{'seq':0,'hash':genesisHash});
+        return EncryptedJournal(client,join.root,join.index.id,state,(s)=>_vault.write('journal-$p',s.toJson()));
+      }
+      var offline=false;
+      try{
+        final session=refresh==null?await client.login(identifier,password!):await client.restore(refresh);
+        final uid=session.user['id'] as String;
+        identity=(session.user['email']??session.user['username']) as String;
+        profile=profileFor(uid);
+        final mode=await client.request('GET','/v1/security');
+        if(mode['e2eeRequired']!=true)throw const FormatException('Encrypted mode required');
+        // Load previous pins first; detect disappearance of newer media across restarts.
+        final cached=await _vault.read('catalog-$profile');
+        if(cached!=null)library.restoreOffline(cached);
+        base=await library.snapshot();
+        journal=await loadJournal(profile);
+        await journal.pull();
+        await _vault.write('catalog-$profile',library.offlineState(base));
         await save(client.session!);
         client.onSession=save;
+      }catch(e){
+        // No fallback on rejected credentials, certificate, AEAD or rollback errors.
+        if(!_networkError(e)||refresh==null||previous==null||previous!['uid'] is! String)rethrow;
+        final saved=previous!;
+        profile=profileFor(saved['uid'] as String);
+        if(saved['profile']!=profile||saved['identity'] is! String)rethrow;
+        identity=saved['identity'] as String;
+        final cached=await _vault.read('catalog-$profile');
+        if(cached==null)rethrow;
+        base=library.restoreOffline(cached);
+        journal=await loadJournal(profile);
+        if(journal.state.seq>0&&journal.state.verified==null)rethrow;
+        offline=true;
+        _refreshToken=saved['refresh'] as String;
+        client.onSession=save;
       }
-      if(!mounted||_closing){await core.close();library.clear();client.dispose();return;}
+      core=await WindowsPlayerCore.create(library,_vault,profile,widget.dir,journal.project(base));
+      final assets=VpsAssets(library,core.playback.disk);
+      statistics=VpsStatistics(identity,profile,_vault,assets,journal,core.player);
+      await statistics.start();
+      if(!mounted||_closing){await statistics.close();await core.close();library.clear();client.dispose();return;}
       _api=client;_encrypted=library;_journal=journal;_core=core;_base=base;_identity=identity;
+      _profile=profile;_assets=assets;_stats=statistics;_offline=offline;
       _timer?.cancel();
       _timer=Timer.periodic(const Duration(seconds:12),(_){if(mounted&&!_busy&&!_closing)unawaited(_run(_sync));});
-      setState(()=>_message='Подключено');
+      setState(()=>_message=offline?'Офлайн · сохранённая библиотека':'Подключено');
     }catch(_){
+      if(statistics!=null)await statistics.close();
       if(core!=null)await core.close();
-      encrypted?.clear();join.clear();
-      api?.dispose();
-      rethrow;
+      encrypted?.clear();join.clear();api?.dispose();rethrow;
     }
   }
 
   Future<void> _sync()async{
     final j=_journal!,e=_encrypted!;
-    await j.flush();
-    final base=await e.snapshot();
-    final projection=j.project(base);
-    _base=base;_core!.update(projection);
-    if(mounted)setState(()=>_message='Синхронизировано');
+    await _stats?.flush();
+    try{
+      if(_api!.session==null){
+        final token=_refreshToken;
+        if(token==null)throw const CaveyVpsException(401,'login_required');
+        await _api!.restore(token);
+      }
+      final mode=await _api!.request('GET','/v1/security');
+      if(mode['e2eeRequired']!=true)throw const FormatException('Encrypted mode required');
+      await j.flush();
+      final base=await e.snapshot();
+      await _vault.write('catalog-${_profile!}',e.offlineState(base));
+      _base=base;_core!.update(j.project(base));
+      _offline=false;
+      if(mounted)setState(()=>_message='Синхронизировано');
+    }catch(error){
+      if(_networkError(error)){
+        _offline=true;
+        if(mounted)setState(()=>_message='Офлайн · изменения сохранены локально');
+        return;
+      }
+      rethrow;
+    }
   }
   Future<void> _op(Map<String,dynamic> op)=>_run(()async{
     final j=_journal!;
@@ -141,10 +210,21 @@ class _VpsDesktopState extends State<VpsDesktop> {
     await _sync();
   });
   Future<void> _upload()=>_run(()async{
-    final selected=await openFile(acceptedTypeGroups:[const XTypeGroup(label:'Audio',extensions:['mp3','flac','m4a','wav','ogg','opus','aac'])]);
-    if(selected==null)return;
-    final dot=selected.name.lastIndexOf('.');
-    await _encrypted!.uploadAudio(File(selected.path),{'t':dot>0?selected.name.substring(0,dot):selected.name});
+    if(_offline)throw StateError('Connect to upload');
+    final selected=await openFiles(acceptedTypeGroups:[const XTypeGroup(label:'Audio',extensions:['mp3','flac','m4a','wav','ogg','opus','aac','wma','ape','wv','aiff'])]);
+    var done=0;
+    for(final item in selected){
+      final file=File(item.path),input=await file.open();
+      final Uint8List head;
+      try{head=await input.read(1024*1024);}finally{await input.close();}
+      final tags=parseTags(head,item.name);
+      await _encrypted!.uploadAudio(file,{'t':tags.title,'a':tags.artist,'al':tags.album,
+        'aa':tags.albumArtist,'y':tags.year,if(tags.track!=null)'n':'${tags.track}',
+        if(tags.disc!=null)'dn':'${tags.disc}',
+        if(tags.pic!=null)'pic':jsonEncode([tags.pic!.offset,tags.pic!.length,tags.pic!.mime])});
+      done++;
+      if(mounted)setState(()=>_message='Загружено $done из ${selected.length}');
+    }
     await _sync();
   });
   Future<String?> _ask(String title,String initial)async{
@@ -165,8 +245,17 @@ class _VpsDesktopState extends State<VpsDesktop> {
   Future<void> _trackMenu(Track t,String action)async{
     final data=_core!.library.data;
     if(action=='edit'){
-      final name=await _ask('Название трека',t.title);
-      if(name!=null&&name.isNotEmpty&&mounted)await _op({'op':'editTrack','id':t.id,'fields':{'t':name}});
+      final fields={'t':TextEditingController(text:t.title),'a':TextEditingController(text:t.artist),
+        'al':TextEditingController(text:t.album),'aa':TextEditingController(text:t.albumArtist),'y':TextEditingController(text:t.year)};
+      Map<String,String>? result;
+      try{
+        result=await showDialog<Map<String,String>>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Метаданные'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,
+            children:[for(final k in fields.keys)TextField(controller:fields[k],decoration:InputDecoration(labelText:const {'t':'Название','a':'Исполнитель','al':'Альбом','aa':'Исполнитель альбома','y':'Год'}[k]))])),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Отмена')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,fields.map((k,v)=>MapEntry(k,v.text.trim()))),child:const Text('Сохранить'))]));
+      }finally{for(final c in fields.values){c.dispose();}}
+      if(result!=null&&result['t']!.isNotEmpty&&mounted)await _op({'op':'editTrack','id':t.id,'fields':result});
     }else if(action=='cache'){
       await _run(()async{await _core!.playback.disk.cache(t.id);if(mounted)setState(()=>_message=_core!.playback.disk.has(t.id)?'Зашифрованный файл в кэше':'Кэш занят или недостаточно места');});
     }else if(action=='hide'){
@@ -187,11 +276,13 @@ class _VpsDesktopState extends State<VpsDesktop> {
     try{
       api?.onSession=null;
       await _vault.delete('session');
+      await _stats?.close();
       await core?.close();
       await api?.logout();
     }finally{
       api?.dispose();encrypted?.clear();_api=null;_encrypted=null;_core=null;_journal=null;_base=null;
-      _playlist=null;_identity='';
+      _playlist=null;_identity='';_stats=null;_assets?.clear();_assets=null;_profile=null;
+      _savedSession=null;_refreshToken=null;_offline=false;
       if(mounted)setState(()=>_message='');
     }
   });
@@ -201,18 +292,55 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final core=_core,api=_api,encrypted=_encrypted;
     api?.onSession=null;
     unawaited(()async{
-      try{await core?.close();}finally{encrypted?.clear();api?.dispose();await widget.lock.close();}
+      try{await _stats?.close();await core?.close();}finally{encrypted?.clear();api?.dispose();await widget.lock.close();}
     }());
     for(final c in [_server,_identifier,_password,_code,_search]){c.dispose();}
     super.dispose();
   }
+  Future<void> _showStats()=>_run(()async{
+    final stats=_stats!;
+    if(!stats.historyReady&&!_offline)await stats.importHistory();
+    final total=stats.totals();
+    if(!mounted)return;
+    await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Статистика прослушиваний'),
+      content:SizedBox(width:560,child:ListView(shrinkWrap:true,children:[
+        if(!stats.historyReady)const Text('История переноса ещё не загружена.'),
+        for(final e in total.entries)ListTile(title:Text(e.key),
+          subtitle:Text('${e.value.playTotals.values.fold<int>(0,(a,b)=>a+b)} прослушиваний · ${Duration(milliseconds:e.value.timeTotals.values.fold<int>(0,(a,b)=>a+b)).inMinutes} мин.')),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
+  });
+  Future<void> _showLyrics()async{
+    final p=_core!.player,t=p.current;
+    if(t==null)return;
+    final future=_assets!.lyrics(t);
+    await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:Text(t.title),
+      content:SizedBox(width:580,height:440,child:FutureBuilder<Lyrics?>(future:future,builder:(_,snap){
+        if(snap.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
+        final ly=snap.data;
+        if(ly==null)return const Center(child:Text('Локальные тексты не найдены или недоступны.'));
+        return ValueListenableBuilder<Duration>(valueListenable:p.position,builder:(_,pos,__) {
+          final active=ly.synced?ly.indexAt(pos):-1;
+          return ListView.builder(itemCount:ly.lines.length,itemBuilder:(_,i)=>ListTile(
+            title:Text(ly.lines[i].text,style:TextStyle(color:i==active?Theme.of(ctx).colorScheme.primary:null)),
+            onTap:ly.lines[i].at==null?null:()=>p.seek(ly.lines[i].at!)));
+        });
+      })),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
+  }
+  Widget _art(Track t)=>FutureBuilder<Uint8List?>(future:_assets!.cover(t),builder:(_,s){
+    final b=s.data;
+    return SizedBox(width:44,height:44,child:b==null?const Icon(Icons.album):
+      Image.memory(b,fit:BoxFit.cover,cacheWidth:96,errorBuilder:(_,__,___)=>const Icon(Icons.album)));
+  });
   @override
   Widget build(BuildContext context){
     final core=_core;
     return Scaffold(
       appBar:AppBar(title:const Text('Cavey VPS · Windows preview'),actions:[
         if(core!=null)...[
-          IconButton(onPressed:_busy?null:_upload,tooltip:'Загрузить с E2EE',icon:const Icon(Icons.upload_file)),
+          IconButton(onPressed:_busy?null:_showStats,tooltip:'Статистика',icon:const Icon(Icons.bar_chart)),
+          IconButton(onPressed:_busy?null:_showLyrics,tooltip:'Текст песни',icon:const Icon(Icons.lyrics)),
+          IconButton(onPressed:_busy||_offline?null:_upload,tooltip:'Загрузить с E2EE',icon:const Icon(Icons.upload_file)),
           IconButton(onPressed:_busy?null:()=>_run(_sync),tooltip:'Синхронизировать',icon:const Icon(Icons.refresh)),
           IconButton(onPressed:_busy?null:_logout,tooltip:'Выйти',icon:const Icon(Icons.logout)),
         ]
@@ -260,14 +388,14 @@ class _VpsDesktopState extends State<VpsDesktop> {
           decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Поиск'))),
         Expanded(child:ListView.builder(itemCount:tracks.length,itemBuilder:(_,i){
           final t=tracks[i];final liked=d.likes[t.id]?.contains(_identity)==true;
-          return ListTile(title:Text(t.title),subtitle:Text(t.displayArtist),
+          return ListTile(leading:_art(t),title:Text(t.title),subtitle:Text('${t.displayArtist} · ${t.displayAlbum}'),
             onTap:()=>core.player.playTracks(tracks,i,playlistId:selected?.id),
             trailing:Row(mainAxisSize:MainAxisSize.min,children:[
               IconButton(onPressed:_busy?null:()=>_op({'op':'like','id':t.id,'email':_identity,'on':!liked,'ts':DateTime.now().millisecondsSinceEpoch}),
                 icon:Icon(liked?Icons.favorite:Icons.favorite_border)),
               PopupMenuButton<String>(enabled:!_busy,onSelected:(a)=>_trackMenu(t,a),itemBuilder:(_)=>[
                 const PopupMenuItem(value:'add',child:Text('В плейлист')),
-                const PopupMenuItem(value:'edit',child:Text('Изменить название')),
+                const PopupMenuItem(value:'edit',child:Text('Изменить метаданные')),
                 const PopupMenuItem(value:'cache',child:Text('Сохранить зашифрованный файл')),
                 const PopupMenuItem(value:'hide',child:Text('Скрыть')),
                 if(selected?.by==_identity)const PopupMenuItem(value:'remove',child:Text('Убрать из плейлиста')),
