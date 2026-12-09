@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import time
 import urllib.request
@@ -199,5 +200,33 @@ def main():
         saved=path.read_bytes();path.write_bytes(saved[:-1]+bytes([saved[-1]^1]))
         assert subprocess.run(["/tmp/cavey","storage-verify"],capture_output=True).returncode!=0
         path.write_bytes(saved)
+        # Rehearse a full PostgreSQL + immutable media restore on a fresh DB.
+        # CI supplies the disposable postgres service container, never production.
+        container=os.environ.get("CAVEY_TEST_POSTGRES_CONTAINER")
+        if container:
+            dump=p/"db.dump"
+            with dump.open("wb") as out:
+                subprocess.run(["docker","exec",container,"pg_dump","-U","cavey","-d","cavey_encrypted_ci","-Fc","--no-owner","--no-acl"],stdout=out,check=True)
+            restored=p/"restored-media"
+            shutil.copytree(p/"data",restored)
+            subprocess.run(["docker","exec",container,"createdb","-U","cavey","cavey_restored_ci"],check=True)
+            with dump.open("rb") as src:
+                subprocess.run(["docker","exec","-i",container,"pg_restore","-U","cavey","-d","cavey_restored_ci","--exit-on-error","--no-owner","--no-acl"],stdin=src,check=True)
+            env={**os.environ,"DATABASE_URL":os.environ["DATABASE_URL"].replace("/cavey_encrypted_ci","/cavey_restored_ci"),
+                 "CAVEY_STORAGE":str(restored)}
+            subprocess.run(["/tmp/cavey","storage-verify"],env=env,check=True)
+            proc=subprocess.Popen(["/tmp/cavey","serve"],env=env)
+            try:
+                for i in range(50):
+                    try:
+                        call("GET","/healthz");break
+                    except (OSError,urllib.error.URLError):time.sleep(.2)
+                restored_token=j("POST","/v1/auth/login",{"identifier":"owner","password":"ci-only-long-password"})["accessToken"]
+                assert call("GET","/v1/media/"+new_id,token=restored_token)[0]==new_ct
+                assert call("GET","/v1/media/"+image_id,token=restored_token)[0]==image
+                assert j("GET","/v1/e2ee/journal?after=0",token=restored_token)["entries"]==[committed]
+                print("Fresh DB and media restore smoke passed")
+            finally:
+                proc.terminate();proc.wait(timeout=50)
 
 if __name__=="__main__": main()

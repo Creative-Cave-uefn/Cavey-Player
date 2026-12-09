@@ -40,3 +40,5 @@ Windows preview update: DPAPI, journal CAS и checkpoint, PlayerController trans
 Windows update: offline catalog/journal checkpoint, stats import + encrypted deltas, local artwork/lyrics, bulk persistent ciphertext upload queue and extended library views added. AutoDJ deferred by request. Full Shell, Downloader, Jam, device keys, production and real-device acceptance still open.
 
 Windows update: alternate Downloader IPC, durable encrypted staging and metadata/playlist bridge; host-authoritative encrypted Jam and opt-in presence/nickname. Existing Shell, separate artwork uploads, device security, production backup and real provider/dual-PC tests remain open. AutoDJ unchanged.
+
+Storage update: queued encrypted images, authenticated asset pins, global reservations/quota, storage verification and cold consistent backup/restore procedure implemented. Full Shell, audio replacement, per-device identity, retention/GC, production monitoring and actual migration still open.

@@ -487,6 +487,26 @@ class _VpsDesktopState extends State<VpsDesktop> {
     }
   }
   void _select(String section,{String? playlist,String? group})=>setState((){_section=section;_playlist=playlist;_group=group;});
+  Future<void> _showStorage()=>_run(()async{
+    Map<String,dynamic>? status;
+    if(!_offline)status=await _api!.request('GET','/v1/storage');
+    if(!mounted)return;
+    String gib(Object? v)=>v is num?'${(v/1073741824).toStringAsFixed(2)} GiB':'—';
+    await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Хранилище Cavey'),
+      content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        if(status!=null)...[
+          Text('Опубликовано: ${gib(status['usedBytes'])}'),
+          Text('Зарезервировано: ${gib(status['reservedBytes'])}'),
+          Text('Квота: ${status['limitBytes']==0?'Без ограничения':gib(status['limitBytes'])}'),
+          const Text('Квота учитывает зашифрованные объекты, а не физически свободное место VPS.'),
+        ]else const Text('Сервер недоступен.'),
+        const Divider(),
+        Text('Локальные задания: ${_uploads?.count??0}'),
+        Text('Неотправленные правки: ${_journal?.pendingCount??0}'),
+        const Text('Очистка серверных объектов не выполняется автоматически.'),
+      ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Закрыть'))]));
+  });
   Future<void> _showStats()=>_run(()async{
     final stats=_stats!;
     if(!stats.historyReady&&!_offline)await stats.importHistory();
@@ -531,6 +551,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
           IconButton(onPressed:_busy||_offline?null:_showJam,tooltip:'Jam',icon:Icon(Icons.groups,color:_jam?.active==true?Theme.of(context).colorScheme.primary:null)),
           IconButton(onPressed:_busy?null:_showCompany,tooltip:'Компания',icon:const Icon(Icons.people_outline)),
           IconButton(onPressed:_busy?null:_showDownloads,tooltip:'Cavey Downloader',icon:const Icon(Icons.download)),
+          IconButton(onPressed:_busy?null:_showStorage,tooltip:'Хранилище',icon:const Icon(Icons.storage)),
           IconButton(onPressed:_busy?null:_showStats,tooltip:'Статистика',icon:const Icon(Icons.bar_chart)),
           IconButton(onPressed:_busy?null:_showLyrics,tooltip:'Текст песни',icon:const Icon(Icons.lyrics)),
           IconButton(onPressed:_busy?null:_upload,tooltip:'Загрузить с E2EE',icon:const Icon(Icons.upload_file)),
