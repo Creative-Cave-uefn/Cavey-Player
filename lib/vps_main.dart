@@ -8,11 +8,13 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'package:path_provider/path_provider.dart';
-import 'package:flutter/foundation.dart' show Uint8List;
+import 'dart:typed_data' show Uint8List;
+import 'package:google_fonts/google_fonts.dart';
 import 'core/tags.dart';
 import 'core/lyrics.dart';
 import 'core/vps/vps_assets.dart';
 import 'core/vps/vps_statistics.dart';
+import 'core/vps/windows_upload_queue.dart';
 import 'ui/theme.dart';
 import 'core/models.dart';
 import 'core/player.dart';
@@ -31,6 +33,7 @@ Future<void> main() async {
     return;
   }
   MediaKit.ensureInitialized();
+  GoogleFonts.config.allowRuntimeFetching=false;
   final support=await getApplicationSupportDirectory();
   final dir=Directory('${support.path}${Platform.pathSeparator}cavey_vps_windows');
   await dir.create(recursive:true);
@@ -67,6 +70,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
   bool _offline=false;
   VpsAssets? _assets;
   VpsStatistics? _stats;
+  WindowsUploadQueue? _uploads;
   Map<String,dynamic>? _savedSession;
   bool _networkError(Object e)=>e is SocketException||e is TimeoutException;
 
@@ -163,9 +167,11 @@ class _VpsDesktopState extends State<VpsDesktop> {
       final assets=VpsAssets(library,core.playback.disk);
       statistics=VpsStatistics(identity,profile,_vault,assets,journal,core.player);
       await statistics.start();
+      final uploads=WindowsUploadQueue(Directory('${widget.dir.path}${Platform.pathSeparator}uploads-$profile'),_vault,profile,identity,library);
+      await uploads.start();
       if(!mounted||_closing){await statistics.close();await core.close();library.clear();client.dispose();return;}
       _api=client;_encrypted=library;_journal=journal;_core=core;_base=base;_identity=identity;
-      _profile=profile;_assets=assets;_stats=statistics;_offline=offline;
+      _profile=profile;_assets=assets;_stats=statistics;_uploads=uploads;_offline=offline;
       _timer?.cancel();
       _timer=Timer.periodic(const Duration(seconds:12),(_){if(mounted&&!_busy&&!_closing)unawaited(_run(_sync));});
       setState(()=>_message=offline?'Офлайн · сохранённая библиотека':'Подключено');
@@ -188,6 +194,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
       final mode=await _api!.request('GET','/v1/security');
       if(mode['e2eeRequired']!=true)throw const FormatException('Encrypted mode required');
       await j.flush();
+      await _uploads?.flush();
       final base=await e.snapshot();
       await _vault.write('catalog-${_profile!}',e.offlineState(base));
       _base=base;_core!.update(j.project(base));
@@ -210,7 +217,6 @@ class _VpsDesktopState extends State<VpsDesktop> {
     await _sync();
   });
   Future<void> _upload()=>_run(()async{
-    if(_offline)throw StateError('Connect to upload');
     final selected=await openFiles(acceptedTypeGroups:[const XTypeGroup(label:'Audio',extensions:['mp3','flac','m4a','wav','ogg','opus','aac','wma','ape','wv','aiff'])]);
     var done=0;
     for(final item in selected){
@@ -218,12 +224,12 @@ class _VpsDesktopState extends State<VpsDesktop> {
       final Uint8List head;
       try{head=await input.read(1024*1024);}finally{await input.close();}
       final tags=parseTags(head,item.name);
-      await _encrypted!.uploadAudio(file,{'t':tags.title,'a':tags.artist,'al':tags.album,
+      await _uploads!.enqueue(file,{'t':tags.title,'a':tags.artist,'al':tags.album,
         'aa':tags.albumArtist,'y':tags.year,if(tags.track!=null)'n':'${tags.track}',
         if(tags.disc!=null)'dn':'${tags.disc}',
         if(tags.pic!=null)'pic':jsonEncode([tags.pic!.offset,tags.pic!.length,tags.pic!.mime])});
       done++;
-      if(mounted)setState(()=>_message='Загружено $done из ${selected.length}');
+      if(mounted)setState(()=>_message='Подготовлено $done из ${selected.length}');
     }
     await _sync();
   });
@@ -281,7 +287,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
       await api?.logout();
     }finally{
       api?.dispose();encrypted?.clear();_api=null;_encrypted=null;_core=null;_journal=null;_base=null;
-      _playlist=null;_group=null;_section='tracks';_identity='';_stats=null;_assets?.clear();_assets=null;_profile=null;
+      _playlist=null;_group=null;_section='tracks';_identity='';_stats=null;_uploads=null;_assets?.clear();_assets=null;_profile=null;
       _savedSession=null;_refreshToken=null;_offline=false;
       if(mounted)setState(()=>_message='');
     }
@@ -356,7 +362,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
         if(core!=null)...[
           IconButton(onPressed:_busy?null:_showStats,tooltip:'Статистика',icon:const Icon(Icons.bar_chart)),
           IconButton(onPressed:_busy?null:_showLyrics,tooltip:'Текст песни',icon:const Icon(Icons.lyrics)),
-          IconButton(onPressed:_busy||_offline?null:_upload,tooltip:'Загрузить с E2EE',icon:const Icon(Icons.upload_file)),
+          IconButton(onPressed:_busy?null:_upload,tooltip:'Загрузить с E2EE',icon:const Icon(Icons.upload_file)),
           IconButton(onPressed:_busy?null:()=>_run(_sync),tooltip:'Синхронизировать',icon:const Icon(Icons.refresh)),
           IconButton(onPressed:_busy?null:_logout,tooltip:'Выйти',icon:const Icon(Icons.logout)),
         ]
@@ -379,7 +385,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
           ]))))))else Expanded(child:ListenableBuilder(listenable:core.library,builder:(_,__)=>_libraryView(core))),
         if(core!=null)ListenableBuilder(listenable:Listenable.merge([core.player,core.player.position]),
           builder:(_,__)=>_controls(core.player)),
-        if(core!=null)Padding(padding:const EdgeInsets.all(4),child:Text('$_message · В очереди синхронизации: ${_journal!.pendingCount}')),
+        if(core!=null)Padding(padding:const EdgeInsets.all(4),child:Text('$_message · Правки: ${_journal!.pendingCount} · Загрузки: ${_uploads?.count??0}')),
       ]),
     );
   }
@@ -389,7 +395,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
     final selected=d.playlists.where((p)=>p.id==_playlist).firstOrNull;
     final source=_section=='hidden'?d.tracks.values.where((t)=>d.hidden.contains(t.id)):
       _section=='cached'?core.library.allTracks.where((t)=>core.playback.disk.has(t.id)):
-      _section=='album'&&_group!=null?core.library.allTracks.where((t)=>t.albumKey==_group):
+      _section=='album'&&_group!=null?core.library.albums.where((a)=>a.key==_group).expand((a)=>a.tracks):
       _section=='artist'&&_group!=null?core.library.allTracks.where((t)=>t.artists.any((a)=>a.toLowerCase()==_group)):
       _playlist=='likes'?core.library.allTracks.where((t)=>d.likes[t.id]?.contains(_identity)==true):
       selected!=null?selected.items.map((id)=>d.tracks[d.resolve(id)]).whereType<Track>():core.library.allTracks;
@@ -417,7 +423,7 @@ class _VpsDesktopState extends State<VpsDesktop> {
         if((_section=='album'||_section=='artist')&&_group==null)
           Expanded(child:ListView(children:[
             if(_section=='album')for(final a in core.library.albums.where((a)=>'${a.title} ${a.artist}'.toLowerCase().contains(query)))
-              ListTile(leading:_art(a.coverTrack),title:Text(a.title),subtitle:Text('${a.artist} · ${a.tracks.length} треков'),onTap:()=>_select('album',group:a.coverTrack.albumKey)),
+              ListTile(leading:_art(a.coverTrack),title:Text(a.title),subtitle:Text('${a.artist} · ${a.tracks.length} треков'),onTap:()=>_select('album',group:a.key)),
             if(_section=='artist')for(final a in core.library.artists.where((a)=>a.name.toLowerCase().contains(query)))
               ListTile(title:Text(a.name),subtitle:Text('${a.tracks.length} треков'),onTap:()=>_select('artist',group:a.name.toLowerCase())),
           ]))
