@@ -1,54 +1,25 @@
+# Cavey server: one container, data in one host folder, API only on localhost.
+# TLS is terminated by the host's Caddy: reverse_proxy 127.0.0.1:${CAVEY_PORT}.
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: cavey
-      POSTGRES_USER: cavey
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cavey -d cavey"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    networks: [private]
-  api:
-    stop_grace_period: 50s
+  cavey:
     build: ../server
+    image: cavey-server:local
+    container_name: cavey-server
     restart: unless-stopped
+    stop_grace_period: 45s
     environment:
-      DATABASE_URL: postgresql://cavey:${DB_PASSWORD}@db:5432/cavey
-      CAVEY_STORAGE: /data
-      CAVEY_E2EE_REQUIRED: ${E2EE_REQUIRED:-true}
-      CAVEY_STORAGE_LIMIT_BYTES: ${STORAGE_LIMIT_BYTES:-0}
-      CAVEY_MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-1073741824}
+      CAVEY_STORAGE_LIMIT_BYTES: ${CAVEY_STORAGE_LIMIT_BYTES:-0}
+      CAVEY_MAX_FILE_BYTES: ${CAVEY_MAX_FILE_BYTES:-2147483648}
+      CAVEY_GOOGLE_CLIENT_IDS: ${CAVEY_GOOGLE_CLIENT_IDS:-}
     volumes:
-      - ${MEDIA_DIR:?Set MEDIA_DIR}:/data
-    depends_on:
-      db:
-        condition: service_healthy
-    networks: [private]
+      - ${CAVEY_DATA_DIR:?Set CAVEY_DATA_DIR}:/data
+    ports:
+      - "127.0.0.1:${CAVEY_PORT:-8095}:8080"
+    read_only: true
+    tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-  proxy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    environment:
-      CAVEY_DOMAIN: ${CAVEY_DOMAIN:?Set CAVEY_DOMAIN}
-    ports: ["80:80", "443:443", "443:443/udp"]
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddydata:/data
-      - caddyconfig:/config
-    networks: [private, public]
-    depends_on: [api]
-networks:
-  private:
-    internal: true
-  public: {}
-volumes:
-  pgdata: {}
-  caddydata: {}
-  caddyconfig: {}
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

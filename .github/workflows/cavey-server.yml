@@ -1,56 +1,24 @@
 name: Cavey server checks
 on:
   push:
-    paths: ['server/**', 'deploy/**', 'tools/migration/**', 'lib/core/vps/**', 'test/vps_*_test.dart', 'lib/vps_main.dart', 'pubspec.yaml', '.github/workflows/cavey-server.yml']
+    paths: ['server/**', 'deploy/**', 'tools/migration/**', '.github/workflows/cavey-server.yml']
   pull_request:
-    paths: ['server/**', 'deploy/**', 'tools/migration/**', 'lib/core/vps/**', 'test/vps_*_test.dart', 'lib/vps_main.dart', 'pubspec.yaml']
+    paths: ['server/**', 'deploy/**', 'tools/migration/**']
 jobs:
   server:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: cavey
-          POSTGRES_PASSWORD: cavey_ci
-          POSTGRES_DB: cavey
-        ports: ['5432:5432']
-        options: --health-cmd "pg_isready -U cavey" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23.x'
+          go-version-file: server/go.mod
           cache: false
-      - run: go mod tidy && go vet ./... && go test -race ./...
+      - name: Vet and test (with race detector)
         working-directory: server
+        run: go mod verify && go vet ./... && go test -race ./...
       - run: python3 -m unittest discover -s tools/migration -p 'test_*.py'
-      - name: Real PostgreSQL API smoke test
-        env:
-          DATABASE_URL: postgresql://cavey:cavey_ci@127.0.0.1:5432/cavey
-        run: |
-          cd server
-          go build -o /tmp/cavey .
-          export CAVEY_STORAGE="$(mktemp -d)"
-          printf '%s\n' ci-only-long-password | /tmp/cavey user-create owner owner@example.net owner
-          printf '%s\n' ci-only-long-password | /tmp/cavey user-create member member@example.net member
-          /tmp/cavey serve &
-          pid=$!
-          trap 'kill "$pid" || true' EXIT
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
-          cd ..
-          python3 server/tests/smoke.py
-      - name: Encrypted-only API and sealed migration smoke test
-        env:
-          DATABASE_URL: postgresql://cavey:cavey_ci@127.0.0.1:5432/cavey_encrypted_ci
-          CAVEY_E2EE_REQUIRED: "true"
-          CAVEY_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec ${{ job.services.postgres.id }} createdb -U cavey cavey_encrypted_ci
-          cd server
-          go build -o /tmp/cavey .
-          go build -o /tmp/cavey-seal ./cmd/cavey-seal
-          cd ..
-          python3 server/tests/e2ee_smoke.py
-      - run: bash -n deploy/backup.sh deploy/verify-backup.sh
-      - run: docker build server
+      - name: Compose file is valid
+        working-directory: deploy
+        run: CAVEY_DATA_DIR=/tmp/cavey docker compose config --quiet
+      - name: Docker image builds (runs tests inside)
+        run: docker build server

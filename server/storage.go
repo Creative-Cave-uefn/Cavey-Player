@@ -1,76 +1,193 @@
 package main
 
 import (
- "context"
- "errors"
- "fmt"
- "net/http"
- "os"
- "path/filepath"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 
- "github.com/jackc/pgx/v5"
+	"cavey/server/cryptoformat"
 )
 
-type storageQuerier interface{
- QueryRow(context.Context,string,...any)pgx.Row
-}
-func storageTotals(ctx context.Context,q storageQuerier)(used,reserved int64,e error){
- e=q.QueryRow(ctx,`SELECT
- COALESCE((SELECT sum(size) FROM cavey_objects),0)::bigint,
- COALESCE((SELECT sum(size) FROM cavey_uploads WHERE NOT completed),0)::bigint`).Scan(&used,&reserved)
- return
-}
-// Logical quota includes reservations, not filesystem free space. Count every
-// object ID, even if a digest is shared; conservative under deduplication.
-func withinQuota(limit,used,reserved,extra int64)bool{
- if used<0||reserved<0||extra<0{return false}
- if limit==0{return true}
- return used<=limit&&reserved<=limit-used&&extra<=limit-used-reserved
-}
-func(s *server) storageStatus(w http.ResponseWriter,r *http.Request,u user){
- used,reserved,e:=storageTotals(r.Context(),s.db);if e!=nil{fail(w,e);return}
- reply(w,200,map[string]any{"usedBytes":used,"reservedBytes":reserved,"limitBytes":s.storageLimit})
+var errQuota = errors.New("storage quota exceeded")
+
+// Blobs are stored under random names, never derived from client input.
+func (s *server) blobPath(name string) string {
+	return filepath.Join(s.cfg.dataDir, "blobs", name[:2], name)
 }
 
-// Offline verification: read every referenced blob and validate the DB's
-// upload offsets. No repair, deletion, or key access. Stop API and CLI writers.
-func(s *server) verifyStorage(ctx context.Context)error{
- tx,e:=s.db.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if e!=nil{return e};defer tx.Rollback(ctx)
- rows,e:=tx.Query(ctx,"SELECT id,sha256,size FROM cavey_objects ORDER BY id");if e!=nil{return e}
- type object struct{id,hash string;size int64}
- objects:=[]object{}
- for rows.Next(){var o object;if e=rows.Scan(&o.id,&o.hash,&o.size);e!=nil{rows.Close();return e};objects=append(objects,o)}
- e=rows.Err();rows.Close();if e!=nil{return e}
- checked:=map[string]int64{}
- for _,o:=range objects{
-  if !objectRE.MatchString(o.id)||!hexRE.MatchString(o.hash)||o.size<=0{return errors.New("invalid object record")}
-  if size,ok:=checked[o.hash];ok{if size!=o.size{return errors.New("conflicting digest sizes")};continue}
-  path:=s.objectPath(o.hash)
-  st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Size()!=o.size{return fmt.Errorf("missing or invalid object %s",o.id)}
-  if e=verifyFile(path,o.size,o.hash);e!=nil{return fmt.Errorf("object checksum failed %s: %w",o.id,e)}
-  if s.strictE2EE{if _,e=readV2Header(path,o.size);e!=nil{return fmt.Errorf("invalid encrypted object %s: %w",o.id,e)}}
-  checked[o.hash]=o.size
- }
- rows,e=tx.Query(ctx,"SELECT id,received,size FROM cavey_uploads WHERE NOT completed ORDER BY id");if e!=nil{return e}
- defer rows.Close()
- pending:=0
- for rows.Next(){
-  var id string;var offset,size int64
-  if e=rows.Scan(&id,&offset,&size);e!=nil{return e}
-  if !uploadRE.MatchString(id)||offset<0||offset>size{return errors.New("invalid upload record")}
-  st,e:=os.Lstat(filepath.Join(s.root,"staging",id))
-  if errors.Is(e,os.ErrNotExist)&&offset==0{pending++;continue}
-  if e!=nil||!st.Mode().IsRegular()||st.Size()<offset||st.Size()>size{return fmt.Errorf("invalid upload staging %s",id)}
-  // A crash between fsync and DB commit may leave uncommitted trailing bytes.
-  // patchUpload truncates these on the next authenticated write.
-  pending++
- }
- if e=rows.Err();e!=nil{return e};rows.Close()
- var missing int64
- if e=tx.QueryRow(ctx,`SELECT count(*) FROM cavey_uploads u LEFT JOIN cavey_objects o ON o.id=u.id
- WHERE u.completed AND (o.id IS NULL OR o.sha256<>u.sha256 OR o.size<>u.size)`).Scan(&missing);e!=nil{return e}
- if missing!=0{return errors.New("completed uploads missing immutable objects")}
- if e=tx.Commit(ctx);e!=nil{return e}
- fmt.Printf("Verified %d object IDs (%d unique digests), %d pending uploads\n",len(objects),len(checked),pending)
- return nil
+func (s *server) stagePath(id string) string {
+	return filepath.Join(s.cfg.dataDir, "staging", id)
+}
+
+// checkCiphertext accepts only Cavey v2 containers whose length matches the
+// header. The server cannot authenticate them (no key); clients do that.
+func checkCiphertext(b []byte) error {
+	if len(b) < cryptoformat.V2HeaderSize {
+		return errors.New("short ciphertext")
+	}
+	_, err := cryptoformat.ParseV2Header(b[:cryptoformat.V2HeaderSize], int64(len(b)))
+	return err
+}
+
+func checkCiphertextFile(path string, size int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	raw := make([]byte, cryptoformat.V2HeaderSize)
+	if _, err := io.ReadFull(f, raw); err != nil {
+		return err
+	}
+	_, err = cryptoformat.ParseV2Header(raw, size)
+	return err
+}
+
+// writeBlob stores bytes durably and returns the blob name.
+func (s *server) writeBlob(b []byte) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Join(s.cfg.dataDir, "staging"), "inline-")
+	if err != nil {
+		return "", err
+	}
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	name, err := s.adoptBlob(tmp.Name(), false)
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return name, err
+}
+
+// adoptBlob moves (or hard-links, when keep is set) a file on the same
+// filesystem into blob storage without copying its bytes.
+func (s *server) adoptBlob(src string, keep bool) (string, error) {
+	name := randomHex(16)
+	dst := s.blobPath(name)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return "", err
+	}
+	var err error
+	if keep {
+		err = os.Link(src, dst)
+	} else {
+		err = os.Rename(src, dst)
+	}
+	if err != nil {
+		return "", err
+	}
+	if d, err := os.Open(filepath.Dir(dst)); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return name, nil
+}
+
+func (s *server) removeBlob(name string) {
+	if name != "" {
+		_ = os.Remove(s.blobPath(name))
+	}
+}
+
+// usage returns stored ciphertext bytes plus bytes reserved by open uploads.
+func (s *server) usage(ctx context.Context) (used, reserved int64, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT (SELECT coalesce(sum(size),0) FROM files),
+		        (SELECT coalesce(sum(size),0) FROM uploads WHERE done_file IS NULL)`).Scan(&used, &reserved)
+	return
+}
+
+// reserve checks the logical quota for extra bytes. Small inline writes may
+// race each other by a few MiB; the quota is set well below the disk size.
+func (s *server) reserve(ctx context.Context, extra int64) error {
+	if s.cfg.storageLimit == 0 {
+		return nil
+	}
+	used, reserved, err := s.usage(ctx)
+	if err != nil {
+		return err
+	}
+	if used+reserved+extra > s.cfg.storageLimit {
+		return errQuota
+	}
+	return nil
+}
+
+func quotaProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, errQuota) {
+		problem(w, 507, "storage_quota_exceeded")
+		return
+	}
+	fail(w, err)
+}
+
+func (s *server) about(w http.ResponseWriter, r *http.Request, u user) {
+	used, reserved, err := s.usage(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := map[string]any{"usedBytes": used, "reservedBytes": reserved, "user": u}
+	if s.cfg.storageLimit > 0 {
+		out["limitBytes"] = s.cfg.storageLimit
+	}
+	reply(w, 200, out)
+}
+
+// cliVerifyStorage checks that every file's blob exists, has the recorded
+// size and a valid ciphertext header; it also reports orphaned blobs.
+func (s *server) cliVerifyStorage(ctx context.Context, out io.Writer) error {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, blob, size FROM files WHERE blob IS NOT NULL")
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	var bad, checked int
+	var total int64
+	for rows.Next() {
+		var id, blob string
+		var size int64
+		if err := rows.Scan(&id, &blob, &size); err != nil {
+			rows.Close()
+			return err
+		}
+		known[blob] = true
+		checked++
+		total += size
+		st, err := os.Stat(s.blobPath(blob))
+		if err != nil || st.Size() != size {
+			fmt.Fprintf(out, "missing or wrong size: %s\n", id)
+			bad++
+			continue
+		}
+		if err := checkCiphertextFile(s.blobPath(blob), size); err != nil {
+			fmt.Fprintf(out, "invalid ciphertext header: %s\n", id)
+			bad++
+		}
+	}
+	rows.Close()
+	orphans := 0
+	_ = filepath.WalkDir(filepath.Join(s.cfg.dataDir, "blobs"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !known[d.Name()] {
+			orphans++
+		}
+		return nil
+	})
+	fmt.Fprintf(out, "checked %d files (%d bytes), %d problems, %d orphaned blobs\n", checked, total, bad, orphans)
+	if bad > 0 {
+		return errors.New("storage verification failed")
+	}
+	return nil
 }
