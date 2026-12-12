@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,9 @@ import (
 type importManifest struct {
 	Version int          `json:"version"`
 	Files   []importFile `json:"files"`
+	// Delta: a catch-up set made with cavey-seal --base. Parents may already be
+	// on the server, and entries marked replace update existing files.
+	Delta bool `json:"delta,omitempty"`
 }
 
 type importFile struct {
@@ -33,6 +37,7 @@ type importFile struct {
 	Created  int64  `json:"created"`
 	Modified int64  `json:"modified"`
 	Owner    string `json:"owner"` // Drive owner email; mapped to an account when one exists
+	Replace  bool   `json:"replace,omitempty"`
 }
 
 func (s *server) cliImport(ctx context.Context, args []string) error {
@@ -72,16 +77,29 @@ func (s *server) cliImport(ctx context.Context, args []string) error {
 
 	// Parents first, so every folder exists before its children.
 	ordered := orderByDepth(m.Files)
-	var imported, skipped int
+	var imported, skipped, replaced int
 	var bytes int64
+	inSet := map[string]bool{}
+	for _, f := range m.Files {
+		inSet[f.ID] = true
+	}
 	for i, f := range ordered {
 		var exists bool
 		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM files WHERE id=?)", f.ID).Scan(&exists); err != nil {
 			return err
 		}
-		if exists {
+		if exists && !f.Replace {
 			skipped++
 			continue
+		}
+		if m.Delta && f.Parent != "" && !inSet[f.Parent] {
+			var ok bool
+			if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM files WHERE id=? AND folder)", f.Parent).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("%s: parent %s is neither in the set nor on the server", f.ID, f.Parent)
+			}
 		}
 		blob := ""
 		if !f.Folder && f.Size > 0 {
@@ -96,6 +114,17 @@ func (s *server) cliImport(ctx context.Context, args []string) error {
 				return fmt.Errorf("%s: move into storage (import dir must be on the data volume): %w", f.ID, err)
 			}
 		}
+		if exists {
+			if err := s.replaceRow(ctx, f, blob); err != nil {
+				if blob != "" {
+					_ = os.Rename(s.blobPath(blob), filepath.Join(dir, "blobs", f.ID))
+				}
+				return fmt.Errorf("%s: %w", f.ID, err)
+			}
+			replaced++
+			bytes += f.Size
+			continue
+		}
 		if err := s.importRow(ctx, f, blob, users[strings.ToLower(f.Owner)]); err != nil {
 			if blob != "" {
 				_ = os.Rename(s.blobPath(blob), filepath.Join(dir, "blobs", f.ID))
@@ -108,7 +137,52 @@ func (s *server) cliImport(ctx context.Context, args []string) error {
 			fmt.Printf("… %d/%d\n", i+1, len(ordered))
 		}
 	}
-	fmt.Printf("imported %d files (%d bytes), skipped %d already present\n", imported, bytes, skipped)
+	fmt.Printf("imported %d files, replaced %d (%d bytes), skipped %d already present\n", imported, replaced, bytes, skipped)
+	return nil
+}
+
+// replaceRow brings an existing file up to date from a catch-up set. Files that
+// were already changed on the server are still replaced (Drive was the source
+// of truth until the switch), but they are reported.
+func (s *server) replaceRow(ctx context.Context, f importFile, blob string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var old sql.NullString
+	var version int64
+	var folder bool
+	if err := tx.QueryRowContext(ctx, "SELECT blob,version,folder FROM files WHERE id=?", f.ID).Scan(&old, &version, &folder); err != nil {
+		return err
+	}
+	if folder != f.Folder {
+		return errors.New("file/folder kind differs from the server")
+	}
+	if version > 1 {
+		fmt.Printf("note: %s was changed on the server (version %d) and is replaced by the Drive copy\n", f.ID, version)
+	}
+	var parent, blobArg any
+	if f.Parent != "" {
+		parent = f.Parent
+	}
+	if blob != "" {
+		blobArg = blob
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE files SET parent=?,name_tag=?,meta=?,size=?,blob=?,version=version+1,modified=?,trashed=0 WHERE id=?`,
+		parent, f.NameTag, f.Meta, f.Size, blobArg, f.Modified, f.ID); err != nil {
+		return err
+	}
+	if err := recordChange(ctx, tx, f.ID, false, f.Parent); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if old.Valid && old.String != "" {
+		_ = os.Remove(s.blobPath(old.String))
+	}
 	return nil
 }
 
@@ -167,6 +241,9 @@ func validateImport(m importManifest) error {
 			continue
 		}
 		p, ok := ids[f.Parent]
+		if !ok && m.Delta {
+			continue // checked against the server during import
+		}
 		if !ok {
 			return fmt.Errorf("%s: parent %s not in manifest", f.ID, f.Parent)
 		}

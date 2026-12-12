@@ -19,6 +19,20 @@ void main() {
   final env = Platform.environment;
   final skip = env['CAVEY_TEST_KEY'] == null ? 'запускается из tool/vps_import_e2e.sh' : null;
 
+  final phase = env['CAVEY_TEST_PHASE'] ?? '1';
+
+  test('catch-up import updates changed files and adds new ones', () async {
+    final session = await VpsSession.loginPassword(env['CAVEY_TEST_SERVER']!, 'e2e', env['CAVEY_TEST_PASSWORD']!);
+    final drive = VpsDriveApi(_Accounts(), session, await VpsVault.fromHex(File(env['CAVEY_TEST_KEY']!).readAsStringSync().trim()));
+    final lib = await drive.getFile('me', '1LibraryJson00');
+    expect(lib['version'], '2');
+    expect(utf8.decode(await drive.download('me', '1LibraryJson00')), '{"v":1,"tracks":{"a":{}},"x');
+    final songs = await drive.listChildren('me', '1CaveData0000a');
+    expect(songs.map((f) => f.name), containsAll(['Song.mp3', 'New.mp3', 'empty.json']));
+    expect(await drive.download('me', '1NewSong0000aa'), List.filled(5000, 'n'.codeUnitAt(0)));
+    expect((await drive.getFile('me', '1SongFile0000a'))['version'], '1'); // неизменённое не трогали
+  }, skip: skip ?? (phase == '2' ? null : 'только во второй фазе'));
+
   test('imported Drive library reads back like Google Drive', () async {
     final session = await VpsSession.loginPassword(env['CAVEY_TEST_SERVER']!, 'e2e', env['CAVEY_TEST_PASSWORD']!);
     final drive = VpsDriveApi(_Accounts(), session, await VpsVault.fromHex(File(env['CAVEY_TEST_KEY']!).readAsStringSync().trim()));
@@ -42,5 +56,5 @@ void main() {
     expect(await drive.readRange('me', song.id, 399990, 399999), utf8.encode('flac' * 3).sublist(2, 12));
     final empty = songs.firstWhere((f) => f.name == 'empty.json');
     expect(empty.size, 0);
-  }, skip: skip);
+  }, skip: skip ?? (phase == '1' ? null : 'только в первой фазе'));
 }

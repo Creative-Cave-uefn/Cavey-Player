@@ -3,7 +3,12 @@
 // for the Cavey server: OUT/manifest.json + OUT/blobs/<file id>.
 //
 //	cavey-seal keygen KEYFILE
-//	cavey-seal seal   KEYFILE EXPORT_DIR OUT_DIR [--root-name "Cave Player"] [--root-owner EMAIL]
+//	cavey-seal seal   KEYFILE EXPORT_DIR OUT_DIR [--root-name "Cave Player"] [--root-owner EMAIL] [--base OLD_MANIFEST]
+//
+// --base: catch-up set. Only entries that are new or changed since OLD_MANIFEST
+// (a copy of the earlier export's manifest.json) are sealed; changed ones are
+// marked replace and the server updates them in place.
+//
 //	cavey-seal verify KEYFILE EXPORT_DIR OUT_DIR
 //
 // The key file holds the 256-bit library key in hex. Keep several offline
@@ -64,6 +69,8 @@ func run(args []string) error {
 				opts.rootName = args[i+1]
 			case "--root-owner":
 				opts.rootOwner = args[i+1]
+			case "--base":
+				opts.base = args[i+1]
 			default:
 				return fmt.Errorf("unknown flag %s", args[i])
 			}
@@ -162,17 +169,37 @@ type importFile struct {
 	Created  int64  `json:"created"`
 	Modified int64  `json:"modified"`
 	Owner    string `json:"owner"`
-
-	plainSHA string // for verify, not exported
+	Replace  bool   `json:"replace,omitempty"`
 }
 
 type importManifest struct {
 	Version int          `json:"version"`
 	Files   []importFile `json:"files"`
+	Delta   bool         `json:"delta,omitempty"`
 }
 
 type sealOptions struct {
 	rootName, rootOwner string
+	base                string
+}
+
+// changedSince reports whether a Drive item differs from the earlier export.
+func changedSince(d driveMeta, sha string, old driveMeta, oldSHA string) bool {
+	if sha != oldSHA || d.Name != old.Name || d.MimeType != old.MimeType || d.Trashed != old.Trashed {
+		return true
+	}
+	if len(d.Parents) != len(old.Parents) || (len(d.Parents) > 0 && d.Parents[0] != old.Parents[0]) {
+		return true
+	}
+	if len(d.Properties) != len(old.Properties) {
+		return true
+	}
+	for k, v := range d.Properties {
+		if old.Properties[k] != v {
+			return true
+		}
+	}
+	return false
 }
 
 func millis(iso string) int64 {
@@ -223,6 +250,24 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 		}
 	}
 
+	// Catch-up set: what the earlier export already had
+	var base *exportManifest
+	baseSHA := map[string]string{}
+	if opts.base != "" {
+		raw, err := os.ReadFile(opts.base)
+		if err != nil {
+			return err
+		}
+		base = &exportManifest{}
+		if err := json.Unmarshal(raw, base); err != nil {
+			return fmt.Errorf("base manifest: %w", err)
+		}
+		for _, f := range base.Files {
+			baseSHA[f.ID] = f.SHA256
+		}
+	}
+	var unchanged int
+
 	var out []importFile
 	var skipped []string
 	referenced := map[string]bool{}
@@ -232,6 +277,25 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 			return fmt.Errorf("unexpected Drive ID %q", id)
 		}
 		folder := d.MimeType == folderMime
+		replace := false
+		if base != nil {
+			old, had := base.Inventory[id]
+			if !had {
+				for _, bf := range base.Files {
+					if bf.ID == id {
+						old, had = bf.Metadata, true
+						break
+					}
+				}
+			}
+			if had {
+				if !changedSince(d, exported[id].SHA256, old, baseSHA[id]) {
+					unchanged++
+					continue
+				}
+				replace = !old.Trashed
+			}
+		}
 		if d.Trashed || (!folder && strings.HasPrefix(d.MimeType, "application/vnd.google-apps.")) {
 			skipped = append(skipped, fmt.Sprintf("%s (%s, %s)", id, d.Name, d.MimeType))
 			continue
@@ -251,7 +315,7 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 			meta["properties"] = d.Properties
 		}
 		f := importFile{ID: id, Parent: parent, Folder: folder, NameTag: v.NameTag(d.Name),
-			Created: millis(d.CreatedTime), Modified: millis(d.ModifiedTime), Owner: owner}
+			Created: millis(d.CreatedTime), Modified: millis(d.ModifiedTime), Owner: owner, Replace: replace}
 		if !folder {
 			e, ok := exported[id]
 			switch {
@@ -290,6 +354,11 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 		if have[id] {
 			continue
 		}
+		if base != nil {
+			if _, inBase := base.Inventory[id]; inBase || referencedIn(base, id) {
+				continue // already on the server from the first import
+			}
+		}
 		meta, err := v.SealMeta(id, map[string]any{"name": opts.rootName, "mimeType": folderMime,
 			"owner": map[string]string{"email": opts.rootOwner}})
 		if err != nil {
@@ -301,7 +370,7 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	raw, err := json.MarshalIndent(importManifest{Version: 1, Files: out}, "", " ")
+	raw, err := json.MarshalIndent(importManifest{Version: 1, Files: out, Delta: base != nil}, "", " ")
 	if err != nil {
 		return err
 	}
@@ -311,6 +380,9 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 	var bytes int64
 	for _, f := range out {
 		bytes += f.Size
+	}
+	if base != nil {
+		fmt.Printf("catch-up: %d unchanged since the base export\n", unchanged)
 	}
 	fmt.Printf("sealed %d entries, %d ciphertext bytes; skipped %d (trashed or Google-native)\n", len(out), bytes, len(skipped))
 	for _, s := range skipped {
@@ -413,4 +485,14 @@ func verify(v *vault.Vault, exportDir, outDir string) error {
 	}
 	fmt.Printf("verified %d entries, %d objects decrypt to the exported bytes\n", checked, blobs)
 	return nil
+}
+
+// referencedIn reports whether id was a parent in the earlier export (the walk root).
+func referencedIn(m *exportManifest, id string) bool {
+	for _, d := range m.Inventory {
+		if len(d.Parents) > 0 && d.Parents[0] == id {
+			return true
+		}
+	}
+	return false
 }

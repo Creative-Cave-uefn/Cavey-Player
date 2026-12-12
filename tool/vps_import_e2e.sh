@@ -41,5 +41,25 @@ printf '%s\n' 'e2e-only-long-password' | "$work/cavey" user-create friend friend
 pid=$!
 for _ in $(seq 1 50); do curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
 cd "$root"
-CAVEY_TEST_SERVER="http://127.0.0.1:$port" CAVEY_TEST_PASSWORD='e2e-only-long-password' CAVEY_TEST_KEY="$work/library.key" \
-  flutter test test/vps_import_test.dart
+export CAVEY_TEST_SERVER="http://127.0.0.1:$port" CAVEY_TEST_PASSWORD='e2e-only-long-password' CAVEY_TEST_KEY="$work/library.key"
+CAVEY_TEST_PHASE=1 flutter test test/vps_import_test.dart
+
+# Догоняющий импорт: на «Диске» поменялся library.json и появился новый трек
+cp "$work/export/manifest.json" "$work/manifest.base.json"
+python -I - "$work/export" <<'PY'
+import hashlib, json, sys
+out = sys.argv[1]; m = json.load(open(f"{out}/manifest.json"))
+def put(i, b, meta):
+    open(f"{out}/objects/{i}", "wb").write(b)
+    m["files"] = [f for f in m["files"] if f["id"] != i] + [{"id": i, "sha256": hashlib.sha256(b).hexdigest(), "size": len(b), "metadata": meta}]
+    m["inventory"][i] = meta
+lib = dict(m["inventory"]["1LibraryJson00"]); lib["modifiedTime"] = "2025-07-01T00:00:00.000Z"; lib["size"] = "27"
+put("1LibraryJson00", b'{"v":1,"tracks":{"a":{}},"x":1}'[:27], lib)
+new = dict(m["inventory"]["1SongFile0000a"]); new.update(id="1NewSong0000aa", name="New.mp3", size="5000")
+put("1NewSong0000aa", b"n" * 5000, new)
+json.dump(m, open(f"{out}/manifest.json", "w"))
+PY
+"$work/cavey-seal" seal "$work/library.key" "$work/export" "$work/data/delta" --root-owner e2e@example.com --base "$work/manifest.base.json"
+"$work/cavey-seal" verify "$work/library.key" "$work/export" "$work/data/delta"
+CAVEY_DATA="$work/data" "$work/cavey" import "$work/data/delta"
+CAVEY_TEST_PHASE=2 flutter test test/vps_import_test.dart
