@@ -71,6 +71,8 @@ func run(args []string) error {
 				opts.rootOwner = args[i+1]
 			case "--base":
 				opts.base = args[i+1]
+			case "--consume":
+				opts.consume = args[i+1] == "yes"
 			default:
 				return fmt.Errorf("unknown flag %s", args[i])
 			}
@@ -181,6 +183,7 @@ type importManifest struct {
 type sealOptions struct {
 	rootName, rootOwner string
 	base                string
+	consume             bool // delete each plaintext object once its sealed copy decrypts back to it
 }
 
 // changedSince reports whether a Drive item differs from the earlier export.
@@ -324,7 +327,7 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 				if d.MD5 != "" {
 					meta["md5"] = d.MD5
 				}
-				if f.SHA256, f.Size, err = sealBlob(v, filepath.Join(exportDir, "objects", id), filepath.Join(outDir, "blobs", id), id, e); err != nil {
+				if f.SHA256, f.Size, err = sealBlob(v, filepath.Join(exportDir, "objects", id), filepath.Join(outDir, "blobs", id), id, e, opts.consume); err != nil {
 					return fmt.Errorf("%s: %w", id, err)
 				}
 			case (ok && e.Size == 0) || d.Size == "0":
@@ -393,7 +396,7 @@ func seal(v *vault.Vault, exportDir, outDir string, opts sealOptions) error {
 
 // sealBlob checks the exported plaintext against the export's SHA-256, then
 // encrypts it bound to the file ID and returns the ciphertext digest and size.
-func sealBlob(v *vault.Vault, src, dst, id string, e exportFile) (string, int64, error) {
+func sealBlob(v *vault.Vault, src, dst, id string, e exportFile, consume bool) (string, int64, error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return "", 0, err
@@ -422,6 +425,23 @@ func sealBlob(v *vault.Vault, src, dst, id string, e exportFile) (string, int64,
 	}
 	if err := out.Close(); err != nil {
 		return "", 0, err
+	}
+	if consume {
+		// Check the sealed copy now, then drop the plaintext so both never fit on disk at once.
+		blob, err := os.Open(dst)
+		if err != nil {
+			return "", 0, err
+		}
+		h := sha256.New()
+		err = cryptoformat.DecryptV2Range(h, blob, cryptoformat.V2StoredSize(e.Size), 0, e.Size, v.Root, id)
+		blob.Close()
+		if err != nil || hex.EncodeToString(h.Sum(nil)) != e.SHA256 {
+			return "", 0, errors.New("sealed copy does not decrypt back to the export")
+		}
+		in.Close()
+		if err := os.Remove(src); err != nil {
+			return "", 0, err
+		}
 	}
 	return hex.EncodeToString(sum.Sum(nil)), cryptoformat.V2StoredSize(e.Size), nil
 }
