@@ -18,6 +18,7 @@ import '../core/store.dart' show Settings;
 import '../core/updater.dart';
 import 'sources_view.dart';
 import 'ambient.dart';
+import 'appearance_sections.dart';
 import 'prism.dart';
 import 'fields/engine.dart' show FieldQuality;
 import 'player_bar.dart' show SeekEdgeSample, seekEdgeWave, seekWaveLength, seekWaveMin, seekWaveMax;
@@ -205,7 +206,7 @@ class _AccountsPageState extends State<AccountsPage> {
         ];
         final List<Widget> page = switch (tab) {
           'playback' => const [_PlaybackSection(), gap, _KaraokeSection()],
-          'look' => const [_LookSection(), gap, _AccentSection(), gap, _SeekEdgeSection()],
+          'look' => const [_LookSection(key: ValueKey('appearance-settings'))],
           'account' => [
               ...accountsBlock,
               gap,
@@ -265,6 +266,18 @@ class _AccountsPageState extends State<AccountsPage> {
               // Настройки занимают только левую часть окна: на широком экране строки не растягиваются на всю ширину
               final content = (box.maxWidth * 0.52).clamp(520.0, 960.0);
               final right = (box.maxWidth - 36 - content).clamp(36.0, 100000.0);
+              if (tab == 'look') {
+                // A short, non-sliver viewport with one mounted appearance section.
+                // Keep the entire settings paint layer independent of the animated ambient.
+                return RepaintBoundary(
+                  child: SingleChildScrollView(
+                    key: const PageStorageKey('settings:look:v2'),
+                    padding: EdgeInsets.fromLTRB(36, 20, right, 40),
+                    clipBehavior: Clip.hardEdge,
+                    child: page.single,
+                  ),
+                );
+              }
               return ListView(
                 key: PageStorageKey('settings:$tab'),
                 padding: EdgeInsets.fromLTRB(36, 28, right, 40),
@@ -1462,7 +1475,7 @@ class _SeekEdgeSectionState extends State<_SeekEdgeSection> {
 }
 
 class _LookSection extends StatefulWidget {
-  const _LookSection();
+  const _LookSection({super.key});
   @override
   State<_LookSection> createState() => _LookSectionState();
 }
@@ -1556,13 +1569,14 @@ class _LookSectionState extends State<_LookSection> {
             visualDensity: VisualDensity.compact,
           ),
         ]),
-        Slider(value: v.clamp(min, max).toDouble(), min: min, max: max,
+        Slider(key: ValueKey('appearance-slider:$key'), value: v.clamp(min, max).toDouble(), min: min, max: max,
           divisions: ((max - min) * 20).round(),
           onChanged: (x) => set(key, x), onChangeEnd: (_) => save()),
         Text(hint, style: const TextStyle(color: C.faint, fontSize: 12)),
       ]),
     );
     Widget section(String title, List<Widget> children) => Container(
+      key: ValueKey('appearance-card:$title'),
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(16)),
@@ -1573,7 +1587,7 @@ class _LookSectionState extends State<_LookSection> {
     Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
       Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(color: C.muted)),
-        DropdownButton<String>(isExpanded: true, value: current,
+        DropdownButton<String>(key: ValueKey('appearance-dropdown:$title'), isExpanded: true, value: current,
           items: [for (final (id, label) in options) DropdownMenuItem(value: id, child: Text(label, overflow: TextOverflow.ellipsis))],
           onChanged: (v) { if (v != null) change(v); }),
       ]));
@@ -1585,7 +1599,11 @@ class _LookSectionState extends State<_LookSection> {
       ]),
       const Text('Изменения видны сразу. Настройки сохраняются автоматически.', style: TextStyle(color: C.muted)),
       const SizedBox(height: 14),
-      section('Фон', [
+      AppearanceSectionSwitcher(
+        builder: (context, group) {
+          switch (group) {
+            case AppearanceSection.background:
+              return section('Фон', [
         dropdown('Тип фона', style, const [('fields', 'Живой свет'), ('aura', 'Цвета обложки'),
           ('cover', 'Размытая обложка'), ('prism', 'Призма')], (id) {
           setState(() => settings.view['ambient.style'] = id);
@@ -1609,16 +1627,18 @@ class _LookSectionState extends State<_LookSection> {
             slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, 'Локальное разделение спектра на световых границах.'),
           ]),
         ],
-      ]),
-      section('Стекло', [
+              ]);
+            case AppearanceSection.glass:
+              return section('Стекло', [
         slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
         slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость.'),
         ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
           slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Микропреломление и оптическая фаска.'),
           slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'Доля света «Живого света», проходящего через панели. Без живого фона используется запасной материал.'),
         ]),
-      ]),
-      section('Движение и качество', [
+              ]);
+            case AppearanceSection.motion:
+              return section('Движение и качество', [
         dropdown('Движение фона', AmbientScope.modeOf(settings),
           const [('live', 'Живое'), ('calm', 'Спокойное'), ('still', 'Неподвижное')], (id) {
           setState(() => settings.view['ambient.mode'] = id);
@@ -1637,7 +1657,15 @@ class _LookSectionState extends State<_LookSection> {
             const Text('Высокое — цель 60 FPS. Сбалансированное — 30 FPS. Разрешение автоматически снижается при нагрузке.',
               style: TextStyle(color: C.faint, fontSize: 12)),
           ]),
-      ]),
+              ]);
+            case AppearanceSection.interface:
+              return const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [_AccentSection(), SizedBox(height: 28), _SeekEdgeSection()],
+              );
+          }
+        },
+      ),
     ]);
   }
 }
