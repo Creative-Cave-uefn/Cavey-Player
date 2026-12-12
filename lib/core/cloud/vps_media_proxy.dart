@@ -52,7 +52,7 @@ class VpsMediaProxy {
   Future<V2Reader> _reader(String id) {
     final cached = _readers[id];
     if (cached != null) return cached;
-    final f = drive.openReader(id);
+    final f = drive.openReader(id, warm: true);
     _readers[id] = f;
     _order.add(id);
     while (_order.length > _keep) {

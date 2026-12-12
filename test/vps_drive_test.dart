@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:cave_player/core/auth.dart';
 import 'package:cave_player/core/cloud/vps_drive.dart';
 import 'package:cave_player/core/cloud/vps_media_proxy.dart';
+import 'package:cave_player/core/vps/e2ee.dart';
 import 'package:cave_player/core/cloud/vps_session.dart';
 import 'package:cave_player/core/cloud/vps_vault.dart';
 import 'package:cave_player/core/drive.dart';
@@ -180,6 +181,24 @@ void main() {
       expect((await http.get(url, headers: {'Range': 'bytes=${audio.length}-'})).statusCode, 416);
       // без секрета в адресе чужой процесс ничего не получит
       expect((await http.get(url.replace(path: '/wrong/${up.id}'))).statusCode, 404);
+    });
+
+    test('warm open: head and tail are served locally, middle from the server', () async {
+      final hub = await drive.createFolder(me, 'warm');
+      final dir = await Directory.systemTemp.createTemp('vps-warm-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final rnd = Random(11);
+      for (final size in [3 * 1024 * 1024 + 12345, 100, v2ChunkSize * 4, v2ChunkSize * 4 + 1]) {
+        final audio = Uint8List.fromList(List.generate(size, (_) => rnd.nextInt(256)));
+        final up = await drive.uploadNew(hub, File('${dir.path}/w$size.mp3')..writeAsBytesSync(audio));
+        final r = await drive.openReader(up.id, warm: true);
+        expect(r.plainSize, size);
+        Future<List<int>> read(int a, int b) async => [for (final p in await r.read(a, b).toList()) ...p];
+        expect(await read(0, min(size, 65536)), audio.sublist(0, min(size, 65536)));
+        expect(await read(max(0, size - 128), size), audio.sublist(max(0, size - 128)));
+        if (size > 2 * 1024 * 1024) expect(await read(2000000, 2100000), audio.sublist(2000000, 2100000));
+        expect(await read(0, size), audio);
+      }
     });
 
     test('another library key cannot read the files', () async {

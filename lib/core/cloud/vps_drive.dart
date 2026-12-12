@@ -166,8 +166,22 @@ class VpsDriveApi extends DriveApi {
     return res.bodyBytes;
   }
 
-  /// Расшифровывающий читатель файла: проверяет каждый кусок 256 КиБ до выдачи данных
-  Future<V2Reader> openReader(String id, {bool quick = false}) async {
+  /// Сколько шифротекста берём первым запросом при [openReader] с warm: заголовок и первые четыре куска
+  static const warmHead = v2HeaderSize + 4 * (v2ChunkSize + v2TagSize);
+
+  /// Расшифровывающий читатель файла: проверяет каждый кусок 256 КиБ до выдачи данных.
+  /// warm — для проигрывания: одним запросом берём начало файла (из ответа же узнаём размер и версию),
+  /// параллельно — последний кусок (там теги и индекс m4a, mpv читает их при старте), и держим их
+  /// у читателя: при пинге ~200 мс это экономит 2–3 последовательных запроса на старте трека
+  Future<V2Reader> openReader(String id, {bool quick = false, bool warm = false}) async {
+    if (warm) {
+      try {
+        return await _openWarm(id, quick);
+      } on DriveException catch (e) {
+        if (e.status != 409) rethrow;
+        return _openWarm(id, quick);
+      }
+    }
     final (stored, _) = await _sizeOf(id);
     if (stored == 0) throw DriveException(416, 'Пустой файл');
     try {
@@ -177,6 +191,40 @@ class VpsDriveApi extends DriveApi {
       final (fresh, _) = await _sizeOf(id);
       return V2Reader.open(vault.root, id, fresh, (a, b) => _cipherRange(id, a, b, quick: quick));
     }
+  }
+
+  Future<V2Reader> _openWarm(String id, bool quick) async {
+    final timeout = Duration(seconds: quick ? 20 : 60);
+    final res = await session.send('GET', '/v1/files/$id/content', headers: {'Range': 'bytes=0-${warmHead - 1}'}, timeout: timeout);
+    final head = res.bodyBytes;
+    final range = RegExp(r'/(\d+)$').firstMatch(res.headers['content-range'] ?? '');
+    final total = range != null ? int.parse(range[1]!) : head.length;
+    final version = int.tryParse(res.headers['x-cavey-version'] ?? '');
+    if (total == 0) throw DriveException(416, 'Пустой файл');
+    if (version != null) _stored[id] = (total, version);
+    Uint8List? tail;
+    var tailStart = -1;
+    Future<void>? tailLoad;
+    Future<Uint8List> fetch(int a, int b) async {
+      if (b <= head.length) return Uint8List.sublistView(head, a, b);
+      final pending = tailLoad;
+      if (pending != null && a >= tailStart) {
+        await pending;
+        final t = tail;
+        if (t != null && b - tailStart <= t.length) return Uint8List.sublistView(t, a - tailStart, b - tailStart);
+      }
+      return _cipherRange(id, a, b, quick: quick);
+    }
+
+    final reader = await V2Reader.open(vault.root, id, total, fetch);
+    final last = reader.header.count - 1;
+    if (last >= 0 && reader.header.offsetAt(last) >= head.length) {
+      tailStart = reader.header.offsetAt(last);
+      tailLoad = _cipherRange(id, tailStart, total, quick: quick).then((b) {
+        tail = b;
+      }, onError: (Object _) {});
+    }
+    return reader;
   }
 
   @override
