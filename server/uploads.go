@@ -70,6 +70,9 @@ func (s *server) beginUpload(w http.ResponseWriter, r *http.Request, u user) {
 	} else if b.Create.Parent != "" && !s.isFolder(ctx, b.Create.Parent) {
 		problem(w, 404, "parent_not_found")
 		return
+	} else if b.Create.ID != "" && s.fileExists(ctx, b.Create.ID) {
+		problem(w, 409, "file_exists")
+		return
 	}
 	var open int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM uploads WHERE user_id=? AND done_file IS NULL", u.ID).Scan(&open); err != nil {
@@ -252,7 +255,11 @@ func (s *server) finishUpload(w http.ResponseWriter, r *http.Request, u user) {
 		}
 		f, err = s.replaceContent(ctx, spec.FileID, blob, size, meta, u)
 	} else {
-		f, err = s.insertFile(ctx, newFileID(), *spec.Create, blob, size, u, nowMillis())
+		id := spec.Create.ID
+		if id == "" {
+			id = newFileID()
+		}
+		f, err = s.insertFile(ctx, id, *spec.Create, blob, size, u, nowMillis())
 	}
 	if err != nil {
 		// Put the bytes back so the client can retry completion.

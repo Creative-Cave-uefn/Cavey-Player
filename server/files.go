@@ -161,6 +161,9 @@ func (s *server) listFiles(w http.ResponseWriter, r *http.Request, u user) {
 }
 
 type createSpec struct {
+	// ID is chosen by the client: contents and meta are encrypted bound to it
+	// before the server sees them. Optional for folders.
+	ID      string `json:"id,omitempty"`
 	Parent  string `json:"parent"`
 	Folder  bool   `json:"folder"`
 	NameTag string `json:"nameTag"`
@@ -169,7 +172,7 @@ type createSpec struct {
 }
 
 func (c createSpec) valid() bool {
-	return (c.Parent == "" || fileIDRE.MatchString(c.Parent)) && tagRE.MatchString(c.NameTag) && validMeta(c.Meta) &&
+	return (c.ID == "" || fileIDRE.MatchString(c.ID)) && (c.Parent == "" || fileIDRE.MatchString(c.Parent)) && tagRE.MatchString(c.NameTag) && validMeta(c.Meta) &&
 		!(c.Folder && c.Content != "")
 }
 
@@ -204,7 +207,13 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request, u user) {
 		problem(w, 404, "parent_not_found")
 		return
 	}
-	id := newFileID()
+	id := c.ID
+	if id == "" {
+		id = newFileID()
+	} else if s.fileExists(ctx, id) {
+		problem(w, 409, "file_exists")
+		return
+	}
 	var blob string
 	if len(content) > 0 {
 		if err := checkCiphertext(content); err != nil {
@@ -257,6 +266,12 @@ func (s *server) insertFile(ctx context.Context, id string, c createSpec, blob s
 		return f, err
 	}
 	return f, tx.Commit()
+}
+
+func (s *server) fileExists(ctx context.Context, id string) bool {
+	var exists bool
+	_ = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM files WHERE id=?)", id).Scan(&exists)
+	return exists
 }
 
 func (s *server) isFolder(ctx context.Context, id string) bool {

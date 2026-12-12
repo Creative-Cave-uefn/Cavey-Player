@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -74,7 +76,11 @@ class Credential:
         self.data = json.loads(path.read_text(encoding="utf-8"))
         self.token = self.data.get("access_token") or self.data.get("token")
         self.expiry = 0 if self.data.get("refresh_token") else float("inf")
+        self.lock = threading.Lock()
     def access(self, force=False):
+        with self.lock:
+            return self._access(force)
+    def _access(self, force=False):
         if self.token and not force and time.time() < self.expiry - 30:
             return self.token
         if not self.data.get("refresh_token"):
@@ -248,19 +254,29 @@ def run(args):
     desired = required | {fid for fid, m in inventory.items() if not m.get("mimeType","").startswith("application/vnd.google-apps.")}
     files = {k:v for k,v in files.items() if k in desired}
     checkpoint()
-    for index, fid in enumerate(sorted(desired)):
+    lock = threading.Lock()
+    done = [0]
+    def one(fid):
         try:
             f = lib if fid == lib_id else drive.export_file(fid, objects, previous.get(fid))
             meta = f["metadata"]
             f["kind"] = "aux" if fid == lib_id else kind_of(meta,indexed,assets)
             f["contentType"] = mimetypes.guess_type(meta.get("name",""))[0] or meta.get("mimeType") or "application/octet-stream"
-            files[fid] = f
-            errors.pop(fid,None)
+            with lock:
+                files[fid] = f
+                errors.pop(fid,None)
         except (OSError, RuntimeError, ValueError) as exc:
-            files.pop(fid,None)
-            errors[fid] = str(exc)
-        if index % 20 == 0:
-            checkpoint()
+            with lock:
+                files.pop(fid,None)
+                errors[fid] = str(exc)
+        with lock:
+            done[0] += 1
+            if done[0] % 20 == 0:
+                checkpoint()
+                print("progress:", done[0], "/", len(desired), flush=True)
+    # Drive throttles a single stream; a few parallel downloads use the line better.
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        list(pool.map(one, sorted(desired)))
     if revision(drive.meta(lib_id)) != revision(lib["metadata"]):
         errors[lib_id] = "library changed during export"
     missing = required - set(files)
@@ -277,6 +293,7 @@ def main():
     parser.add_argument("--extra-folder", action="append", default=[], help="additional cave-data/source folder ID")
     parser.add_argument("--credentials", action="append", required=True, help="0600 JSON with access_token or Google authorized-user refresh credentials; repeat per owner")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--workers", type=int, default=4, help="parallel downloads (default 4)")
     args = parser.parse_args()
     try:
         return run(args)

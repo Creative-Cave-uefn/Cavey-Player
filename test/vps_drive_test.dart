@@ -1,0 +1,140 @@
+// Сквозная проверка VpsDriveApi против настоящего сервера Cavey.
+// Запуск (сервер поднимает tool/vps_drive_e2e.sh):
+//   CAVEY_TEST_SERVER=http://127.0.0.1:PORT CAVEY_TEST_LOGIN=… CAVEY_TEST_PASSWORD=… flutter test test/vps_drive_test.dart
+// Без переменных тест пропускается.
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cave_player/core/auth.dart';
+import 'package:cave_player/core/cloud/vps_drive.dart';
+import 'package:cave_player/core/cloud/vps_session.dart';
+import 'package:cave_player/core/cloud/vps_vault.dart';
+import 'package:cave_player/core/drive.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _Accounts implements AccountManager {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  final server = Platform.environment['CAVEY_TEST_SERVER'];
+  final login = Platform.environment['CAVEY_TEST_LOGIN'];
+  final password = Platform.environment['CAVEY_TEST_PASSWORD'];
+  final skip = server == null || login == null || password == null ? 'CAVEY_TEST_SERVER не задан' : null;
+
+  test('meta, name tags and plain sizes', () async {
+    final v = await VpsVault.open(Uint8List.fromList(List.filled(32, 7)));
+    final sealed = await v.sealMeta('abcdefgh1', {'name': 'library.json', 'mimeType': 'application/json'});
+    expect((await v.openMeta('abcdefgh1', sealed))['name'], 'library.json');
+    // метаданные привязаны к ID: чужой файл не может подсунуть их себе
+    await expectLater(v.openMeta('other-id-2', sealed), throwsA(anything));
+    expect(await v.nameTag('library.json'), await v.nameTag('library.json'));
+    expect(await v.nameTag('library.json'), isNot(await v.nameTag('Library.json')));
+    for (final n in [1, 1000, 262144, 262145, 3 * 262144 + 5]) {
+      final c = await v.sealContent('x1234567', List.filled(n, 1));
+      expect(plainSizeOf(c.length), n);
+    }
+  });
+
+  group('against a live server', () {
+    late VpsDriveApi drive;
+    late VpsVault vault;
+    const me = 'me@example.com';
+
+    setUpAll(() async {
+      final session = await VpsSession.loginPassword(server!, login!, password!);
+      vault = await VpsVault.open(Uint8List.fromList(List.generate(32, (i) => i * 3)));
+      drive = VpsDriveApi(_Accounts(), session, vault);
+    });
+
+    test('folders, json files, lookup by name, update with version', () async {
+      final cursor = await drive.startPageToken(me);
+      final hub = await drive.createFolder(me, 'Cave Player');
+      final data = await drive.createFolder(me, 'cave-data', parent: hub);
+      final created = await drive.createFile(me, hub, 'library.json', '{"v":1,"tracks":{}}');
+      final libId = created['id'] as String;
+      expect(created['modifiedTime'], isNotEmpty);
+
+      final children = await drive.listChildren(me, hub);
+      expect(children.map((f) => f.name).toSet(), {'cave-data', 'library.json'});
+      expect(children.firstWhere((f) => f.id == data).isFolder, isTrue);
+      final lib = children.firstWhere((f) => f.id == libId);
+      expect(lib.mimeType, 'application/json');
+      expect(lib.size, utf8.encode('{"v":1,"tracks":{}}').length);
+      expect(lib.md5, hasLength(32));
+      expect(lib.ownerEmail, isNotEmpty);
+
+      final named = await drive.listChildren(me, hub, nameEquals: 'library.json');
+      expect(named.single.id, libId);
+      expect(await drive.listChildren(me, hub, nameEquals: 'nope.json'), isEmpty);
+      expect((await drive.findLibraries(me)).any((m) => m['id'] == libId), isTrue);
+
+      final (modified, version) = await drive.updateFileWithVersion(me, libId, '{"v":1,"tracks":{"a":{}}}');
+      expect(version, '2');
+      expect(modified, isNotEmpty);
+      expect(utf8.decode(await drive.download(me, libId)), '{"v":1,"tracks":{"a":{}}}');
+      final meta = await drive.getFile(me, libId, fields: 'id,name,parents,version');
+      expect(meta['name'], 'library.json');
+      expect(meta['parents'], [hub]);
+      expect(meta['version'], '2');
+
+      final changes = await drive.changesSince(me, cursor);
+      expect(changes.ids, containsAll([hub, data, libId]));
+      expect(changes.affects({libId}, {hub}), isTrue);
+    });
+
+    test('large upload in chunks, range reads, download to file, replace keeps id', () async {
+      final hub = await drive.createFolder(me, 'music');
+      final dir = await Directory.systemTemp.createTemp('vps-drive-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final rnd = Random(42);
+      final audio = Uint8List.fromList(List.generate(9 * 1024 * 1024 + 777, (_) => rnd.nextInt(256)));
+      final src = File('${dir.path}/song.flac')..writeAsBytesSync(audio);
+      var last = 0.0;
+      final up = await drive.uploadNew(hub, src,
+          properties: {'cave_uploader': me, 'cave_source': 'manual'}, onProgress: (p) => last = p);
+      expect(last, 1.0);
+      expect(up.name, 'song.flac');
+      expect(up.mimeType, 'audio/flac');
+      expect(up.size, audio.length);
+      expect(up.uploaderEmail, me);
+      expect(up.uploadSource, 'manual');
+
+      // диапазоны поперёк границ кусков по 256 КиБ и за концом файла
+      for (final (a, b) in [(0, 9), (262140, 262150), (5000000, 5600000), (audio.length - 10, audio.length + 100)]) {
+        final got = await drive.readRange(me, up.id, a, b);
+        expect(got, audio.sublist(a, min(b + 1, audio.length)), reason: 'range $a-$b');
+      }
+
+      final target = File('${dir.path}/cached.flac');
+      await drive.downloadToFile(me, up.id, target);
+      expect(target.readAsBytesSync(), audio);
+
+      final replacement = File('${dir.path}/better.mp3')..writeAsBytesSync(audio.sublist(0, 400000));
+      final replaced = await drive.replaceFileMedia(me, up.id, replacement, mime: 'audio/mpeg');
+      expect(replaced.id, up.id);
+      expect(replaced.name, 'song.flac'); // имя и свойства сохраняются
+      expect(replaced.uploadSource, 'manual');
+      expect(replaced.size, 400000);
+      expect(await drive.download(me, up.id), audio.sublist(0, 400000));
+
+      await drive.trash(me, up.id);
+      expect(await drive.listChildren(me, hub), isEmpty);
+      await drive.deleteFile(me, up.id);
+      await expectLater(drive.getFile(me, up.id), throwsA(isA<DriveException>().having((e) => e.notFound, 'notFound', true)));
+      final quota = await drive.storageQuota(me);
+      expect(quota.used, greaterThan(0));
+    });
+
+    test('another library key cannot read the files', () async {
+      final hub = await drive.createFolder(me, 'secret');
+      final f = await drive.createFile(me, hub, 'a.json', '{"x":1}');
+      final stranger = VpsDriveApi(_Accounts(), drive.session, await VpsVault.open(Uint8List.fromList(List.filled(32, 9))));
+      await expectLater(stranger.getFile(me, f['id'] as String), throwsA(isA<DriveException>()));
+    });
+  }, skip: skip);
+}

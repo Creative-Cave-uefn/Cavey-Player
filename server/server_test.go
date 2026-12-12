@@ -316,16 +316,19 @@ func TestFileTreeContentRangeAndChanges(t *testing.T) {
 		t.Fatalf("create folder: %d %s", r.status, r.body)
 	}
 
-	libID := "will-be-set"
+	// The client picks the ID: content and meta are encrypted bound to it.
+	libID := "cLibraryJson0001"
 	plain := []byte(`{"v":1,"tracks":{}}`)
 	var lib fileJSON
-	// The client chooses nothing about IDs; it encrypts with the ID it gets back.
-	// Here we encrypt with a placeholder ID: the server cannot tell the difference.
-	r = h.do("POST", "/v1/files", owner, createSpec{Parent: root.ID, NameTag: tag("library.json"), Meta: meta("library.json"),
-		Content: base64.StdEncoding.EncodeToString(seal(t, libID, plain))})
+	spec := createSpec{ID: libID, Parent: root.ID, NameTag: tag("library.json"), Meta: meta("library.json"),
+		Content: base64.StdEncoding.EncodeToString(seal(t, libID, plain))}
+	r = h.do("POST", "/v1/files", owner, spec)
 	r.json(t, &lib)
-	if r.status != 201 || lib.Version != 1 || lib.Owner == nil || lib.Owner.Email != "ilya@example.com" {
+	if r.status != 201 || lib.ID != libID || lib.Version != 1 || lib.Owner == nil || lib.Owner.Email != "ilya@example.com" {
 		t.Fatalf("create file: %d %s", r.status, r.body)
+	}
+	if r := h.do("POST", "/v1/files", owner, spec); r.status != 409 {
+		t.Fatalf("duplicate id: %d", r.status)
 	}
 
 	// list by parent and search by name tag (findLibraries)
