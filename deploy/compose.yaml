@@ -5,6 +5,8 @@ services:
     build: ../server
     image: cavey-server:local
     container_name: cavey-server
+    # Run as the deploying user so the data folder needs no root to create.
+    user: "${CAVEY_UID:-10001}:${CAVEY_GID:-10001}"
     restart: unless-stopped
     stop_grace_period: 45s
     environment:
