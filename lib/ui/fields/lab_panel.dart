@@ -89,7 +89,7 @@ class _FieldsLabPanelState extends State<FieldsLabPanel> {
             'Состояние: ${engine.kind.label}${engine.previousKind != null ? ' (было: ${engine.previousKind!.label})' : ''} · '
             'профиль ${engine.profile.label} · качество ${engine.quality.label}\n'
             'Кадров в секунду: ${engine.fps.toStringAsFixed(1)} · подготовка кадра ${engine.renderMs.toStringAsFixed(2)} мс · '
-            'звук: бас ${engine.bass.toStringAsFixed(2)}, середина ${engine.mid.toStringAsFixed(2)}, верх ${engine.high.toStringAsFixed(2)}',
+            'адаптивное уменьшение ×${engine.adaptiveDown.toStringAsFixed(2)} · звук: бас ${engine.bass.toStringAsFixed(2)}, середина ${engine.mid.toStringAsFixed(2)}, верх ${engine.high.toStringAsFixed(2)}',
             style: const TextStyle(color: C.faint, fontSize: 12.5, height: 1.45),
           ),
           const SizedBox(height: 12),

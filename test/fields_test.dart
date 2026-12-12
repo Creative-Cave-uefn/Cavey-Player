@@ -151,6 +151,22 @@ void main() {
       expect(worst, lessThan(0.05));
     });
 
+    test('photographic controls and adaptive raster hysteresis', () {
+      final e = FieldsEngine();
+      e.appearance.value = (1.0, 0.0, 1.0, 1.0);
+      expect(e.grainAmount, 0.0);
+      e.appearance.value = (1.0, 2.0, 1.0, 1.0);
+      expect(e.grainAmount, closeTo(0.44, 0.001));
+      for (var i = 0; i < 12; i++) {
+        e.reportRasterMicros(14000);
+      }
+      expect(e.adaptiveDown, greaterThan(1.0));
+      for (var i = 0; i < 240; i++) {
+        e.reportRasterMicros(4000);
+      }
+      expect(e.adaptiveDown, closeTo(1.0, 0.001));
+    });
+
     test('в статичном режиме движение плавно замирает, звук не действует', () {
       final e = FieldsEngine()..quality = FieldQuality.still;
       e.setTrack(albumKey: 'a', trackKey: '1', art: null);

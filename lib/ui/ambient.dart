@@ -90,6 +90,20 @@ class AmbientScope {
   static (double, double) lookOf(Settings s) =>
       (s.viewNum('ambient.bright', 1).clamp(0.4, 1.8).toDouble(), s.viewNum('ambient.contrast', 1).clamp(0.5, 1.8).toDouble());
 
+  static void syncFieldsLook(Settings s) {
+    double value(String key, double max) {
+      final v = s.viewNum(key, 1);
+      return v.isFinite ? v.clamp(0.0, max).toDouble() : 1.0;
+    }
+    final engine = FieldsEngine.instance;
+    engine.appearance.value = (
+      lookOf(s).$1, value('fields.grain', 2.0), value('fields.optics', 2.0), value('fields.glassGrain', 2.0),
+    );
+    engine.glassOptics.value = (
+      value('fields.frost', 2.0), value('fields.refraction', 2.0), value('fields.transmission', 1.25),
+    );
+  }
+
   /// Яркость умножает цвет, контраст растягивает его от середины
   static ColorFilter filter(double bright, double contrast) {
     final k = bright * contrast;
@@ -378,7 +392,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final mute = _hidden || _reduceMotion || still || paused || AmbientScope.suspended.value || windowAway.value;
+    final mute = _hidden || _reduceMotion || still || paused || AmbientScope.suspended.value || windowAway.value || (_isFields && (_fields.quality == FieldQuality.still || _fields.quality == FieldQuality.off));
     if (!mute) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
@@ -398,8 +412,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _fields.quality = FieldQuality.parse(AmbientScope.quality.value);
     final t = _ticker;
     if (t is CappedTicker) {
-      t.interval = Duration(milliseconds: _isFields ? (1000 / _fields.quality.fps).round() : 66);
+      t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 66000);
     }
+    _updateTicker();
     if (_isFields) {
       FieldsEngine.ensureLoaded();
       _kickStill();
@@ -415,18 +430,26 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   /// короткой серией кадров, пока он не уляжется — фон не застывает на прошлой обложке
   Timer? _still;
   void _kickStill() {
-    if (!_isFields || !mounted) return;
+    if (!_isFields || !mounted || _hidden || windowAway.value || AmbientScope.suspended.value) return;
     final t = _ticker;
     if (t is CappedTicker && !t.muted && _fields.frame.value != null) return;
     _still?.cancel();
     var n = 0;
     _still = Timer.periodic(const Duration(milliseconds: 80), (timer) {
-      if (!mounted) return timer.cancel();
+      if (!mounted || !_isFields || _hidden || windowAway.value || AmbientScope.suspended.value) return timer.cancel();
       _fieldsFrame(0.08);
       final tk = _ticker;
       final running = tk is CappedTicker && !tk.muted;
       if (running || (++n > 8 && !_fields.settling) || n > 90) timer.cancel();
     });
+  }
+
+  void _reportFieldTimings(List<ui.FrameTiming> timings) {
+    if (!_isFields || _hidden || windowAway.value || AmbientScope.suspended.value) return;
+    if (_ticker?.muted ?? true) return;
+    for (final timing in timings) {
+      _fields.reportRasterMicros(timing.rasterDuration.inMicroseconds);
+    }
   }
 
   void _fieldsFrame(double dt) {
@@ -443,7 +466,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       return;
     }
     _fields.step(dt, speed: _speed, playing: p.playing, bands: BeatTracker.of(p).bands());
-    _fields.render(box.size);
+    _fields.render(box.size, dpr: MediaQuery.devicePixelRatioOf(context));
   }
 
   void _onTick(Duration elapsed) {
@@ -506,6 +529,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (_unlisten != null) return;
     final player = _player = Services.of(context).player;
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
+    AmbientScope.syncFieldsLook(Services.of(context).settings);
+    _fields.appearance.addListener(_kickStill);
+    _fields.lab.addListener(_kickStill);
+    SchedulerBinding.instance.addTimingsCallback(_reportFieldTimings);
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.prism.value = PrismPalette.idOf(Services.of(context).settings);
@@ -563,12 +590,16 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _hidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     _updateTicker();
+    if (!_hidden) _kickStill();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
+    _fields.appearance.removeListener(_kickStill);
+    _fields.lab.removeListener(_kickStill);
+    SchedulerBinding.instance.removeTimingsCallback(_reportFieldTimings);
     AmbientScope.mode.removeListener(_updateTicker);
     AmbientScope.style.removeListener(_styleChanged);
     AmbientScope.quality.removeListener(_styleChanged);
@@ -765,7 +796,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                   builder: (context, look, _) => CustomPaint(
                     painter: FieldsPainter(
                       engine: _fields,
-                      bright: look.$1,
+                      bright: 1.0,
                       dpr: MediaQuery.devicePixelRatioOf(context),
                     ),
                     child: const SizedBox.expand(),

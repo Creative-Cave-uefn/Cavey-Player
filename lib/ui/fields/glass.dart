@@ -271,7 +271,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
             final box = context.findRenderObject();
             return box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
           },
-          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, GlassShader.ready, FieldsLab.instance]),
+          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, engine.glassOptics, GlassShader.ready, FieldsLab.instance]),
         ),
         child: const SizedBox.expand(),
       ),
@@ -321,6 +321,7 @@ class _GlassPainter extends CustomPainter {
       dpr: dpr,
       lab: lab.enabled ? lab : null,
       grainGain: FieldsEngine.instance.appearance.value.$4,
+      optics: FieldsEngine.instance.glassOptics.value,
     );
   }
 
@@ -342,14 +343,15 @@ void paintGlass(
   required double dpr,
   FieldsLab? lab,
   double grainGain = 1.0,
+  (double, double, double) optics = (1.0, 1.0, 1.0),
 }) {
   final m = material;
   final s = shader;
   final img = frame?.image ?? blank;
   final logical = frame?.logical ?? size;
-  final rough = m.roughness * (lab?.glassRoughness ?? 1);
-  final refr = lab != null && !lab.glassRefractionOn ? 0.0 : m.refractionStrength * (lab?.glassRefraction ?? 1);
-  final scatter = lab != null && !lab.glassScatterOn ? 0.0 : m.scatteringRadius * (lab?.glassScatter ?? 1);
+  final rough = (m.roughness * optics.$1 * (lab?.glassRoughness ?? 1)).clamp(0.0, 1.0).toDouble();
+  final refr = lab != null && !lab.glassRefractionOn ? 0.0 : m.refractionStrength * optics.$2 * (lab?.glassRefraction ?? 1);
+  final scatter = lab != null && !lab.glassScatterOn ? 0.0 : m.scatteringRadius * optics.$1 * (lab?.glassScatter ?? 1);
   final grain = lab != null && !lab.glassGrainOn ? 0.0 : m.grainStrength * 3.0 * grainGain;
   var i = 0;
   void f(double v) => s.setFloat(i++, v);
@@ -369,7 +371,7 @@ void paintGlass(
   f(refr);
   f(scatter);
   f(m.scatteringVariation);
-  f(m.transmission);
+  f((m.transmission * optics.$3).clamp(0.0, 0.9).toDouble());
   f(frame != null ? 1 : 0);
   final tint = frame != null ? m.surfaceTint : m.fallbackTint;
   f(tint.r);

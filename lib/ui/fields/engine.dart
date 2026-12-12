@@ -21,9 +21,9 @@ enum FieldProfile {
 
 /// Качество фона: сначала падает разрешение промежуточного кадра, эстетика остаётся
 enum FieldQuality {
-  high('Высокое', 2.5, 30),
-  balanced('Сбалансированное', 3.2, 24),
-  low('Низкое', 4.5, 15),
+  high('Высокое', 2.0, 60),
+  balanced('Сбалансированное', 2.8, 30),
+  low('Низкое', 4.0, 24),
   still('Статичное', 3.2, 12),
   off('Выключено', 6, 1);
 
@@ -127,6 +127,7 @@ class FieldsEngine {
   final lab = FieldsLab.instance;
   // User gain, background grain, optical expression, glass grain.
   final appearance = ValueNotifier<(double, double, double, double)>((1.0, 1.0, 1.0, 1.0));
+  final glassOptics = ValueNotifier<(double, double, double)>((1.0, 1.0, 1.0)); // frost, refraction, transmission
 
   // ---------- геометрия ----------
   final FieldParams _p = makeState(FieldKind.diffused, FieldDna.neutral, 0);
@@ -162,7 +163,14 @@ class FieldsEngine {
   double time = 0;
   double _rate = 0.6;
 
-  FieldQuality quality = FieldQuality.balanced;
+  FieldQuality _quality = FieldQuality.balanced;
+  FieldQuality get quality => _quality;
+  set quality(FieldQuality value) {
+    if (_quality == value) return;
+    _quality = value;
+    _adaptiveDown = 1.0;
+    _slowFrames = _fastFrames = 0;
+  }
   bool reducedMotion = false;
 
   /// Кадр для фона и стекла
@@ -424,15 +432,40 @@ class FieldsEngine {
   }
 
   ui.FragmentShader? _shader;
+  double _adaptiveDown = 1.0;
+  int _slowFrames = 0, _fastFrames = 0;
+  double get adaptiveDown => _adaptiveDown;
+
+  /// Hysteresis based on total Flutter raster time, not synchronous submission time.
+  void reportRasterMicros(int micros) {
+    if (quality == FieldQuality.off || quality == FieldQuality.still) return;
+    if (micros > 12000) {
+      _fastFrames = 0;
+      if (++_slowFrames >= 12) {
+        _adaptiveDown = math.min(1.75, _adaptiveDown * 1.15);
+        _slowFrames = 0;
+      }
+    } else if (micros < 6500) {
+      _slowFrames = 0;
+      if (++_fastFrames >= 120) {
+        _adaptiveDown = math.max(1.0, _adaptiveDown / 1.10);
+        _fastFrames = 0;
+      }
+    } else {
+      _slowFrames = _fastFrames = 0;
+    }
+  }
 
   /// Рисует кадр поля в уменьшенном разрешении и публикует его. Вызывается из тика фона
-  void render(ui.Size logical) {
+  void render(ui.Size logical, {double dpr = 1.0}) {
     final program = FieldsEngine.program;
     if (program == null || logical.isEmpty) return;
     final sw0 = DateTime.now();
-    final down = quality.down;
-    final w = math.max(8, (logical.width / down).ceil());
-    final h = math.max(8, (logical.height / down).ceil());
+    final down = quality.down * _adaptiveDown;
+    // Use physical pixel density but bound the intermediate to ~1.5M pixels.
+    final scale = math.min(dpr / down, math.sqrt(1500000.0 / (logical.width * logical.height)));
+    final w = math.max(8, (logical.width * scale).ceil());
+    final h = math.max(8, (logical.height * scale).ceil());
     final img = renderImage(program, w, h);
     final old = frame.value;
     frame.value = FieldsFrame(img, logical);
