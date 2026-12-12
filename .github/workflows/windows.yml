@@ -204,6 +204,8 @@ jobs:
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          # Сборки ветки переезда работают со своим сервером Cavey вместо Google Диска; остальные — как раньше
+          CAVEY_SERVER: ${{ github.ref == 'refs/heads/feat/cavey-vps-drive' && 'https://server.caveyplayer.pp.ua' || '' }}
         run: |
           # Flutter принимает имя сборки только из трёх чисел: четвёртое (номер тестовой сборки) остаётся в APP_VERSION
           $buildName = (($env:APP_VERSION -split '\.') | Select-Object -First 3) -join '.'
@@ -217,6 +219,7 @@ jobs:
             "--dart-define=SHARE_URL=${{ vars.SHARE_URL }}" `
             "--dart-define=GOOGLE_CLIENT_ID=$env:GOOGLE_CLIENT_ID" `
             "--dart-define=GOOGLE_CLIENT_SECRET=$env:GOOGLE_CLIENT_SECRET" `
+            "--dart-define=CAVEY_SERVER=$env:CAVEY_SERVER" `
             2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Output $out
