@@ -40,6 +40,17 @@ void main() {
     }
   });
 
+  // Общие векторы с server/vault/vault_test.go: Go (cavey-seal) и Dart (приложение) обязаны совпадать,
+  // иначе перенесённые с Диска файлы не откроются.
+  test('cross-language vectors with Go', () async {
+    final v = await VpsVault.open(Uint8List.fromList(List.filled(32, 7)));
+    expect(await v.nameTag('library.json'), '6e113fec639897c1f5b5462b5a7c5122');
+    const goMeta = 'AZv5vGBAFOqTLthKVxZj3AKMPchUFl9R/3fnyWYocQ5nfWP4Doff8qY0WR5HuB1Uvzb2/w==';
+    expect((await v.openMeta('abcdefgh1', goMeta))['name'], 'library.json');
+    const goContent = 'Q0FWRVkwMiEABAAAAAAAAAAAABKwbX0pu75OS+0r3JVKLukAFx7Oaflf2k1CU3ivrWLaOlYh5XRvSW7xn7LpmH/ONS+SRQ==';
+    expect(utf8.decode(await v.openContent('abcdefgh1', base64.decode(goContent))), 'hello from go seal');
+  });
+
   group('against a live server', () {
     late VpsDriveApi drive;
     late VpsVault vault;

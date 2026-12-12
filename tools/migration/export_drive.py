@@ -157,9 +157,13 @@ class Drive:
         meta = self.meta(fid)
         if meta.get("trashed") or meta.get("mimeType","").startswith("application/vnd.google-apps."):
             raise RuntimeError("Trashed or non-binary Drive object")
-        expected = int(meta.get("size", 0))
+        expected = int(meta.get("size", 0) or 0)
+        if expected == 0 and str(meta.get("size")) == "0":
+            # Empty Drive file: nothing to download, but it is part of the library (metadata only).
+            (directory / fid).write_bytes(b"")
+            return {"id":fid,"sha256":hashlib.sha256(b"").hexdigest(),"size":0,"metadata":meta}
         if expected <= 0:
-            raise RuntimeError("Empty or unknown-size Drive object; review manually")
+            raise RuntimeError("Unknown-size Drive object; review manually")
         target = directory / fid
         if target.is_file() and previous and revision(meta) == revision(previous.get("metadata", {})):
             sha, md5, size = checksums(target)
