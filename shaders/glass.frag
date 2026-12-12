@@ -31,16 +31,14 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-
-// Высота микрорельефа: мелкая «травлёная» зернистость + чуть более крупная сатиновая волна
-float height(vec2 m) {
-  return vnoise(m) * 0.62 + vnoise(m * 0.37 + 13.1) * 0.38;
+// Analytic value-noise gradient: eight hashes for two octaves instead of 24.
+vec3 noiseGrad(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
+  float a = hash12(i), b = hash12(i + vec2(1.0, 0.0));
+  float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
+  return vec3(mix(mix(a,b,u.x),mix(c,d,u.x),u.y),
+    mix(b-a,d-c,u.y)*du.x, mix(c-a,d-b,u.x)*du.y);
 }
 
 // Кадр фона: сэмплер шейдера берёт ближайший пиксель, поэтому билинейная выборка вручную
@@ -73,10 +71,18 @@ void main() {
 
   // Поле микронеровностей → нормаль
   vec2 m = local * uDpr / max(uMat.y, 0.5);
-  float h = height(m);
-  float hx = height(m + vec2(1.0, 0.0));
-  float hy = height(m + vec2(0.0, 1.0));
-  vec2 n = vec2(h - hx, h - hy) * uMat.z * 2.5;
+  vec3 fine = noiseGrad(m), coarse = noiseGrad(m * 0.37 + 13.1);
+  float h = fine.x * 0.62 + coarse.x * 0.38;
+  vec2 n = -(fine.yz * 0.62 + coarse.yz * 0.1406) * uMat.z * 1.55;
+  vec2 center = local - uSize * 0.5;
+  float radius = min(uRadius, min(uSize.x, uSize.y) * 0.5);
+  float d = sdRound(center, uSize * 0.5, radius);
+  vec2 edge = abs(center) - uSize * 0.5 + radius;
+  vec2 outNormal = max(edge, 0.0);
+  if (length(outNormal) < 0.001) outNormal = edge.x > edge.y ? vec2(1.0,0.0) : vec2(0.0,1.0);
+  outNormal = sign(center) * normalize(outNormal);
+  float bevel = 1.0 - smoothstep(0.0, min(18.0, max(3.0, radius)), max(-d, 0.0));
+  bevel *= bevel;
 
   vec2 toUv = uSpan / uSize; // логический пиксель → координаты кадра
   vec2 uv = uOrigin + local * toUv;
@@ -84,21 +90,32 @@ void main() {
   float lum = 0.0;
   if (uScatter.w > 0.5) {
     // Микропреломление: выборка смещается по нормали неровности
-    vec2 ruv = uv + n * uMat.w * toUv;
+    vec2 ruv = uv + (n * uMat.w - outNormal * uMat.w * 3.2 * bevel) * toUv;
     vec3 base = bgAt(ruv);
     // Неоднородное рассеивание: радиус зависит от шероховатости и меняется по полю неровностей,
     // шесть выборок по спирали, повёрнутой своим углом в каждой точке (рисунок стоит на месте)
     float r = uScatter.x * (0.35 + rough) * (1.0 + uScatter.y * (h - 0.5) * 2.0);
-    float rot = hash12(phys) * 6.2831;
-    vec3 acc = vec3(0.0);
-    for (int i = 0; i < 6; i++) {
-      float fi = float(i) + 0.5;
-      float rr = r * sqrt(fi / 6.0);
-      float a = fi * 2.39996 + rot;
-      acc += bgNear(ruv + vec2(cos(a), sin(a)) * rr * toUv);
+    col = base;
+    if (r > 0.05 && rough > 0.01) {
+      float rot = hash12(phys) * 6.2831;
+      vec2 dir = vec2(cos(rot), sin(rot));
+      vec3 acc = vec3(0.0);
+      float count = rough < 0.30 ? 3.0 : 4.0;
+      for (int i = 0; i < 4; i++) {
+        if (float(i) < count) {
+          float rr = r * sqrt((float(i) + 0.5) / count);
+          acc += bgNear(ruv + dir * rr * toUv);
+          dir = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * dir;
+        }
+      }
+      col = mix(base, acc / count, clamp(rough * 1.25, 0.0, 0.9));
     }
-    acc /= 6.0;
-    col = mix(base, acc, clamp(rough * 1.25, 0.0, 0.9));
+    if (bevel > 0.12 && uMat.w > 0.01) {
+      vec2 split = outNormal * toUv * uMat.w * 0.28 * bevel;
+      vec3 rSample = bgNear(ruv + split);
+      vec3 bSample = bgNear(ruv - split);
+      col += vec3(rSample.r - base.r, 0.0, bSample.b - base.b) * bevel * 0.55;
+    }
     lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
     // Пропускание: часть света — собственный оттенок стекла
     col = mix(uTint.rgb, col, uScatter.z);
@@ -117,7 +134,6 @@ void main() {
   col += vec3(satin);
 
   // Тонкая световая кромка внутри края, сверху сильнее
-  float d = sdRound(local - uSize * 0.5, uSize * 0.5, uRadius);
   float rim = smoothstep(-1.6, -0.2, d) * (0.45 + 0.55 * top);
   col += vec3(uSurf.y * rim * (0.35 + 1.2 * lum));
 
@@ -127,7 +143,11 @@ void main() {
   col *= L > maxL ? maxL / L : 1.0;
 
   // Зерно стекла — вторично и слабее зерна фона
-  col += (hash12(phys + 17.0) - 0.5) * uSurf.z;
+  if (uSurf.z > 0.0) {
+    float grain = (hash12(phys + 17.0) + hash12(floor(phys * 0.65) - 12.0)) * 0.5 - 0.5;
+    col += grain * uSurf.z * (0.4 + 0.6 * sqrt(clamp(lum, 0.0, 1.0)));
+  }
+  col = clamp(col, 0.0, 1.0);
 
   float alpha = (1.0 - smoothstep(-0.5, 0.5, d)) * uTint.a;
   fragColor = vec4(col * alpha, alpha);

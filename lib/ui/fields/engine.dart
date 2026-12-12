@@ -125,6 +125,8 @@ class FieldsEngine {
   }
 
   final lab = FieldsLab.instance;
+  // User gain, background grain, optical expression, glass grain.
+  final appearance = ValueNotifier<(double, double, double, double)>((1.0, 1.0, 1.0, 1.0));
 
   // ---------- геометрия ----------
   final FieldParams _p = makeState(FieldKind.diffused, FieldDna.neutral, 0);
@@ -406,8 +408,8 @@ class FieldsEngine {
       p[b + P.sx] *= shrink;
       p[b + P.sy] *= shrink;
     }
-    p[P.exposure] *= _prof[1] * _expo;
-    p[P.disp] *= _prof[4];
+    p[P.exposure] *= _prof[1] * _expo * appearance.value.$1;
+    p[P.disp] *= _prof[4] * appearance.value.$3;
     if (lab.enabled) {
       for (var i = 0; i < 3; i++) {
         p[P.src(i) + P.w] *= lab.density;
@@ -452,7 +454,12 @@ class FieldsEngine {
     setUniforms(s, w.toDouble(), h.toDouble());
     final rec = ui.PictureRecorder();
     ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = s);
-    return rec.endRecording().toImageSync(w, h);
+    final picture = rec.endRecording();
+    try {
+      return picture.toImageSync(w, h);
+    } finally {
+      picture.dispose();
+    }
   }
 
   void setUniforms(ui.FragmentShader s, double w, double h) {
@@ -503,7 +510,7 @@ class FieldsEngine {
   }
 
   /// Сила зерна фона (для отдельного прохода во всё разрешение)
-  double get grainAmount => lab.enabled ? (lab.grainOn ? 0.11 * lab.grain : 0) : 0.11;
+  double get grainAmount => 0.22 * appearance.value.$2 * (lab.enabled ? (lab.grainOn ? lab.grain : 0.0) : 1.0);
 
   @visibleForTesting
   void debugJump() {

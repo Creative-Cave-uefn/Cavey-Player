@@ -10,7 +10,7 @@ class FieldsPainter extends CustomPainter {
   final FieldsEngine engine;
   final double bright;
   final double dpr;
-  FieldsPainter({required this.engine, required this.bright, required this.dpr}) : super(repaint: engine.frame);
+  FieldsPainter({required this.engine, required this.bright, required this.dpr}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab]));
 
   ui.FragmentShader? _grain;
 
@@ -28,11 +28,6 @@ class FieldsPainter extends CustomPainter {
       canvas.drawCircle(c, r, Paint()..shader = ui.Gradient.radial(c, r, [pal.shadow.toColor().withValues(alpha: 0.9), pal.shadow.toColor().withValues(alpha: 0)]));
       return;
     }
-    final paint = Paint()..filterQuality = FilterQuality.medium;
-    if ((bright - 1).abs() > 0.01) {
-      paint.colorFilter = ColorFilter.matrix([bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, 1, 0]);
-    }
-    canvas.drawImageRect(f.image, Rect.fromLTWH(0, 0, f.image.width.toDouble(), f.image.height.toDouble()), rect, paint);
     final program = FieldsEngine.grainProgram;
     final amount = engine.grainAmount;
     if (program != null && amount > 0) {
@@ -41,10 +36,18 @@ class FieldsPainter extends CustomPainter {
         ..setFloat(0, size.width)
         ..setFloat(1, size.height)
         ..setFloat(2, amount)
-        ..setFloat(3, dpr);
-      canvas.drawRect(rect, Paint()
-        ..shader = g
-        ..blendMode = BlendMode.overlay);
+        ..setFloat(3, dpr)
+        ..setFloat(4, f.image.width.toDouble())
+        ..setFloat(5, f.image.height.toDouble())
+        ..setFloat(6, bright)
+        ..setImageSampler(0, f.image);
+      canvas.drawRect(rect, Paint()..shader = g);
+    } else {
+      final paint = Paint()..filterQuality = FilterQuality.medium;
+      if ((bright - 1).abs() > 0.01) {
+        paint.colorFilter = ColorFilter.matrix([bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, 1, 0]);
+      }
+      canvas.drawImageRect(f.image, Rect.fromLTWH(0, 0, f.image.width.toDouble(), f.image.height.toDouble()), rect, paint);
     }
   }
 

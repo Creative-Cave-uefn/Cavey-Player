@@ -81,16 +81,21 @@ vec3 oklabToLinear(vec3 c) {
 
 float aspect;
 
-// Плотность одного источника: анизотропный гаусс в повёрнутых координатах; изгиб складывает массу в дугу
-float source(vec2 q, vec4 A, vec4 B, float grow) {
+// Shared density, broad light and analytic local gradient.
+vec4 source(vec2 q, vec4 A, vec4 B, float grow) {
   vec2 d = q - vec2(A.x * aspect, A.y);
-  float c = cos(B.x);
-  float s = sin(B.x);
-  d = vec2(c * d.x + s * d.y, -s * d.x + c * d.y);
+  float c = cos(B.x), s = sin(B.x);
+  mat2 rot = mat2(c, -s, s, c);
+  d = rot * d;
   vec2 sz = max(A.zw * grow, vec2(0.002));
-  d.y -= B.y * d.x * d.x / sz.x;
-  vec2 e = d / sz;
-  return B.z * exp(-dot(e, e));
+  float bend = B.y / sz.x;
+  vec2 e = vec2(d.x, d.y - bend * d.x * d.x) / sz;
+  float density = max(B.z, 0.0) * exp(-dot(e, e));
+  vec2 broad = d - rot * (uLight.zw * 0.09);
+  vec2 be = vec2(broad.x, broad.y - bend / 2.1 * broad.x * broad.x) / (sz * 2.1);
+  float wide = max(B.z, 0.0) * exp(-dot(be, be));
+  vec2 lg = -2.0 * density * vec2(e.x / sz.x - 2.0 * bend * d.x * e.y / sz.y, e.y / sz.y);
+  return vec4(density, wide, c * lg.x - s * lg.y, s * lg.x + c * lg.y);
 }
 
 float pinch(float a, float b) {
@@ -128,14 +133,13 @@ void main() {
   B1.y *= bendK;
   B2.y *= bendK;
 
-  float d0 = source(q, uA0, B0, grow);
-  float d1 = source(q, uA1, B1, grow);
-  float d2 = source(q, uA2, B2, grow);
-  float D = d0 + d1 + d2;
-
-  // Широкое рассеивание: то же поле, но вдвое шире и смещённое по направлению света — асимметрично
-  vec2 qw = q - uLight.zw * 0.09;
-  float Dw = source(qw, uA0, B0, grow * 2.1) + source(qw, uA1, B1, grow * 2.1) + source(qw, uA2, B2, grow * 2.1);
+  vec4 a0 = source(q, uA0, B0, grow);
+  vec4 a1 = source(q, uA1, B1, grow);
+  vec4 a2 = source(q, uA2, B2, grow);
+  float d0 = a0.x, d1 = a1.x, d2 = a2.x;
+  vec4 sumField = a0 + a1 + a2;
+  float D = sumField.x, Dw = sumField.y;
+  vec2 grad = sumField.zw;
 
   // Пустота: отрицательное поле с рваной (по шуму) границей вытесняет материю
   vec2 vd = q - vec2(uVoid.x * aspect, uVoid.y);
@@ -153,28 +157,29 @@ void main() {
 
   float n1 = vnoise(q * 2.3 + 17.0 + t * 0.02);
   float n2 = vnoise(q * 1.4 - 4.0 - t * 0.015);
-  float n3 = fbm(q * 1.9 + 31.0);
+  float n3 = vnoise(q * 1.9 + 31.0);
 
-  // Тело массы. Кромка асимметрична: со стороны, куда рассеивается свет (там широкое поле выше узкого),
-  // она мягкая и растворяется, с другой — относительно резкая
   float thr = uShape.w;
   float side = clamp((Dw - D) * 1.6, 0.0, 1.0);
-  float soft = uShape.z * (0.35 + 0.9 * n2) * (0.6 + 2.2 * side);
-  // Спектральная дисперсия только локально: в зоне контакта масс, где поле сжато, и на ярком верхе звука
-  float dmask = smoothstep(0.3, 0.8, n1);
-  float disp = uOptic.y * (0.04 + 1.6 * pow(clamp(con, 0.0, 1.0), 1.3) + 0.35 * uAudio.z) * dmask;
-  float cR = body(D, thr * (1.0 - disp), soft);
+  float gmag = length(grad);
+  vec2 normal = grad / max(gmag, 0.001);
+  float lightFacing = dot(normal, uLight.zw / max(length(uLight.zw), 0.001));
+  float focus = smoothstep(0.3, 0.8, n1) * (0.25 + 0.75 * smoothstep(0.25, 1.5, gmag));
+  focus = clamp(focus + 0.45 * con, 0.0, 1.0);
+  float soft = max(0.006, uShape.z * mix(1.0, 0.35, focus) * (0.65 + 1.8 * side));
   float cG = body(D, thr, soft);
-  float cB = body(D, thr * (1.0 + disp), soft);
-
-  // Внутренняя структура: 0 у кромки .. 1 в ядре; вложенные области — мягкая лестница со сдвигом фазы по
-  // шуму: ступени неравные, местами сливаются и пропадают
+  float spectralMask = focus * smoothstep(0.08, 0.65, abs(lightFacing)) * smoothstep(0.30, 0.75, n2);
+  // First-order spatial displacement: no repeat evaluation of the expensive field.
+  float disp = min(soft * 0.8, uOptic.y * 0.012 * gmag * spectralMask);
+  float cR = body(D + disp * lightFacing, thr, soft);
+  float cB = body(D - disp * lightFacing, thr, soft);
   float x = clamp((D - thr) / max(1.15 - thr, 0.05), 0.0, 1.0);
-  float ph = (n3 - 0.5) * 1.6;
-  float k = x * uOptic.z + ph;
-  float stairs = (floor(k) + smoothstep(0.22, 0.78, fract(k)) - ph) / max(uOptic.z, 0.001);
-  float imask = uOptic.w * smoothstep(0.15, 0.65, n2);
-  float xs = clamp(mix(x, stairs, imask), 0.0, 1.0);
+  vec2 chroma = q + vec2(n1 - 0.5, n2 - 0.5) * 0.36;
+  float phase = chroma.x * 2.7 + chroma.y * 1.8 + (n3 - 0.5) * 2.4 + t * 0.025;
+  float chromaticField = 0.5 + 0.5 * sin(phase * (0.7 + 0.18 * uOptic.z));
+  float imask = clamp(uOptic.w, 0.0, 1.0);
+  float xs = mix(x, smoothstep(0.12, 0.88, chromaticField), imask * 0.72);
+  float illumination = smoothstep(0.20, 0.85, n1 * 0.58 + n2 * 0.42);
 
   // Цвет в OKLab. Оттенок массы (основной или второй) с лёгким дрейфом по полю; соседние вложенные
   // области чередуют цвета палитры — цвет появляется, уходит и возвращается внутри одной формы
@@ -183,12 +188,12 @@ void main() {
   vec3 hueB = mix(uSecondary, uPrimary, own);
   float ang = (n3 - 0.5) * 0.6;
   hueA.yz = vec2(cos(ang) * hueA.y - sin(ang) * hueA.z, sin(ang) * hueA.y + cos(ang) * hueA.z);
-  float alt = (0.5 - 0.5 * cos(3.14159 * k)) * imask;
+  float alt = chromaticField * imask;
   vec3 hue = mix(hueA, hueB, alt * 0.7);
   // Светлота растёт к ядру; в тени цвет уходит в хроматическую «тень» палитры, не в серое
   vec3 deep = vec3(uShadow.x, mix(uShadow.yz, hue.yz, 0.55));
   vec3 lab = mix(deep, hue, smoothstep(0.0, 0.55, xs));
-  lab = mix(lab, vec3(uHighlight.x, mix(hue.yz, uHighlight.yz, 0.6)), smoothstep(0.72, 1.0, xs) * 0.4);
+  lab = mix(lab, vec3(uHighlight.x, mix(hue.yz, uHighlight.yz, 0.6)), illumination * 0.42);
   vec3 bodyLin = oklabToLinear(lab);
   vec3 hueLin = oklabToLinear(vec3(min(hue.x, 0.62), hue.yz));
 
@@ -204,20 +209,22 @@ void main() {
   col += mix(ambLin * 1.6, hueLin, 0.35) * halo * (0.16 + 0.32 * side) * uOptic.x;
   // Само тело: каналы с разными порогами дают хроматическое разделение там, где включена дисперсия
   vec3 cov = vec3(cR, cG, cB);
-  col += bodyLin * cov * (0.5 + 0.75 * xs);
+  col += bodyLin * cov * (0.45 + 0.75 * illumination + 0.35 * xs);
   // Локальные световые максимумы: зона контакта и самые плотные ядра
   vec3 hi = oklabToLinear(uHighlight);
   col += hi * pow(clamp(con, 0.0, 1.2), 2.2) * uTone.w * 0.32 * cG * (0.6 + 0.8 * n1);
-  col += hi * pow(xs, 5.0) * 0.18 * cG * (1.0 + 0.5 * uAudio.z);
+  col += hi * pow(illumination, 3.0) * 0.24 * cG * (1.0 + 0.5 * uAudio.z);
   // Спектральный акцент — только там, где каналы разошлись
-  float fringe = clamp(cR - cB, 0.0, 1.0);
-  col += oklabToLinear(uAccent) * fringe * 0.55;
+  float fringe = abs(cR - cB);
+  float ridge = exp(-abs(D - thr) / max(soft * 0.48, 0.006));
+  col += hi * ridge * focus * illumination * 0.16;
+  col += oklabToLinear(uAccent) * fringe * illumination * 0.32;
 
   // Экспозиция: общий уровень звука добавляет света, профиль экрана убавляет
   float expo = uTone.x * (1.0 + 0.12 * uAudio.w) * (1.0 - 0.45 * uTone.z);
   // Защита интерфейса: под плеером, у панели слева и под шапкой свет ограничен
-  float m = max(max(smoothstep(1.0 - uMask.x, 1.0, uv.y), smoothstep(uMask.y, 0.0, uv.x) * step(0.001, uMask.y)),
-                smoothstep(uMask.z, 0.0, uv.y) * step(0.001, uMask.z));
+  float m = max(max(smoothstep(1.0 - max(uMask.x, 0.001), 1.0, uv.y) * step(0.001, uMask.x), (1.0 - smoothstep(0.0, max(uMask.y, 0.001), uv.x)) * step(0.001, uMask.y)),
+                (1.0 - smoothstep(0.0, max(uMask.z, 0.001), uv.y)) * step(0.001, uMask.z));
   expo *= 1.0 - uMask.w * m;
   col *= expo;
   // Мягкое тональное сжатие: светлое уходит в белёсый свет, без жёсткого пересвета
@@ -226,7 +233,7 @@ void main() {
   vec2 vp = p / vec2(aspect, 1.0);
   col *= 1.0 - 0.38 * smoothstep(0.32, 0.78, length(vp * vec2(1.0, 1.15)));
 
-  col = pow(col, vec3(1.0 / 2.2));
+  col = mix(12.92 * col, 1.055 * pow(max(col, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), col));
   col += (hash12(frag) - 0.5) / 255.0;
-  fragColor = vec4(col, 1.0);
+  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

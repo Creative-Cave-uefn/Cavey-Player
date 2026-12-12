@@ -46,19 +46,28 @@ Future<ui.Image> fullFrame(FieldsEngine e, int w, int h, {double down = 3.2, boo
   final low = e.renderImage(FieldsEngine.program!, lw, lh);
   final rec = ui.PictureRecorder();
   final c = ui.Canvas(rec);
-  c.drawImageRect(low, ui.Rect.fromLTWH(0, 0, lw.toDouble(), lh.toDouble()), ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-      ui.Paint()..filterQuality = ui.FilterQuality.medium);
-  if (grain) {
+  if (grain && e.grainAmount > 0) {
     final g = FieldsEngine.grainProgram!.fragmentShader()
       ..setFloat(0, w.toDouble())
       ..setFloat(1, h.toDouble())
       ..setFloat(2, e.grainAmount)
-      ..setFloat(3, 1);
-    c.drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()
-      ..shader = g
-      ..blendMode = ui.BlendMode.overlay);
+      ..setFloat(3, 1)
+      ..setFloat(4, lw.toDouble())
+      ..setFloat(5, lh.toDouble())
+      ..setFloat(6, 1)
+      ..setImageSampler(0, low);
+    c.drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = g);
+  } else {
+    c.drawImageRect(low, ui.Rect.fromLTWH(0, 0, lw.toDouble(), lh.toDouble()), ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        ui.Paint()..filterQuality = ui.FilterQuality.medium);
   }
-  return rec.endRecording().toImage(w, h);
+  final picture = rec.endRecording();
+  try {
+    return await picture.toImage(w, h);
+  } finally {
+    picture.dispose();
+    low.dispose();
+  }
 }
 
 Future<void> loadPrograms() async {

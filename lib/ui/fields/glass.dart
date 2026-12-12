@@ -271,7 +271,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
             final box = context.findRenderObject();
             return box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
           },
-          repaint: Listenable.merge([engine.frame, GlassShader.ready, FieldsLab.instance]),
+          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, GlassShader.ready, FieldsLab.instance]),
         ),
         child: const SizedBox.expand(),
       ),
@@ -320,6 +320,7 @@ class _GlassPainter extends CustomPainter {
       radius: radius,
       dpr: dpr,
       lab: lab.enabled ? lab : null,
+      grainGain: FieldsEngine.instance.appearance.value.$4,
     );
   }
 
@@ -340,6 +341,7 @@ void paintGlass(
   required double radius,
   required double dpr,
   FieldsLab? lab,
+  double grainGain = 1.0,
 }) {
   final m = material;
   final s = shader;
@@ -348,7 +350,7 @@ void paintGlass(
   final rough = m.roughness * (lab?.glassRoughness ?? 1);
   final refr = lab != null && !lab.glassRefractionOn ? 0.0 : m.refractionStrength * (lab?.glassRefraction ?? 1);
   final scatter = lab != null && !lab.glassScatterOn ? 0.0 : m.scatteringRadius * (lab?.glassScatter ?? 1);
-  final grain = lab != null && !lab.glassGrainOn ? 0.0 : m.grainStrength;
+  final grain = lab != null && !lab.glassGrainOn ? 0.0 : m.grainStrength * 3.0 * grainGain;
   var i = 0;
   void f(double v) => s.setFloat(i++, v);
   f(size.width);
