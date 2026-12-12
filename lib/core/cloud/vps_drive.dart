@@ -13,22 +13,32 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as hash;
 import 'package:http/http.dart' as http;
 
-import '../auth.dart';
 import '../drive.dart';
 import '../vps/e2ee.dart';
+import 'vps_accounts.dart';
 import 'vps_session.dart';
 import 'vps_vault.dart';
 
 const _folderMime = 'application/vnd.google-apps.folder';
 
 class VpsDriveApi extends DriveApi {
-  final VpsSession session;
-  final VpsVault vault;
+  final VpsSession Function() _session;
+  final VpsVault Function() _vault;
+
+  VpsSession get session => _session();
+  VpsVault get vault => _vault();
 
   /// id → (размер шифротекста, версия): чтобы читать диапазоны, не спрашивая сервер каждый раз
   final _stored = <String, (int, int)>{};
 
-  VpsDriveApi(super.accounts, this.session, this.vault, {super.client});
+  VpsDriveApi(super.accounts, VpsSession session, VpsVault vault, {super.client})
+      : _session = (() => session),
+        _vault = (() => vault);
+
+  /// Для приложения: вход и ключ появляются после экрана входа
+  VpsDriveApi.forAccounts(VpsAccountManager super.accounts)
+      : _session = (() => accounts.session ?? (throw DriveException(401, 'Войдите на сервер Cavey'))),
+        _vault = (() => accounts.vault ?? (throw DriveException(401, 'На этом устройстве нет ключа библиотеки')));
 
   static String _iso(Object? ms) =>
       DateTime.fromMillisecondsSinceEpoch((ms as num?)?.toInt() ?? 0, isUtc: true).toIso8601String();

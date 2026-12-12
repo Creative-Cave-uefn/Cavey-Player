@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../core/cloud/vps_accounts.dart';
+import '../core/cloud/vps_session.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -314,6 +316,163 @@ class _Option extends StatelessWidget {
         Text(text, style: const TextStyle(color: C.muted, height: 1.45)),
         const SizedBox(height: 16),
         child,
+      ]),
+    );
+  }
+}
+
+/// Вход на свой сервер Cavey: Google (только подтверждение почты), логин и пароль или код с другого устройства.
+/// Ключ библиотеки остаётся на устройствах: сервер его не получает.
+class VpsWelcomeScreen extends StatefulWidget {
+  const VpsWelcomeScreen({super.key});
+  @override
+  State<VpsWelcomeScreen> createState() => _VpsWelcomeScreenState();
+}
+
+class _VpsWelcomeScreenState extends State<VpsWelcomeScreen> {
+  int _mode = 0; // 0 — Google, 1 — логин, 2 — код с другого устройства
+  final _server = TextEditingController();
+  final _login = TextEditingController();
+  final _password = TextEditingController();
+  final _key = TextEditingController();
+  final _pair = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_server.text.isEmpty) _server.text = Services.of(context).settings.vpsServer;
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_server, _login, _password, _key, _pair]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _keyHex() {
+    final raw = _key.text.trim();
+    final pairing = VpsPairing.decode(raw);
+    if (pairing != null) return pairing.key;
+    final hex = raw.toLowerCase().replaceAll(RegExp(r'\s'), '');
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(hex)) {
+      throw const FormatException('Ключ библиотеки — 64 символа 0–9 и a–f (файл library.key или код с другого устройства)');
+    }
+    return hex;
+  }
+
+  Future<void> _go() async {
+    final app = Services.of(context);
+    final accounts = app.accounts as VpsAccountManager;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (_mode == 2) {
+        final p = VpsPairing.decode(_pair.text);
+        if (p == null) throw const FormatException('Это не код привязки Cavey. Скопируйте его целиком с другого устройства');
+        app.settings.vpsServer = p.server;
+        await accounts.signInPairing(p);
+      } else {
+        final server = _server.text.trim();
+        VpsSession.normalizeServer(server); // проверка адреса до входа
+        final key = _keyHex();
+        app.settings.vpsServer = server;
+        if (_mode == 0) {
+          await accounts.signInGoogleBrowser(server, key);
+        } else {
+          await accounts.signInPassword(server, _login.text.trim(), _password.text, key);
+        }
+      }
+      await app.lib.saveSettings();
+    } catch (e) {
+      if (mounted) setState(() => _error = e is FormatException ? e.message : '$e');
+    } finally {
+      _password.clear();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _field(TextEditingController c, String label, {bool secret = false, String? hint}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          obscureText: secret,
+          enabled: !_busy,
+          decoration: InputDecoration(labelText: label, hintText: hint),
+          onSubmitted: (_) => _go(),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final app = Services.of(context);
+    final accounts = app.accounts;
+    return ListenableBuilder(
+      listenable: accounts,
+      builder: (context, _) => _Frame(width: 520, children: [
+        const Wordmark(size: 44),
+        const SizedBox(height: 36),
+        Text('Общая музыка для своих', style: display(26)),
+        const SizedBox(height: 14),
+        const Text(
+          'Библиотека лежит на вашем сервере Cavey в зашифрованном виде. Ключ шифрования есть только на ваших устройствах.',
+          style: TextStyle(color: C.muted, fontSize: 16, height: 1.55),
+        ),
+        const SizedBox(height: 24),
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(value: 0, label: Text('Google')),
+            ButtonSegment(value: 1, label: Text('Логин')),
+            ButtonSegment(value: 2, label: Text('С другого устройства')),
+          ],
+          selected: {_mode},
+          onSelectionChanged: _busy ? null : (s) => setState(() => _mode = s.first),
+        ),
+        const SizedBox(height: 20),
+        if (_mode != 2) _field(_server, 'Адрес сервера', hint: 'https://cavey.example.org'),
+        if (_mode == 1) ...[
+          _field(_login, 'Логин или почта'),
+          _field(_password, 'Пароль', secret: true),
+        ],
+        if (_mode != 2) _field(_key, 'Ключ библиотеки', secret: true, hint: 'из файла library.key'),
+        if (_mode == 2) ...[
+          const Text(
+            'На устройстве, где вы уже вошли: Настройки → Аккаунт → «Подключить ещё устройство». '
+            'Скопируйте код (или отсканируйте QR телефоном) — он действует 10 минут и один раз.',
+            style: TextStyle(color: C.muted, height: 1.45),
+          ),
+          const SizedBox(height: 12),
+          _field(_pair, 'Код привязки', secret: true, hint: 'caveypair:…'),
+        ],
+        const SizedBox(height: 8),
+        if (!_busy)
+          FilledButton.icon(
+            onPressed: _go,
+            icon: const Icon(Icons.login_rounded, size: 18),
+            label: Text(_mode == 0 ? 'Войти через Google' : 'Войти'),
+          )
+        else
+          Row(children: [
+            const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 14),
+            Expanded(
+                child: Text(_mode == 0 ? 'Продолжите вход в открывшемся браузере' : 'Вхожу…',
+                    style: const TextStyle(color: C.muted))),
+            if (_mode == 0) TextButton(onPressed: accounts.cancelSignIn, child: const Text('Отменить')),
+          ]),
+        if (_mode == 0) ...[
+          const SizedBox(height: 14),
+          const Text(
+            'Google подтвердит только вашу почту. Доступ к Google Диску Cavey больше не нужен.',
+            style: TextStyle(color: C.faint, fontSize: 13, height: 1.45),
+          ),
+        ],
+        _ErrorText(_error),
       ]),
     );
   }

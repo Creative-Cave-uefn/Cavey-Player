@@ -20,6 +20,7 @@ import 'store.dart';
 import 'tags.dart';
 import 'text_fold.dart';
 import 'broker.dart';
+import 'cloud/vps_drive.dart';
 import 'upload_queue.dart';
 
 /// Внутренний сигнал: библиотеку отключили или сменили, пока шло сохранение
@@ -1873,6 +1874,10 @@ class LibraryController extends ChangeNotifier {
         if (e.status != 403) rethrow;
       }
     }
+    if (drive is VpsDriveApi) {
+      // На сервере права на удаление проверяет он сам: загрузивший файл или администратор библиотеки
+      throw const BrokerException('forbidden', 'Удалить этот файл может только тот, кто его загрузил, или администратор');
+    }
     final cfg = await brokerConfig();
     await broker.delete(cfg.url, email, id);
   }
@@ -2483,11 +2488,30 @@ class LibraryController extends ChangeNotifier {
   /// Запасного пути «загрузить со своего аккаунта» нет намеренно — иначе место снова тратилось бы у друзей.
   Future<DriveFile> _brokerUpload(File file,
       {required String folderId, required String who, String source = 'manual', void Function(double)? onProgress}) async {
+    final d = drive;
+    if (d is VpsDriveApi) return _vpsUpload(d, file, folderId: folderId, who: who, source: source, onProgress: onProgress);
     final cfg = await brokerConfig();
     if (cfg.minClientVersion.isNotEmpty && kAppVersion.isNotEmpty && BrokerConfig.isNewer(cfg.minClientVersion, kAppVersion)) {
       throw BrokerException('outdated', 'Эта версия Cavey устарела для загрузки. Обновитесь до ${cfg.minClientVersion} или новее.');
     }
     return broker.upload(cfg.url, who, file, parentId: folderId, source: source, onProgress: onProgress);
+  }
+
+  /// Сервер Cavey: файл шифруется на устройстве и уходит прямо на сервер. Свойства те же, что ставил брокер,
+  /// поэтому дальше программа не отличает такие файлы от загруженных через брокер.
+  Future<DriveFile> _vpsUpload(VpsDriveApi d, File file,
+      {required String folderId, required String who, required String source, void Function(double)? onProgress}) async {
+    try {
+      return await d.uploadNew(folderId, file, properties: {
+        DriveFile.uploaderKey: who.toLowerCase(),
+        'cave_uploaded_at': DateTime.now().toUtc().toIso8601String(),
+        'cave_source': source,
+      }, onProgress: onProgress);
+    } on DriveException catch (e) {
+      if (e.status == 507) throw const BrokerException('owner_full', 'На сервере Cavey закончилось место');
+      if (e.offline || e.status >= 500 || e.status == 429) throw BrokerException('unavailable', e.message);
+      rethrow;
+    }
   }
 
   /// Название источника для свойства файла: что выбрано в загрузчике

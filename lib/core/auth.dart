@@ -103,9 +103,9 @@ class AccountManager extends ChangeNotifier {
     if (c != null && !c.isCompleted) c.complete();
   }
 
-  /// Открывает браузер, ждёт входа и добавляет (или обновляет) аккаунт.
-  Future<Account> signIn({String? loginHint}) async {
-    if (!configured) throw AuthException('Не заданы Client ID и Client secret');
+  /// Браузерный вход Google (PKCE, ответ на 127.0.0.1). Возвращает ответ токен-сервера Google.
+  Future<Map<String, dynamic>> browserGrant({required List<String> scopeList, bool offline = true, String? loginHint}) async {
+    if (clientId.isEmpty || clientSecret.isEmpty) throw AuthException('Не заданы Client ID и Client secret');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final redirect = 'http://127.0.0.1:${server.port}';
     final verifier = _randomString(64);
@@ -119,11 +119,11 @@ class AccountManager extends ChangeNotifier {
       'client_id': clientId,
       'redirect_uri': redirect,
       'response_type': 'code',
-      'scope': scopes.join(' '),
+      'scope': scopeList.join(' '),
       'code_challenge': challenge,
       'code_challenge_method': 'S256',
-      'access_type': 'offline',
-      'prompt': 'consent select_account',
+      if (offline) 'access_type': 'offline',
+      'prompt': offline ? 'consent select_account' : 'select_account',
       'state': state,
       if (loginHint != null) 'login_hint': loginHint,
     });
@@ -158,7 +158,7 @@ class AccountManager extends ChangeNotifier {
       if (q['error'] != null) throw AuthException('Google отклонил вход: ${q['error']}');
       if (q['state'] != state) throw AuthException('Ответ от Google не прошёл проверку. Попробуйте ещё раз.');
 
-      final tok = await _tokenRequest({
+      return await _tokenRequest({
         'code': q['code']!,
         'client_id': clientId,
         'client_secret': clientSecret,
@@ -166,6 +166,19 @@ class AccountManager extends ChangeNotifier {
         'grant_type': 'authorization_code',
         'code_verifier': verifier,
       });
+    } finally {
+      await sub.cancel();
+      await server.close(force: true);
+      _cancelSignIn = null;
+      notifyListeners();
+    }
+  }
+
+  /// Открывает браузер, ждёт входа и добавляет (или обновляет) аккаунт.
+  Future<Account> signIn({String? loginHint}) async {
+    if (!configured) throw AuthException('Не заданы Client ID и Client secret');
+    final tok = await browserGrant(scopeList: scopes, loginHint: loginHint);
+    {
       final granted = ((tok['scope'] as String?) ?? '').split(' ');
       if (!granted.contains(driveScope)) {
         throw AuthException(noDriveAccess);
@@ -189,11 +202,6 @@ class AccountManager extends ChangeNotifier {
       settings.primaryEmail ??= email;
       await _save();
       return acc;
-    } finally {
-      await sub.cancel();
-      await server.close(force: true);
-      _cancelSignIn = null;
-      notifyListeners();
     }
   }
 

@@ -7,6 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'config.dart';
+import 'core/audio_engine.dart';
+import 'core/cloud/vps_accounts.dart';
+import 'core/cloud/vps_drive.dart';
+import 'core/cloud/vps_media_proxy.dart';
 import 'core/preview.dart';
 import 'core/web_info.dart';
 import 'core/album_order.dart';
@@ -104,13 +108,31 @@ class AppServices {
         ..clientId = kGoogleClientId
         ..clientSecret = kGoogleClientSecret;
     }
-    final accounts = AccountManager(store, settings);
+    // Свой сервер Cavey вместо Google Диска: тот же интерфейс, файлы шифруются на устройстве
+    if (kCaveyServer.isNotEmpty && settings.vpsServer.isEmpty) {
+      settings
+        ..backend = 'vps'
+        ..vpsServer = kCaveyServer;
+    }
+    final vpsMode = settings.backend == 'vps';
+    final AccountManager accounts =
+        vpsMode ? VpsAccountManager(store, settings, SecretStore.platform(store.sub('secrets'))) : AccountManager(store, settings);
     await accounts.load();
-    final drive = DriveApi(accounts);
+    final DriveApi drive = vpsMode ? VpsDriveApi.forAccounts(accounts as VpsAccountManager) : DriveApi(accounts);
+    final vpsMedia = drive is VpsDriveApi ? VpsMediaProxy(drive) : null;
     final lib = LibraryController(store, settings, accounts, drive);
     final covers = CoverService(drive, lib, store.sub('covers'));
     final cache = AudioCache(store.sub('audio'), drive, lib, settings);
-    final player = PlayerController(lib, accounts, settings, cache);
+    final player = PlayerController(lib, accounts, settings, cache,
+        remoteMedia: vpsMedia == null
+            ? null
+            : (t) async {
+                // Сохранённый на компьютере трек играет с диска; остальные — через расшифровывающий прокси
+                final local = cache.fileFor(t.id);
+                if (cache.has(t.id) && local.existsSync()) return EngineMedia(local.path);
+                return EngineMedia((await vpsMedia.urlFor(t.id)).toString());
+              },
+        remotePrefetch: vpsMedia == null ? null : (t) async => cache.has(t.id) ? null : vpsMedia.prefetch(t.id));
     final lyrics = LyricsService(store.sub('lyrics'));
     // Текст ищем сразу, как трек открылся: панель потом покажет его без ожидания
     // Л1, Л6: сначала смотрим, нет ли текста рядом с треком на Диске или внутри самого файла
@@ -184,7 +206,10 @@ class AppServices {
       showInDiscord();
     };
     final downloads = DownloadService(lib, store.sub('downloads'), cache: cache, covers: covers,
-        onAudioReplaced: player.invalidateStream);
+        onAudioReplaced: (id) {
+      player.invalidateStream(id);
+      vpsMedia?.invalidate(id);
+    });
     late final AppServices app;
     final tray = TrayController(
       player: player,
@@ -393,8 +418,10 @@ class CavePlayerApp extends StatelessWidget {
         home: ListenableBuilder(
           listenable: Listenable.merge([app.accounts, app.lib]),
           builder: (context, _) {
+            final vps = app.accounts is VpsAccountManager;
+            if (vps && !(app.accounts as VpsAccountManager).ready) return const VpsWelcomeScreen();
             if (!app.accounts.configured) return const SetupScreen();
-            if (app.accounts.accounts.isEmpty) return const WelcomeScreen();
+            if (app.accounts.accounts.isEmpty) return vps ? const VpsWelcomeScreen() : const WelcomeScreen();
             if (!app.lib.hasHub) return const HubScreen();
             return const Shell();
           },

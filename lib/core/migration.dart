@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'broker.dart';
+import 'cloud/vps_drive.dart';
 import 'drive.dart';
 import 'library.dart';
 import 'log.dart';
@@ -62,6 +63,7 @@ class LibraryMigration extends ChangeNotifier {
 
   /// Мои треки, которые ещё можно перенести (файлы моих аккаунтов)
   Future<List<Track>> candidates() async {
+    if (lib.drive is VpsDriveApi) return const [];
     await load();
     final owner = await lib.hubOwnerEmail();
     if (owner == null) return const [];
@@ -75,6 +77,7 @@ class LibraryMigration extends ChangeNotifier {
 
   /// У владельца: сколько ещё лежит на дисках каждого участника (почта → число файлов и размер)
   Future<Map<String, MigrationStats>> remainingByPerson() async {
+    if (lib.drive is VpsDriveApi) return const {};
     await load();
     final owner = await lib.hubOwnerEmail();
     if (owner == null) return const {};
@@ -104,6 +107,8 @@ class LibraryMigration extends ChangeNotifier {
 
   /// Переносит все свои старые треки. Можно прервать приложение: перенесённое запоминается, остальное продолжится в следующий раз
   Future<void> run() async {
+    // На сервере Cavey всё место общее: переносить владение файлами не нужно
+    if (lib.drive is VpsDriveApi) return;
     if (running) return;
     running = true;
     error = null;

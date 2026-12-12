@@ -10,10 +10,12 @@ import 'dart:typed_data';
 
 import 'package:cave_player/core/auth.dart';
 import 'package:cave_player/core/cloud/vps_drive.dart';
+import 'package:cave_player/core/cloud/vps_media_proxy.dart';
 import 'package:cave_player/core/cloud/vps_session.dart';
 import 'package:cave_player/core/cloud/vps_vault.dart';
 import 'package:cave_player/core/drive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 class _Accounts implements AccountManager {
   @override
@@ -139,6 +141,31 @@ void main() {
       await expectLater(drive.getFile(me, up.id), throwsA(isA<DriveException>().having((e) => e.notFound, 'notFound', true)));
       final quota = await drive.storageQuota(me);
       expect(quota.used, greaterThan(0));
+    });
+
+    test('playback proxy serves decrypted bytes with seeking', () async {
+      final hub = await drive.createFolder(me, 'proxy');
+      final dir = await Directory.systemTemp.createTemp('vps-proxy-test');
+      addTearDown(() => dir.delete(recursive: true));
+      final rnd = Random(7);
+      final audio = Uint8List.fromList(List.generate(700000, (_) => rnd.nextInt(256)));
+      final up = await drive.uploadNew(hub, File('${dir.path}/a.mp3')..writeAsBytesSync(audio));
+      final proxy = VpsMediaProxy(drive);
+      addTearDown(proxy.close);
+      final url = await proxy.urlFor(up.id);
+      expect(url.host, '127.0.0.1');
+      final whole = await http.get(url);
+      expect(whole.statusCode, 200);
+      expect(whole.bodyBytes, audio);
+      final mid = await http.get(url, headers: {'Range': 'bytes=262000-300000'});
+      expect(mid.statusCode, 206);
+      expect(mid.headers['content-range'], 'bytes 262000-300000/${audio.length}');
+      expect(mid.bodyBytes, audio.sublist(262000, 300001));
+      final tail = await http.get(url, headers: {'Range': 'bytes=-1000'});
+      expect(tail.bodyBytes, audio.sublist(audio.length - 1000));
+      expect((await http.get(url, headers: {'Range': 'bytes=${audio.length}-'})).statusCode, 416);
+      // без секрета в адресе чужой процесс ничего не получит
+      expect((await http.get(url.replace(path: '/wrong/${up.id}'))).statusCode, 404);
     });
 
     test('another library key cannot read the files', () async {

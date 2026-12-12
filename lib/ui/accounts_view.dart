@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app.dart';
 import '../config.dart';
 import '../core/audio_format.dart';
+import '../core/cloud/vps_accounts.dart';
 import '../core/autostart.dart';
 import '../core/log.dart';
 import '../core/notices.dart';
@@ -19,6 +20,7 @@ import 'sources_view.dart';
 import 'ambient.dart';
 import 'player_bar.dart' show SeekEdgeSample, seekEdgeWave, seekWaveLength, seekWaveMin, seekWaveMax;
 import 'migration_ui.dart';
+import 'vps_account_view.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import 'glass_popup.dart';
@@ -83,7 +85,7 @@ class _AccountsPageState extends State<AccountsPage> {
         final primary = accounts.primary?.email;
         final tab = _current(app);
         const gap = SizedBox(height: 44);
-        final accountsBlock = <Widget>[
+        final accountsBlock = accounts is VpsAccountManager ? vpsAccountBlock(context, app) : <Widget>[
           HintHeading('Аккаунты', 'Можно подключить несколько аккаунтов Google. Cavey сам выберет, через какой открывать каждую папку. '
             'Лайки и плейлисты подписываются основным аккаунтом.'),
           const SizedBox(height: 24),
@@ -167,7 +169,7 @@ class _AccountsPageState extends State<AccountsPage> {
             Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: C.danger))),
         ];
         final keyBlock = <Widget>[
-          if (!app.keysBuiltIn) ...[
+          if (!app.keysBuiltIn && accounts is! VpsAccountManager) ...[
             gap,
             Text('Ключ приложения Google', style: display(20)),
             const SizedBox(height: 10),

@@ -113,6 +113,12 @@ class Settings {
   /// Своя папка cave-data (если задана вручную). Иначе ищется внутри общей папки
   String? dataFolderOverride;
   String? primaryEmail;
+
+  /// Где лежит библиотека: 'drive' — Google Диск, 'vps' — свой сервер Cavey (зашифрованно)
+  String backend = 'drive';
+
+  /// Адрес сервера Cavey (режим 'vps')
+  String vpsServer = '';
   Map<String, String> sourceAccess = {};
   double volume = 80;
   String? lastScan;
@@ -154,6 +160,8 @@ class Settings {
         'autoJoinDisabled': autoJoinDisabled,
         'dataFolderOverride': dataFolderOverride,
         'primaryEmail': primaryEmail,
+        'backend': backend,
+        'vpsServer': vpsServer,
         'sourceAccess': sourceAccess,
         'volume': volume,
         'lastScan': lastScan,
@@ -190,6 +198,8 @@ class Settings {
     s.autoJoinDisabled = j['autoJoinDisabled'] == true;
     s.dataFolderOverride = j['dataFolderOverride'] as String?;
     s.primaryEmail = j['primaryEmail'] as String?;
+    s.backend = j['backend'] == 'vps' ? 'vps' : 'drive';
+    s.vpsServer = (j['vpsServer'] as String?) ?? '';
     final sa = j['sourceAccess'];
     if (sa is Map) s.sourceAccess = sa.map((k, v) => MapEntry('$k', '$v'));
     s.volume = ((j['volume'] as num?) ?? 80).toDouble();

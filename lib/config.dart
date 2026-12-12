@@ -8,6 +8,10 @@ const kGoogleClientSecret = String.fromEnvironment('GOOGLE_CLIENT_SECRET');
 
 // Версия приложения. Задаётся при сборке в GitHub Actions; в сборке для
 // разработки её нет, и тогда автообновление выключено.
+// Адрес своего сервера Cavey. Если задан при сборке, приложение сразу работает с сервером, а не с Google Диском:
+//   --dart-define=CAVEY_SERVER=https://cavey.example.org
+const kCaveyServer = String.fromEnvironment('CAVEY_SERVER');
+
 const kAppVersion = String.fromEnvironment('APP_VERSION');
 
 // Где искать новые версии: отдельный публичный репозиторий для установщиков.
