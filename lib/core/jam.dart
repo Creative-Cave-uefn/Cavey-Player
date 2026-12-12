@@ -1052,12 +1052,22 @@ class JamController extends ChangeNotifier {
     final (ids, idx) = jamWindow(player.queue, player.index);
     // Общее состояние уже ушло дальше этого трека — значит, нас уже переключили
     if (!st.sameQueueAs(ids, idx) && st.trackId != player.current?.id) return true;
-    if (idx + 1 >= ids.length) {
-      // Очередь закончилась: все останавливаются на конце
-      _local(_fromPlayer(playing: false));
-      return true;
+    // Повтор действует и в джеме: «один» — тот же трек сначала, «все» — с начала очереди
+    var (q, i) = (ids, idx + 1);
+    if (player.repeat == RepeatSetting.one) {
+      i = idx;
+      // Опережение от плавного перехода к этому треку больше не действует: он начинается с нуля
+      player.jamLeadTrack = null;
+      player.jamLead = Duration.zero;
+    } else if (i >= ids.length) {
+      if (player.repeat != RepeatSetting.all) {
+        // Очередь закончилась: все останавливаются на конце
+        _local(_fromPlayer(playing: false));
+        return true;
+      }
+      (q, i) = jamWindow(player.queue, 0);
     }
-    final next = _snap(queue: ids, index: idx + 1, playing: true, posMs: 0, at: _nextAt());
+    final next = _snap(queue: q, index: i, playing: true, posMs: 0, at: _nextAt());
     state = next;
     _publish(next);
     unawaited(_applyToPlayer(next));
