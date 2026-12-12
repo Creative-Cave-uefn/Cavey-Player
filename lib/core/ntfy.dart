@@ -23,7 +23,12 @@ class NtfyChannel {
   /// Связь с сервером появилась или пропала
   final void Function(bool online)? onState;
 
-  NtfyChannel({required this.server, required this.topic, required this.onMessage, this.onState});
+  /// Шифрование сообщений (режим сервера Cavey): ntfy видит только шифротекст.
+  /// open возвращает null для чужих или подделанных сообщений — они молча пропускаются.
+  final Future<String> Function(Map<String, dynamic> message)? seal;
+  final Future<Map<String, dynamic>?> Function(String body)? open;
+
+  NtfyChannel({required this.server, required this.topic, required this.onMessage, this.onState, this.seal, this.open});
 
   /// Тема по идентификатору общей папки: 32 символа от SHA-256
   static String topicFor(String hubFolderId) {
@@ -78,6 +83,13 @@ class NtfyChannel {
             if (j is! Map) continue;
             _lastId = '${j['id'] ?? _lastId}';
             if (j['event'] != 'message') continue;
+            final opener = open;
+            if (opener != null) {
+              final body = await opener('${j['message']}');
+              if (body != null) onMessage(body);
+              continue;
+            }
+            if (seal != null) continue; // зашифрованный канал не принимает открытых сообщений
             final body = jsonDecode('${j['message']}');
             if (body is Map<String, dynamic>) onMessage(body);
           } catch (_) {
@@ -107,7 +119,8 @@ class NtfyChannel {
   Future<bool> send(Map<String, dynamic> message) async {
     final limited = _limitedUntil;
     if (limited != null && DateTime.now().isBefore(limited)) return false;
-    final body = jsonEncode(message);
+    final sealer = seal;
+    final body = sealer != null ? await sealer(message) : jsonEncode(message);
     if (utf8.encode(body).length > 3900) return false;
     try {
       final res = await http

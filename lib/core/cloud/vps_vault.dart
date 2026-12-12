@@ -39,6 +39,20 @@ class VpsVault {
 
   String get rootHex => hexBytes(root);
 
+  /// Тема ntfy для джема: от ключа, а не от ID папки — администратор сервера видит ID, но не ключ
+  Future<String> ntfyTopic(String hubFolderId) async => 'cavey-${(await nameTag('ntfy/v2/$hubFolderId'))}';
+
+  /// Сообщение джема: тот же формат, что у метаданных, привязан к теме
+  Future<String> sealNtfy(String topic, Map<String, dynamic> message) => sealMeta('ntfy:$topic', message);
+
+  Future<Map<String, dynamic>?> openNtfy(String topic, String body) async {
+    try {
+      return await openMeta('ntfy:$topic', body);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Тег имени для поиска на сервере: первые 16 байт HMAC-SHA256, в hex
   Future<String> nameTag(String name) async {
     final mac = await Hmac.sha256().calculateMac(utf8.encode(name), secretKey: _tagKey);

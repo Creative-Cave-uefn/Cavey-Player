@@ -1,3 +1,4 @@
+import 'cloud/vps_drive.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -406,13 +407,17 @@ class JamController extends ChangeNotifier {
     if (server.isEmpty || !lib.hasHub || me == null) return;
     try {
       final folder = await lib.dataFolder();
-      final topic = NtfyChannel.topicFor(folder);
+      final d = drive;
+      final vault = d is VpsDriveApi ? d.vault : null;
+      final topic = vault != null ? await vault.ntfyTopic(folder) : NtfyChannel.topicFor(folder);
       if (_ntfy != null) return;
       _ntfy = NtfyChannel(
         server: server.endsWith('/') ? server.substring(0, server.length - 1) : server,
         topic: topic,
         onMessage: _onMessage,
         onState: (_) => notifyListeners(),
+        seal: vault == null ? null : (m) => vault.sealNtfy(topic, m),
+        open: vault == null ? null : (b) => vault.openNtfy(topic, b),
       )..start();
     } catch (e) {
       AppLog.warn('Быстрый канал: не запустился', e);

@@ -42,6 +42,20 @@ void main() {
     }
   });
 
+  test('jam messages over ntfy are encrypted and bound to the topic', () async {
+    final v = await VpsVault.open(Uint8List.fromList(List.filled(32, 7)));
+    final topic = await v.ntfyTopic('1HubFolder');
+    expect(topic, startsWith('cavey-'));
+    expect(topic, isNot(contains('1HubFolder')));
+    final sealed = await v.sealNtfy(topic, {'t': 'snap', 'from': 'a@b.c'});
+    expect(sealed, isNot(contains('snap')));
+    expect((await v.openNtfy(topic, sealed))?['t'], 'snap');
+    expect(await v.openNtfy('cavey-other', sealed), isNull);
+    expect(await v.openNtfy(topic, '{"t":"snap"}'), isNull); // открытое сообщение не принимается
+    final stranger = await VpsVault.open(Uint8List.fromList(List.filled(32, 8)));
+    expect(await stranger.ntfyTopic('1HubFolder'), isNot(topic));
+  });
+
   // Общие векторы с server/vault/vault_test.go: Go (cavey-seal) и Dart (приложение) обязаны совпадать,
   // иначе перенесённые с Диска файлы не откроются.
   test('cross-language vectors with Go', () async {
