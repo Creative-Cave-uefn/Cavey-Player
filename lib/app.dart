@@ -48,6 +48,7 @@ import 'core/updater.dart';
 import 'ui/ambient.dart';
 import 'ui/capped_ticker.dart' show HiddenFreeze;
 import 'ui/onboarding.dart';
+import 'ui/prism.dart' show themeAccent;
 import 'ui/window_bar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
@@ -100,8 +101,8 @@ class AppServices {
     // Скачанное в прошлый раз обновление ставим до запуска интерфейса
     if (await updater.installPendingOnStart()) exit(0);
     final settings = Settings.fromJson(await store.readJson('settings.json'));
-    final savedAccent = C.parseAccent(settings.view['accent']);
-    if (savedAccent != null) C.setAccent(savedAccent);
+    // Свой акцент, если выбран; иначе — акцент темы («Призма») или фирменный жёлтый
+    C.setAccent(themeAccent(settings));
     final builtIn = kGoogleClientId.isNotEmpty && kGoogleClientSecret.isNotEmpty;
     if (builtIn) {
       settings

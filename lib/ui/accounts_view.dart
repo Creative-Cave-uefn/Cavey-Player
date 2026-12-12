@@ -18,6 +18,7 @@ import '../core/store.dart' show Settings;
 import '../core/updater.dart';
 import 'sources_view.dart';
 import 'ambient.dart';
+import 'prism.dart';
 import 'player_bar.dart' show SeekEdgeSample, seekEdgeWave, seekWaveLength, seekWaveMin, seekWaveMax;
 import 'migration_ui.dart';
 import 'vps_account_view.dart';
@@ -1204,7 +1205,7 @@ class _AccentSectionState extends State<_AccentSection> {
         app.settings.view['accent'] = C.accentHex(c);
       }
     });
-    C.setAccent(c ?? C.defaultAccent);
+    C.setAccent(c ?? themeAccent(app.settings));
     rebuildEverything();
     await app.lib.saveSettings();
     // Значок в трее и у окна — сразу в новом цвете
@@ -1466,6 +1467,17 @@ class _LookSection extends StatefulWidget {
 }
 
 class _LookSectionState extends State<_LookSection> {
+  /// Рисунок или палитра «Призмы» сменились: сохраняем и красим акцент в цвет темы (если свой не выбран)
+  void _applyThemeAccent(AppServices app) {
+    final accent = themeAccent(app.settings);
+    if (accent != C.accent) {
+      C.setAccent(accent);
+      rebuildEverything();
+      unawaited(app.refreshAppIcon());
+    }
+    app.lib.saveSettings();
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = Services.of(context);
@@ -1512,17 +1524,34 @@ class _LookSectionState extends State<_LookSection> {
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         const Text('Рисунок:', style: TextStyle(color: C.muted)),
-        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка')])
+        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка'), ('prism', 'Призма')])
           ChoiceChip(
             label: Text(label),
             selected: AmbientScope.styleOf(app.settings) == id,
             onSelected: (_) {
               setState(() => app.settings.view['ambient.style'] = id);
               AmbientScope.style.value = id;
-              app.lib.saveSettings();
+              _applyThemeAccent(app);
             },
           ),
       ]),
+      // Тема «Призма»: палитра света. Готовые палитры приносят свой акцент, если свой не выбран
+      if (AmbientScope.styleOf(app.settings) == 'prism') ...[
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('Свет:', style: TextStyle(color: C.muted)),
+          for (final (id, label, _) in PrismPalette.choices)
+            ChoiceChip(
+              label: Text(label),
+              selected: PrismPalette.idOf(app.settings) == id,
+              onSelected: (_) {
+                setState(() => app.settings.view['ambient.prism'] = id);
+                AmbientScope.prism.value = id;
+                _applyThemeAccent(app);
+              },
+            ),
+        ]),
+      ],
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         const Text('Движение:', style: TextStyle(color: C.muted)),

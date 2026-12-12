@@ -13,6 +13,7 @@ import '../core/store.dart';
 import '../core/visibility.dart';
 import 'aura.dart';
 import 'capped_ticker.dart';
+import 'prism.dart';
 import 'theme.dart';
 
 /// Откуда фон берёт картинку. Профиль (исполнитель, человек) важнее трека:
@@ -63,10 +64,17 @@ class AmbientScope {
     return m == 'calm' || m == 'still' ? m : 'live';
   }
 
-  /// Каким фон рисуется: 'aura' — переливы (шейдер, цвета из обложки), 'cover' — размытая обложка
+  /// Каким фон рисуется: 'aura' — переливы (шейдер, цвета из обложки), 'cover' — размытая обложка,
+  /// 'prism' — тема «Призма» (световые линзы с радужной каймой и зерном, см. prism.dart)
   static final ValueNotifier<String> style = ValueNotifier('aura');
 
-  static String styleOf(Settings s) => s.viewOf('ambient.style', 'aura') == 'cover' ? 'cover' : 'aura';
+  static String styleOf(Settings s) {
+    final v = s.viewOf('ambient.style', 'aura');
+    return v == 'cover' || v == 'prism' ? v : 'aura';
+  }
+
+  /// Палитра «Призмы»: 'cobalt', 'amethyst', 'ember' или 'cover' — по обложке
+  static final ValueNotifier<String> prism = ValueNotifier('cobalt');
 
   /// Настройка фона: (яркость, контраст), 1 — как есть. Меняется в настройках и сразу видна
   static final ValueNotifier<(double, double)> look = ValueNotifier((1.0, 1.0));
@@ -409,6 +417,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
+    AmbientScope.prism.value = PrismPalette.idOf(Services.of(context).settings);
     AmbientScope.mode.addListener(_updateTicker);
     AmbientScope.suspended.addListener(_updateTicker);
     windowAway.addListener(_updateTicker);
@@ -649,7 +658,24 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
         // отдельным слоем поверх всего окна на каждый кадр
         ValueListenableBuilder<String>(
           valueListenable: AmbientScope.style,
-          builder: (context, style, cover) => style != 'aura'
+          builder: (context, style, cover) => style == 'prism'
+              ? ValueListenableBuilder<(double, double)>(
+                  valueListenable: AmbientScope.look,
+                  builder: (context, look, _) => ValueListenableBuilder<String>(
+                    valueListenable: AmbientScope.prism,
+                    builder: (context, id, _) => CustomPaint(
+                      painter: PrismPainter(
+                        clock: _clock,
+                        palette: () => PrismPalette.fixed(id) ?? PrismPalette.fromMesh(_auraNow()),
+                        glow: look.$1,
+                        dpr: MediaQuery.devicePixelRatioOf(context),
+                        repaint: Listenable.merge([_clock, _auraMix]),
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                )
+              : style != 'aura'
               ? cover!
               : ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
@@ -691,11 +717,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
         RepaintBoundary(
           child: Stack(fit: StackFit.expand, children: [
         // В кинотеатре фон ярче: часть затемнения убираем
-        ValueListenableBuilder<bool>(
-          valueListenable: AmbientScope.vivid,
-          builder: (context, vivid, _) => AnimatedOpacity(
+        // «Призма» и так почти чёрная — общее затемнение ей не нужно, иначе свет тускнеет до серого
+        ListenableBuilder(
+          listenable: Listenable.merge([AmbientScope.vivid, AmbientScope.style]),
+          builder: (context, _) => AnimatedOpacity(
             duration: const Duration(milliseconds: 600),
-            opacity: vivid ? 0 : 1,
+            opacity: AmbientScope.vivid.value || AmbientScope.style.value == 'prism' ? 0 : 1,
             child: const ColoredBox(color: Color(0x4D000000)),
           ),
         ),

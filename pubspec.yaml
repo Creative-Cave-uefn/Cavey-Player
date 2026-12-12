@@ -66,3 +66,4 @@ flutter:
   shaders:
     - shaders/aura.frag
     - shaders/mesh.frag
+    - shaders/prism.frag
