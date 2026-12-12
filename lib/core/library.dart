@@ -1612,7 +1612,10 @@ class LibraryController extends ChangeNotifier {
   /// Последние добавленные на Диск треки, новые сверху
   /// Считается один раз на версию библиотеки: раньше главная сортировала 7 тысяч треков
   /// при каждой перерисовке
-  List<Track> get recent {
+  List<Track> get recent => recentAll.take(300).toList(growable: false);
+
+  /// Full cached chronological index, used for album-level shelves on Android.
+  List<Track> get recentAll {
     _rebuild();
     if (_recentVersion == _version && _recent != null) return _recent!;
     _recentVersion = _version;
@@ -1629,7 +1632,7 @@ class LibraryController extends ChangeNotifier {
       final r = when(b).compareTo(when(a));
       return r != 0 ? r : a.id.compareTo(b.id);
     });
-    return list.length > 300 ? list.sublist(0, 300) : list;
+    return list; // The mobile album shelf deduplicates across the full chronological index.
   }
 
   /// Ключ «одна и та же песня»: первый исполнитель и название без мусора вроде

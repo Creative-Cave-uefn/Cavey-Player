@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Заставка до Android 12: тёмный круг 160dp и знак, как первый кадр приложения -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <path android:fillColor="#242424" android:pathData="M512,0 A512,512 0 1,1 511.9,0 Z" />
+    <path android:fillColor="#E8CD4B" android:pathData="M372,162 L616,394 L512,474 L372,352 Z" />
+    <path android:fillColor="#E8CD4B" android:pathData="M372,676 L674,446 L772,532 L372,858 Z" />
+</vector>

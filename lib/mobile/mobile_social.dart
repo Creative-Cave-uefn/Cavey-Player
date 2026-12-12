@@ -1,16 +1,22 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/image_tools.dart';
 import 'still_image.dart';
 import '../core/models.dart';
 import '../core/social.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_home.dart';
+import 'mobile_ambient.dart';
+import 'mobile_kit.dart';
 import 'mobile_pages.dart';
+import 'mobile_system.dart';
 
 String plural(int n, String one, String few, String many) {
   final m10 = n % 10, m100 = n % 100;
@@ -45,6 +51,32 @@ class MobileAvatar extends StatefulWidget {
 class _MobileAvatarState extends State<MobileAvatar> {
   Uint8List? bytes;
   String? loaded;
+
+  // Как у обложек: следим за загрузкой картинок и за профилем. Пришла картинка или профиль позже,
+  // первая загрузка не удалась — пробуем снова, а не остаёмся навсегда с цветным кружком
+  @override
+  void initState() {
+    super.initState();
+    widget.services.covers.addListener(_changed);
+    widget.services.library.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.services.covers.removeListener(_changed);
+    widget.services.library.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted || bytes != null && loaded == _currentId()) return;
+    final before = bytes;
+    if (bytes == null) loaded = null;
+    load();
+    if (!identical(before, bytes)) setState(() {});
+  }
+
+  String? _currentId() => widget.services.library.profileAvatar(widget.email);
 
   @override
   void didChangeDependencies() {
@@ -84,20 +116,25 @@ class _MobileAvatarState extends State<MobileAvatar> {
     final lib = widget.services.library;
     final name = lib.nameOf(widget.email);
     final b = bytes;
-    return ClipOval(
+    final animated = b != null && isAnimatedImage(b) && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    final avatar = ClipOval(
       child: SizedBox(
         width: widget.size,
         height: widget.size,
         child: b != null
             ? Image(
-                // Аватар маленький: незачем держать в памяти картинку в полном размере; анимацию не играем
-                image: stillImage(b, cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round()),
+                // Все аватары могут быть живыми. Flutter Image при выключенном
+                // TickerMode снимает подписку на кадры; декодируем только размер аватара.
+                image: animated
+                    ? ResizeImage.resizeIfNeeded((widget.size * MediaQuery.devicePixelRatioOf(context)).round(), null, MemoryImage(b))
+                    : stillImage(b, cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context)).round()),
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
                 errorBuilder: (_, __, ___) => _letter(name))
             : _letter(name),
       ),
     );
+    return animated || widget.size >= 80 ? RepaintBoundary(child: avatar) : avatar;
   }
 
   Widget _letter(String name) => ColoredBox(
@@ -359,7 +396,11 @@ class FeedRow extends StatelessWidget {
         icon = Icons.queue_music_rounded;
         if (p != null) {
           onTap = () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => CollectionPage(services: services, title: p.name, tracks: lib.playlistTracks(p.id))));
+              builder: (_) {
+                final tr = lib.playlistTracks(p.id);
+                final art = playlistArt(lib, p, tr);
+                return CollectionPage(services: services, title: p.name, tracks: tr, cover: art.track, coverFile: art.file, playlistId: p.id);
+              }));
         }
       case 'like':
         final t = lib.data.tracks['${d['track']}'];
@@ -425,8 +466,8 @@ class UserPage extends StatelessWidget {
   final String email;
   final VoidCallback? onSettings;
 
-  void openList(BuildContext context, String title, List<Track> tracks) => Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => CollectionPage(services: services, title: title, tracks: tracks)));
+  void openList(BuildContext context, String title, List<Track> tracks, {Track? cover, String? coverFile, String? playlistId}) => Navigator.of(context)
+      .push(zoomableRoute<void>(CollectionPage(services: services, title: title, tracks: tracks, cover: cover, coverFile: coverFile, playlistId: playlistId)));
 
   Future<void> editNick(BuildContext context) async {
     final lib = services.library;
@@ -457,14 +498,61 @@ class UserPage extends StatelessWidget {
     final lib = s.library;
     final social = s.social;
     final mine = email == lib.me;
-    return Scaffold(
+    return AnimatedBuilder(
+      animation: lib,
+      builder: (_, child) => Backdrop(
+        services: s,
+        overlay: true,
+        source: MobileAmbientSource.profile(
+          email, banner: lib.profileBanner(email), avatar: lib.profileAvatar(email),
+          color: friendColor(email),
+        ),
+        child: child!,
+      ),
+      child: Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         actions: [
-          if (mine) IconButton(tooltip: 'Изменить ник', onPressed: () => editNick(context), icon: const Icon(Icons.edit_rounded)),
+          if (mine)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: TextButton(
+                onPressed: () => showProfileEditor(context, services),
+                style: TextButton.styleFrom(backgroundColor: const Color(0x59000000), foregroundColor: Colors.white, shape: const StadiumBorder()),
+                child: const Text('Изменить', style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ),
           if (mine && onSettings != null) IconButton(tooltip: 'Настройки', onPressed: onSettings, icon: const Icon(Icons.settings_rounded)),
+          PopupMenuButton<String>(
+            tooltip: 'Фон профиля',
+            onSelected: (action) async {
+              final message = action == 'refresh'
+                  ? await MobileAmbient.refreshProfile(email)
+                  : await MobileAmbient.profileDiagnostics(email);
+              if (!context.mounted) return;
+              await showDialog<void>(
+                context: context,
+                builder: (d) => AlertDialog(
+                  backgroundColor: C.panel,
+                  title: const Text('Диагностика фона'),
+                  content: SelectableText(message),
+                  actions: [
+                    TextButton(onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: message));
+                      if (d.mounted) Navigator.pop(d);
+                    }, child: const Text('Копировать')),
+                    TextButton(onPressed: () => Navigator.pop(d), child: const Text('Закрыть')),
+                  ],
+                ),
+              );
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'refresh', child: Text('Обновить фон')),
+              PopupMenuItem(value: 'diagnostics', child: Text('Диагностика фона')),
+            ],
+          ),
         ],
       ),
       body: AnimatedBuilder(
@@ -547,7 +635,8 @@ class UserPage extends StatelessWidget {
                       file: art.file,
                       title: p.name,
                       subtitle: countTracks(p.items.length),
-                      onTap: () => openList(context, p.name, tracks),
+                      playlist: p,
+                      onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file, playlistId: p.id),
                     );
                   },
                 ),
@@ -570,7 +659,8 @@ class UserPage extends StatelessWidget {
                           file: art.file,
                           title: p.name,
                           subtitle: 'Плейлист · ${lib.firstNameOf(p.by)}',
-                          onTap: () => openList(context, p.name, tracks));
+                          playlist: p,
+                          onTap: () => openList(context, p.name, tracks, cover: art.track, coverFile: art.file, playlistId: p.id));
                     }(),
                   for (final a in favs.artists)
                     _Tile(services: s, cover: a.coverTrack, title: a.name, subtitle: 'Исполнитель', round: true, onTap: () => openList(context, a.name, a.tracks)),
@@ -585,15 +675,19 @@ class UserPage extends StatelessWidget {
         animation: services.player,
         builder: (_, __) => services.player.current == null ? const SizedBox.shrink() : MiniPlayer(services: services, onOpen: () => showPlayer(context, services)),
       ),
+      ),
     );
   }
 }
 
 class _Tile extends StatelessWidget {
   const _Tile(
-      {required this.services, required this.cover, required this.title, required this.subtitle, required this.onTap, this.round = false, this.file});
+      {required this.services, required this.cover, required this.title, required this.subtitle, required this.onTap, this.round = false, this.file, this.playlist});
   final MobileServices services;
   final Track? cover;
+
+  /// Плитка плейлиста: та же обложка, что на его странице (мозаика)
+  final Playlist? playlist;
   final String? file;
   final String title;
   final String subtitle;
@@ -604,6 +698,7 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
         width: 140,
         child: InkWell(
+          onTapDown: (_) => markZoom(context, radius: round ? 65 : 14, inset: const Offset(5, 4), cover: 130, track: cover, file: file, services: services),
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
@@ -615,7 +710,9 @@ class _Tile extends StatelessWidget {
                       height: 130,
                       decoration: BoxDecoration(color: C.raised, borderRadius: BorderRadius.circular(round ? 65 : 14)),
                       child: const Icon(Icons.queue_music_rounded, color: C.faint, size: 38))
-                  : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14),
+                  : playlist != null
+                      ? PlaylistArt(services: services, playlist: playlist!, size: 130, radius: 14)
+                      : TrackCover(services: services, track: cover!, file: file, size: 130, radius: round ? 65 : 14, animate: true),
               const SizedBox(height: 8),
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
@@ -640,6 +737,32 @@ class _BannerState extends State<_Banner> {
   Uint8List? bytes;
   String? loaded;
 
+  // Как у обложек: следим за загрузкой картинок и за профилем. Пришла картинка или профиль позже,
+  // первая загрузка не удалась — пробуем снова, а не остаёмся навсегда с цветным кружком
+  @override
+  void initState() {
+    super.initState();
+    widget.services.covers.addListener(_changed);
+    widget.services.library.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.services.covers.removeListener(_changed);
+    widget.services.library.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted || bytes != null && loaded == _currentId()) return;
+    final before = bytes;
+    if (bytes == null) loaded = null;
+    load();
+    if (!identical(before, bytes)) setState(() {});
+  }
+
+  String? _currentId() => widget.services.library.profileBanner(widget.email);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -657,34 +780,47 @@ class _BannerState extends State<_Banner> {
     loaded = id;
     final c = widget.services.covers;
     bytes = c.peekFile(id, px: 640);
-    if (bytes == null) {
+    if (bytes != null) {
+      MobileAmbient.offerProfileBanner(widget.email, id, bytes!);
+    } else {
       c.forFile(id, px: 640).then((b) {
-        if (mounted && loaded == id && b != null) setState(() => bytes = b);
+        if (mounted && loaded == id && b != null) {
+          setState(() => bytes = b);
+          MobileAmbient.offerProfileBanner(widget.email, id, b);
+        }
       }).catchError((_) {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final color = friendColor(widget.email);
     final top = MediaQuery.paddingOf(context).top;
     final b = bytes;
     return SizedBox(
       height: 250 + top,
       child: Stack(fit: StackFit.expand, children: [
         if (b != null)
-          Image(image: stillImage(b), fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink())
-        else
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(center: const Alignment(-0.3, -0.8), radius: 1.4, colors: [color.withValues(alpha: 0.8), color.withValues(alpha: 0.25), Colors.transparent]),
+          // The same bottom dissolve as the album cover. Only the GIF/banner
+          // is masked; the existing native ambient is not blurred per frame.
+          RepaintBoundary(
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                colors: [Colors.black, Colors.black, Colors.transparent],
+                stops: [0, 0.58, 1],
+              ).createShader(r),
+              child: Stack(fit: StackFit.expand, children: [
+                Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                const DecoratedBox(decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                    colors: [Color(0x66000000), Colors.transparent, Color(0x55000000)],
+                    stops: [0, 0.4, 1]),
+                )),
+              ]),
             ),
           ),
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x66000000), Color(0x00000000), Color(0xB3000000)], stops: [0, 0.4, 1]),
-          ),
-        ),
         Positioned(
           left: 20,
           right: 20,
@@ -713,94 +849,338 @@ class _BannerState extends State<_Banner> {
 }
 
 /// Статистика прослушивания: плашки и столбики по дням за 30 дней
-class ListenStats extends StatelessWidget {
+/// Статистика прослушиваний v2: неделя или месяц, три цифры и столбики по дням
+class ListenStats extends StatefulWidget {
   const ListenStats({super.key, required this.services, required this.email});
   final MobileServices services;
   final String email;
 
   @override
+  State<ListenStats> createState() => _ListenStatsState();
+}
+
+class _ListenStatsState extends State<ListenStats> {
+  int _days = 7;
+
+  @override
   Widget build(BuildContext context) {
-    final s = services.social;
+    final s = widget.services.social;
+    final email = widget.email;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final total = s.listened(email);
-    final week = s.listened(email, since: today.subtract(const Duration(days: 6)));
-    final month = s.listened(email, since: today.subtract(const Duration(days: 29)));
-    final days = s.listenedByDay(email);
-    final top = s.topArtist(email);
-    final peak = days.fold<int>(0, (a, d) => math.max(a, d.$2.inMinutes));
-
-    Widget tile(String label, String value) => Glass(
-          radius: 14,
-          color: C.surface,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: display(20)),
-              const SizedBox(height: 2),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-            ]),
-          ),
-        );
-
+    final since = today.subtract(Duration(days: _days - 1));
+    final time = s.listened(email, since: since);
+    final days = s.listenedByDay(email, days: _days);
+    final top = s.topArtist(email, days: _days);
+    // Сколько разных треков звучало за период
+    final from = since.toIso8601String().substring(0, 10);
+    final ids = <String>{};
+    s.members[email]?.time.forEach((day, tracks) {
+      if (day.compareTo(from) >= 0) ids.addAll(tracks.keys);
+    });
+    final week = _days == 7;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const SectionTitle('Статистика'),
+      const KitSection('Статистика'),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Column(children: [
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          KitSegmented<int>(values: const [7, 30], labels: const ['Неделя', 'Месяц'], value: _days, onChanged: (v) => setState(() => _days = v)),
+          const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: tile('наслушано всего', formatListened(total))),
+            Expanded(child: KitStat(value: formatListened(time), label: week ? 'за 7 дней' : 'за 30 дней', accent: true)),
             const SizedBox(width: 10),
-            Expanded(child: tile('за неделю', formatListened(week))),
+            Expanded(child: KitStat(value: '${ids.length}', label: plural(ids.length, 'трек', 'трека', 'треков'))),
           ]),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(child: tile('за месяц', formatListened(month))),
-            const SizedBox(width: 10),
-            Expanded(child: tile('любимый исполнитель месяца', top ?? '—')),
-          ]),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 96,
-            child: LayoutBuilder(builder: (context, box) {
-              final room = math.max(0.0, box.maxHeight - 3);
-              return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                for (final (day, d) in days)
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            duration: const Duration(seconds: 1),
-                            content: Text('${day.day.toString().padLeft(2, '0')}.${day.month.toString().padLeft(2, '0')}: ${formatListened(d)}')));
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 1.2),
-                        child: Container(
-                          height: peak == 0 ? 3 : (3 + room * d.inMinutes / peak),
-                          decoration: BoxDecoration(color: d.inMinutes == 0 ? C.line : C.accent.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(3)),
-                        ),
-                      ),
-                    ),
-                  ),
-              ]);
-            }),
+          KitStat(value: top ?? '—', label: week ? 'исполнитель недели' : 'исполнитель месяца'),
+          const SizedBox(height: 16),
+          KitBars(
+            values: [for (final (_, d) in days) d.inSeconds.toDouble()],
+            labels: week ? [for (final (day, _) in days) kWeekdaysShort[day.weekday - 1]] : const [],
+            highlight: days.length - 1,
+            height: week ? 120 : 96,
+            onTap: (i) {
+              HapticFeedback.selectionClick();
+              final (day, d) = days[i];
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 1), content: Text('${dayTitle(day)}: ${formatListened(d)}')));
+            },
           ),
-          const SizedBox(height: 6),
-          const Row(children: [
-            Text('30 дней назад', style: TextStyle(color: C.faint, fontSize: 11)),
-            Spacer(),
-            Text('сегодня', style: TextStyle(color: C.faint, fontSize: 11)),
-          ]),
+          if (!week) ...[
+            const SizedBox(height: 6),
+            const Row(children: [
+              Text('30 дней назад', style: TextStyle(color: C.faint, fontSize: 11)),
+              Spacer(),
+              Text('сегодня', style: TextStyle(color: C.faint, fontSize: 11)),
+            ]),
+          ],
         ]),
       ),
     ]);
   }
 }
 
+/// Приватность на своей странице: что видят друзья
 /// Нужен там, где человека показываем кружком и именем в одну строку
 Widget personChip(MobileServices s, String email) => Row(mainAxisSize: MainAxisSize.min, children: [
       MobileAvatar(services: s, email: email, size: 22),
       const SizedBox(width: 8),
       Text(s.library.firstNameOf(email)),
     ]);
+
+
+// ───────────────────────────── правка профиля ─────────────────────────────
+
+/// Свой профиль: имя, аватар и баннер. Аватар и баннер — картинка или GIF (анимация сохраняется)
+Future<void> showProfileEditor(BuildContext context, MobileServices services) => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: const Color(0xFF1C1C1E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (_) => FractionallySizedBox(heightFactor: 0.94, child: _ProfileEditor(services: services)),
+    );
+
+class _ProfileEditor extends StatefulWidget {
+  const _ProfileEditor({required this.services});
+  final MobileServices services;
+
+  @override
+  State<_ProfileEditor> createState() => _ProfileEditorState();
+}
+
+class _ProfileEditorState extends State<_ProfileEditor> {
+  late final TextEditingController nick = TextEditingController(text: widget.services.library.profileNick(me) ?? '');
+  // null — не трогали, пустой массив — убрать, иначе новая картинка
+  Uint8List? avatar, banner;
+  bool avatarCleared = false, bannerCleared = false;
+  Uint8List? oldBanner;
+  bool saving = false;
+  String? error;
+
+  String get me => widget.services.library.me ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.services.library.profileBanner(me);
+    if (id != null && id.isNotEmpty) {
+      final c = widget.services.covers;
+      oldBanner = c.peekFile(id, px: 640);
+      if (oldBanner == null) {
+        c.forFile(id, px: 640).then((b) {
+          if (mounted && b != null) setState(() => oldBanner = b);
+        }).catchError((_) {});
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    nick.dispose();
+    super.dispose();
+  }
+
+  /// Картинка из телефона: GIF берём целиком (до 10 МБ), остальное ужимаем
+  Future<Uint8List?> _pick(int maxSide) async {
+    final path = await PhoneBridge.pickImage();
+    if (path == null) return null;
+    final raw = await File(path).readAsBytes();
+    if (isGifBytes(raw)) {
+      if (raw.length > maxGifBytes) {
+        setState(() => error = 'GIF больше 10 МБ. Возьми покороче или поменьше.');
+        return null;
+      }
+      return raw;
+    }
+    return compressImage(raw, maxSide: maxSide);
+  }
+
+  Future<void> _menu({required bool isAvatar}) async {
+    final has = isAvatar
+        ? (avatar != null || (!avatarCleared && (widget.services.library.profileAvatar(me) ?? '').isNotEmpty))
+        : (banner != null || (!bannerCleared && (widget.services.library.profileBanner(me) ?? '').isNotEmpty));
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF2C2C2E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Фото или GIF'), onTap: () => Navigator.pop(c, 'pick')),
+          if (has) ListTile(leading: const Icon(Icons.delete_outline_rounded, color: C.danger), title: const Text('Убрать', style: TextStyle(color: C.danger)), onTap: () => Navigator.pop(c, 'clear')),
+        ]),
+      ),
+    );
+    if (choice == 'pick') {
+      final b = await _pick(isAvatar ? 512 : 1600);
+      if (b != null && mounted) {
+        setState(() {
+          error = null;
+          if (isAvatar) {
+            avatar = b;
+            avatarCleared = false;
+          } else {
+            banner = b;
+            bannerCleared = false;
+          }
+        });
+      }
+    } else if (choice == 'clear' && mounted) {
+      setState(() {
+        if (isAvatar) {
+          avatar = null;
+          avatarCleared = true;
+        } else {
+          banner = null;
+          bannerCleared = true;
+        }
+      });
+    }
+  }
+
+  Future<String> _upload(Uint8List b) async {
+    final lib = widget.services.library;
+    final id = await lib.uploadCover(b, isGifBytes(b) ? 'gif' : 'jpg');
+    await widget.services.covers.seed(id, b);
+    return id;
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final lib = widget.services.library;
+      final av = avatar != null ? await _upload(avatar!) : (avatarCleared ? '' : null);
+      final bn = banner != null ? await _upload(banner!) : (bannerCleared ? '' : null);
+      final n = nick.text.trim();
+      lib.setProfile(nick: n == (lib.profileNick(me) ?? '') ? null : n, avatar: av, banner: bn);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) setState(() => error = 'Не получилось сохранить: $e');
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.services;
+    final bannerBytes = banner ?? (bannerCleared ? null : oldBanner);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+        child: Row(children: [
+          TextButton(onPressed: saving ? null : () => Navigator.pop(context), child: const Text('Отменить', style: TextStyle(fontSize: 16))),
+          const Expanded(child: Center(child: Text('Профиль', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)))),
+          TextButton(
+            onPressed: saving ? null : _save,
+            child: saving
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text('Готово', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: C.accent)),
+          ),
+        ]),
+      ),
+      Expanded(
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          // Баннер с кнопкой поверх, аватар наполовину на нём
+          SizedBox(
+            height: 200,
+            child: Stack(clipBehavior: Clip.none, children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 150,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: GestureDetector(
+                    onTap: () => _menu(isAvatar: false),
+                    child: bannerBytes != null
+                        ? RepaintBoundary(child: Image.memory(bannerBytes, fit: BoxFit.cover, gaplessPlayback: true))
+                        : ColoredBox(color: friendColor(me).withValues(alpha: 0.5)),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 10,
+                top: 10,
+                child: Material(
+                  color: const Color(0x8C000000),
+                  shape: const StadiumBorder(),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: () => _menu(isAvatar: false),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.image_outlined, size: 16, color: Colors.white),
+                        SizedBox(width: 6),
+                        Text('Сменить баннер', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 98,
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () => _menu(isAvatar: true),
+                    child: Stack(clipBehavior: Clip.none, children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(color: Color(0xFF1C1C1E), shape: BoxShape.circle),
+                        child: avatar != null
+                            ? ClipOval(child: Image.memory(avatar!, width: 96, height: 96, fit: BoxFit.cover, gaplessPlayback: true))
+                            : avatarCleared
+                                ? ClipOval(child: SizedBox(width: 96, height: 96, child: ColoredBox(color: friendColor(me))))
+                                : MobileAvatar(services: s, email: me, size: 96),
+                      ),
+                      Positioned(
+                        right: 2,
+                        bottom: 2,
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(color: C.accent, shape: BoxShape.circle, border: Border.all(color: const Color(0xFF1C1C1E), width: 3)),
+                          child: Icon(Icons.photo_camera_outlined, size: 16, color: C.accentInk),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(color: const Color(0xFF2C2C2E), borderRadius: BorderRadius.circular(14)),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(
+              controller: nick,
+              maxLength: 24,
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                counterText: '',
+                labelText: 'Имя',
+                hintText: s.library.nameOf(me),
+              ),
+            ),
+          ),
+          if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: const TextStyle(color: C.danger, fontSize: 14))),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text('Аватар и баннер — картинка или GIF до 10 МБ. GIF играет в профиле, в Компании и в джеме. Пустое имя — имя из Google.',
+                style: TextStyle(fontSize: 13, height: 1.45, color: Color(0x99EBEBF5))),
+          ),
+        ]),
+      ),
+    ]);
+  }
+}

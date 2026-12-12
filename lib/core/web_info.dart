@@ -106,8 +106,12 @@ class WebTrack {
 
   /// Популярность трека в Deezer (0, если неизвестна)
   final int rank;
+  final int trackNumber;
+  final String releaseDate;
+  final String albumArtist;
   const WebTrack(this.id, this.title, this.artist, this.preview, this.seconds, this.link,
-      {this.artistId = 0, this.albumId = 0, this.album = '', this.cover = '', this.disc = 1, this.rank = 0});
+      {this.artistId = 0, this.albumId = 0, this.album = '', this.cover = '', this.disc = 1, this.rank = 0,
+      this.trackNumber = 0, this.releaseDate = '', this.albumArtist = ''});
 
   /// Из ответа Deezer; [album] — если трек пришёл в составе альбома
   static WebTrack fromDeezer(Map x, {Map? album}) {
@@ -126,6 +130,9 @@ class WebTrack {
       cover: '${al?['cover_medium'] ?? al?['cover_big'] ?? ''}',
       disc: (x['disk_number'] as num?)?.toInt() ?? 1,
       rank: (x['rank'] as num?)?.toInt() ?? 0,
+      trackNumber: (x['track_position'] as num?)?.toInt() ?? 0,
+      releaseDate: '${al?['release_date'] ?? x['release_date'] ?? ''}',
+      albumArtist: al?['artist'] is Map ? '${(al!['artist'] as Map)['name'] ?? ''}' : '',
     );
   }
 }
@@ -513,6 +520,34 @@ class WebInfoService extends ChangeNotifier {
     _albumsById[id] = album;
     _tracks[id] = tracks;
     return (album, tracks);
+  }
+
+  Future<WebTrack> catalogTrackById(int id) async =>
+      WebTrack.fromDeezer(await _deezer('/track/$id'));
+
+  /// Public playlists only; each page uses the existing API rate limiter.
+  Future<({String title, List<WebTrack> tracks, bool truncated})> catalogPlaylistById(int id) async {
+    final info = await _deezer('/playlist/$id');
+    final tracks = <WebTrack>[];
+    final seen = <int>{};
+    var offset = 0;
+    var truncated = false;
+    final total = (info['nb_tracks'] as num?)?.toInt();
+    for (var page = 0; page < 20; page++) {
+      final result = await _deezer('/playlist/$id/tracks', {'limit': '100', 'index': '$offset'});
+      final rows = result['data'] as List? ?? const [];
+      if (rows.isEmpty) break;
+      for (final row in rows) {
+        if (row is! Map || row['id'] is! num) continue;
+        final item = WebTrack.fromDeezer(row);
+        if (seen.add(item.id)) tracks.add(item);
+      }
+      offset += rows.length;
+      final count = (result['total'] as num?)?.toInt() ?? total;
+      if ((count != null && offset >= count) || (count == null && rows.length < 100)) break;
+      if (page == 19) truncated = true;
+    }
+    return (title: '${info['title'] ?? 'Deezer'}', tracks: tracks, truncated: truncated);
   }
 
   // Short-lived cache: returning to search does not fetch the same preview

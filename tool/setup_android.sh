@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # Generate Android runner for a Flutter project that was originally Windows-only.
 if [ ! -f android/app/src/main/AndroidManifest.xml ]; then
-  flutter create --platforms=android --org app.cavey --project-name cave_player .
+  flutter create --no-pub --platforms=android --org app.cavey --project-name cave_player .
 fi
 
 python3 - <<'PY'
@@ -92,7 +92,8 @@ for action, kind in (("android.intent.action.SEND", "text/plain"), ("android.int
     ET.SubElement(f, "category", {f"{{{ANDROID}}}name": "android.intent.category.DEFAULT"})
     ET.SubElement(f, "data", {f"{{{ANDROID}}}mimeType": kind})
 # Виджеты рабочего стола
-for cls, label, info in ((".NowPlayingWidget", "Cavey: сейчас играет", "cavey_widget_now_info"),
+for cls, label, info in ((".PlateWidget", "Cavey: плашка", "cavey_widget_plate_info"),
+                         (".NowPlayingWidget", "Cavey: сейчас играет", "cavey_widget_now_info"),
                          (".CoverWidget", "Cavey: обложка", "cavey_widget_cover_info"),
                          (".WaveWidget", "Cavey: Моя волна", "cavey_widget_wave_info")):
     if any(r.get(f"{{{ANDROID}}}name") == cls for r in application.findall("receiver")):
@@ -137,10 +138,21 @@ cp tool/android/CaveyWidgets.kt android/app/src/main/kotlin/app/cavey/cave_playe
 cp tool/android/CaveyAmbient.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyAmbient.kt
 cp tool/android/CaveyNet.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyNet.kt
 cp tool/android/CaveyAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyAudio.kt
+cp tool/android/CaveyRuntimeDiagnostics.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyRuntimeDiagnostics.kt
+cp tool/android/CaveyLocalAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyLocalAudio.kt
+cp tool/android/CaveyDeezer.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyDeezer.kt
+mkdir -p android/app/src/main/assets/cavey_diagnostics
+cp tool/android/runtime_diagnostics.py tool/android/local_audio_tags.py tool/android/deezer_bridge.py test/fixtures/a.mp3 test/fixtures/c.flac android/app/src/main/assets/cavey_diagnostics/
+python3 tool/build_diagnostic_python.py android/app/src/main/assets/cavey_diagnostics/dependencies.zip
 # Виджеты, значки уведомления: разметка и картинки
-for d in drawable layout xml; do
+for d in drawable layout xml values values-v31; do
   mkdir -p "android/app/src/main/res/$d"
   cp tool/android/res/$d/*.xml "android/app/src/main/res/$d/"
+done
+# Заставка до Android 12: чёрный фон и знак по центру (как первый кадр приложения)
+for d in drawable drawable-v21; do
+  mkdir -p "android/app/src/main/res/$d"
+  cp tool/android/launch_background.xml "android/app/src/main/res/$d/launch_background.xml"
 done
 mkdir -p "$HOME/.gradle/init.d"
 cp tool/android/signing.init.gradle "$HOME/.gradle/init.d/cavey-signing.gradle"
@@ -180,6 +192,17 @@ if artifact not in text:
         text += "\n// Cavey Android: audio engine.\ndependencies {\n    implementation '" + artifact + "'\n}\n"
     gradle.write_text(text, encoding="utf-8")
 print("Android Media3 dependency installed")
+PY
+
+# Reusable Gradle task outputs; no configuration cache (Flutter/plugin compatibility).
+python3 - <<'PY'
+from pathlib import Path
+p = Path("android/gradle.properties")
+text = p.read_text(encoding="utf-8") if p.exists() else ""
+lines = [line for line in text.splitlines()
+         if line.split("=", 1)[0].strip() not in ("org.gradle.caching", "org.gradle.parallel")]
+lines += ["org.gradle.caching=true", "org.gradle.parallel=true"]
+p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
 flutter pub get

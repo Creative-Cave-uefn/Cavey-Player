@@ -186,10 +186,11 @@ class MainActivity : AudioServiceActivity() {
 
     private val youtubeExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var youtubeBusy = false
+    @Volatile private var youtubeCancelled = false
 
     private fun validYoutubeUrl(url: String): Boolean {
         val uri = Uri.parse(url)
-        if (uri.scheme != "https" || uri.userInfo != null) return false
+        if (uri.scheme != "https" || uri.userInfo != null || (uri.port != -1 && uri.port != 443)) return false
         val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         if (host == "youtu.be" || host == "www.youtu.be") return uri.pathSegments.isNotEmpty()
         if (host !in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")) return false
@@ -294,6 +295,44 @@ class MainActivity : AudioServiceActivity() {
         android.util.Log.i("CaveyYoutube", "yt-dlp $version")
     }
 
+    private fun resolveYoutube(input: String, playlist: Boolean, result: MethodChannel.Result) {
+        val uri = Uri.parse(input)
+        val valid = if (playlist) {
+            uri.scheme == "https" && uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
+            uri.host?.lowercase(Locale.ROOT) in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com") &&
+            uri.path == "/playlist" && (uri.getQueryParameter("list") ?: "").matches(Regex("[A-Za-z0-9_-]{1,150}"))
+        } else validYoutubeUrl(input) || (input.isNotBlank() && input.length <= 200 && uri.scheme == null && !input.contains("://"))
+        if (!valid) { result.error("invalid_query", "Неверная ссылка или запрос", null); return }
+        if (youtubeBusy) { result.error("busy", "Другая загрузка уже выполняется", null); return }
+        youtubeBusy = true
+        youtubeExecutor.execute {
+            try {
+                YtDlp.init(applicationContext)
+                try { refreshYtDlp(24L * 3600 * 1000, false) } catch (_: Exception) {}
+                activateYtDlp()
+                val py = com.chaquo.python.Python.getInstance()
+                val scope = py.getBuiltins().callAttr("dict")
+                py.getBuiltins().callAttr("exec", YT_RUNNER, scope)
+                val qjs = File(applicationInfo.nativeLibraryDir, "libqjs.so")
+                val json = scope.callAttr("get", "resolve").call(input, playlist, if (qjs.canExecute()) qjs.absolutePath else "").toString()
+                val arr = org.json.JSONArray(json)
+                val rows = (0 until arr.length()).map { i ->
+                    val row = arr.getJSONObject(i)
+                    mapOf("id" to row.getString("id"), "title" to row.optString("title"),
+                        "channel" to row.optString("channel"), "seconds" to row.optInt("seconds"))
+                }
+                youtubeBusy = false
+                runOnUiThread { result.success(rows) }
+            } catch (e: Exception) {
+                youtubeBusy = false
+                runOnUiThread { result.error("resolve_failed", e.message ?: "Не удалось получить список YouTube", null) }
+            } catch (e: LinkageError) {
+                youtubeBusy = false
+                runOnUiThread { result.error("runtime_linkage", e.javaClass.simpleName, null) }
+            }
+        }
+    }
+
     private fun startYoutubeDownload(url: String, channel: MethodChannel, result: MethodChannel.Result) {
         if (!validYoutubeUrl(url)) {
             result.error("invalid_url", "Нужна HTTPS-ссылка на одно видео YouTube", null)
@@ -304,6 +343,7 @@ class MainActivity : AudioServiceActivity() {
             return
         }
         youtubeBusy = true
+        youtubeCancelled = false
         youtubeExecutor.execute {
             var taskDir: File? = null
             try {
@@ -342,11 +382,16 @@ class MainActivity : AudioServiceActivity() {
                     else android.util.Log.w("CaveyYoutube", "QuickJS нет в сборке — YouTube может отказать")
                     args += url
                     try {
-                        runYtDlp(args) { percent, line -> progress(percent, line) }
+                        check(!youtubeCancelled) { "Отменено" }
+                        runYtDlp(args) { percent, line ->
+                            check(!youtubeCancelled) { "Отменено" }
+                            progress(percent, line)
+                        }
+                        check(!youtubeCancelled) { "Отменено" }
                         break
                     } catch (error: Exception) {
                         val refused = (error.message ?: "").let { it.contains("403") || it.contains("Forbidden") }
-                        if (!refused || retried) throw error
+                        if (youtubeCancelled || !refused || retried) throw error
                         retried = true
                         progress(0.0, "YouTube отказал — проверяю обновление загрузчика…")
                         val updated = try { refreshYtDlp(0, true) } catch (e: Exception) {
@@ -363,16 +408,21 @@ class MainActivity : AudioServiceActivity() {
                     ?.filter { it.isFile && it.extension.lowercase(Locale.ROOT) == "m4a" && it.length() > 0L }
                     ?.maxByOrNull { it.lastModified() }
                     ?: throw IllegalStateException("Загрузчик не создал M4A файл")
+                youtubeBusy = false
                 runOnUiThread {
                     result.success(mapOf("path" to file.absolutePath, "size" to file.length()))
                 }
             } catch (error: Exception) {
                 taskDir?.deleteRecursively() // недокачанное не оставляем
-                runOnUiThread {
-                    result.error("download_failed", error.message ?: "Не удалось скачать аудио", null)
-                }
-            } finally {
+                val cancelled = youtubeCancelled
                 youtubeBusy = false
+                runOnUiThread {
+                    result.error(if (cancelled) "download_cancelled" else "download_failed", error.message ?: "Не удалось скачать аудио", null)
+                }
+            } catch (error: LinkageError) {
+                taskDir?.deleteRecursively()
+                youtubeBusy = false
+                runOnUiThread { result.error("runtime_linkage", error.javaClass.simpleName, null) }
             }
         }
     }
@@ -388,13 +438,13 @@ class MainActivity : AudioServiceActivity() {
             when (call.method) {
                 "show" -> {
                     @Suppress("UNCHECKED_CAST")
-                    ambient.show(call.argument<String>("key"), call.argument<List<ByteArray>>("images"))
-                    result.success(true)
+                    result.success(ambient.show(call.argument<String>("key"), call.argument<List<ByteArray>>("images")))
                 }
                 "playing" -> {
                     ambient.setPlaying(call.arguments as? Boolean ?: false)
                     result.success(true)
                 }
+                "status" -> result.success(ambient.status())
                 "ping" -> result.success(true)
                 else -> result.notImplemented()
             }
@@ -409,6 +459,20 @@ class MainActivity : AudioServiceActivity() {
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("audio/*")
                             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        try {
+                            startActivityForResult(i, pickCode)
+                        } catch (e: Exception) {
+                            pickResult = null
+                            result.error("pick", e.toString(), null)
+                        }
+                    }
+                    "pickImage" -> {
+                        // Картинка или GIF для аватара и баннера: одна, копия во временной папке
+                        pickResult?.success(emptyList<String>())
+                        pickResult = result
+                        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("image/*")
                         try {
                             startActivityForResult(i, pickCode)
                         } catch (e: Exception) {
@@ -448,7 +512,9 @@ class MainActivity : AudioServiceActivity() {
                             call.argument<String>("title") ?: "",
                             call.argument<String>("artist") ?: "",
                             call.argument<Boolean>("playing") ?: false,
-                            call.argument<String>("cover")
+                            call.argument<String>("cover"),
+                            call.argument<Int>("progress") ?: 0,
+                            call.argument<String>("pos") ?: ""
                         )
                         CaveyWidgetData.refreshAll(applicationContext)
                         result.success(null)
@@ -462,12 +528,83 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         }
+        // Use the same serialized worker as the existing Python runtime.
+        // Never start diagnostics while a download or metadata lookup is running.
+        MethodChannel(messenger, "cavey/runtime_diagnostics").setMethodCallHandler { call, result ->
+            if (call.method != "run" && call.method != "runBackground") {
+                result.notImplemented()
+            } else if (youtubeBusy) {
+                result.error("busy", "Python runtime is busy", null)
+            } else {
+                youtubeBusy = true
+                youtubeExecutor.execute {
+                    try {
+                        val report = CaveyRuntimeDiagnostics.run(applicationContext, call.method == "runBackground")
+                        runOnUiThread { youtubeBusy = false; result.success(report) }
+                    } catch (e: Exception) {
+                        runOnUiThread { youtubeBusy = false; result.error("diagnostics_failed", e.javaClass.simpleName, null) }
+                    } catch (e: LinkageError) {
+                        runOnUiThread { youtubeBusy = false; result.error("runtime_linkage", e.javaClass.simpleName, null) }
+                    }
+                }
+            }
+        }
+        // Local metadata editing uses the same serialized Python worker.
+        MethodChannel(messenger, "cavey/local_audio_tags").setMethodCallHandler { call, result ->
+            if (call.method != "prepare") {
+                result.notImplemented()
+            } else if (youtubeBusy) {
+                result.error("busy", "Python runtime is busy", null)
+            } else {
+                val path = call.argument<String>("path") ?: ""
+                val tags = call.argument<String>("tags") ?: ""
+                val seconds = call.argument<Int>("expectedSeconds") ?: 0
+                val cover = call.argument<ByteArray>("cover")
+                youtubeBusy = true
+                youtubeExecutor.execute {
+                    try {
+                        val value = CaveyLocalAudio.prepare(applicationContext, path, tags, seconds, cover)
+                        runOnUiThread { youtubeBusy = false; result.success(value) }
+                    } catch (e: Exception) {
+                        runOnUiThread { youtubeBusy = false; result.error("local_audio_failed", e.javaClass.simpleName, null) }
+                    } catch (e: LinkageError) {
+                        runOnUiThread { youtubeBusy = false; result.error("runtime_linkage", e.javaClass.simpleName, null) }
+                    }
+                }
+            }
+        }
+        // Deezer download uses the same serialized Python worker.
+        MethodChannel(messenger, "cavey/deezer").setMethodCallHandler { call, result ->
+            if (call.method != "download") {
+                result.notImplemented()
+            } else if (youtubeBusy) {
+                result.error("busy", "Python runtime is busy", null)
+            } else {
+                val arl = call.argument<String>("arl") ?: ""
+                val trackId = call.argument<Number>("trackId")?.toLong() ?: 0L
+                val quality = call.argument<String>("quality") ?: "mp3"
+                val outputDir = call.argument<String>("outputDir") ?: ""
+                youtubeBusy = true
+                youtubeExecutor.execute {
+                    try {
+                        val value = CaveyDeezer.download(applicationContext, arl, trackId, quality, outputDir)
+                        runOnUiThread { youtubeBusy = false; result.success(value) }
+                    } catch (e: Exception) {
+                        runOnUiThread { youtubeBusy = false; result.error("deezer_failed", e.javaClass.simpleName, null) }
+                    } catch (e: LinkageError) {
+                        runOnUiThread { youtubeBusy = false; result.error("runtime_linkage", e.javaClass.simpleName, null) }
+                    }
+                }
+            }
+        }
         val youtubeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cavey/youtube")
         youtubeChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "download" -> startYoutubeDownload(
                     call.argument<String>("url") ?: "", youtubeChannel, result
                 )
+                "resolve" -> resolveYoutube(call.argument<String>("input") ?: "", call.argument<Boolean>("playlist") == true, result)
+                "cancel" -> { youtubeCancelled = true; result.success(null) }
                 else -> result.notImplemented()
             }
         }
@@ -529,6 +666,30 @@ def run(argv, cb):
     opts['progress_hooks'] = [hook]
     with yt_dlp.YoutubeDL(opts) as ydl:
         return ydl.download(urls)
+
+def resolve(value, playlist, qjs):
+    import json, re
+    # Public metadata only; no cookies, downloads or arbitrary extractor URLs.
+    opts = {'quiet': True, 'skip_download': True, 'extract_flat': 'in_playlist',
+            'playlistend': 100 if playlist else 15, 'noplaylist': not playlist, 'socket_timeout': 20}
+    if qjs:
+        opts['js_runtimes'] = {'quickjs': {'path': qjs}}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(value if playlist or value.startswith('https://') else 'ytsearch15:' + value, download=False)
+        out = []
+        seen = set()
+        rows = ((info or {}).get('entries') or []) if playlist or (info or {}).get('_type') in ('playlist', 'multi_video') else ([info] if info and info.get('id') else [])
+        for row in rows:
+            if not row:
+                continue
+            id = str(row.get('id') or '')
+            if id in seen or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', id):
+                continue
+            seen.add(id)
+            out.append({'id': id, 'title': row.get('title') or id,
+                        'channel': row.get('channel') or row.get('uploader') or '',
+                        'seconds': int(row.get('duration') or 0)})
+        return json.dumps(out)
 """
     }
 }

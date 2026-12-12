@@ -294,9 +294,20 @@ class SocialController extends ChangeNotifier {
   /// Что играет на другом моём устройстве (того же аккаунта): по этому статусу телефон предлагает «продолжить здесь»
   NowPlaying? otherDevice;
 
+  /// Не показывать друзьям, что сейчас играет. Статистика прослушиваний считается как раньше
+  bool get hideNow => lib.settings.viewOf('social.hideNow', '0') == '1';
+
+  void setHideNow(bool on) {
+    lib.settings.view['social.hideNow'] = on ? '1' : '0';
+    unawaited(lib.saveSettings());
+    _refreshMe();
+    _markDirty(soon: true);
+    notifyListeners();
+  }
+
   NowPlaying? _myNow() {
     final t = player.current;
-    if (t == null) return null;
+    if (t == null || hideNow) return null;
     return NowPlaying(t.id, t.title, t.displayArtist, player.playing, player.position.value, DateTime.now().toUtc(), deviceId);
   }
 

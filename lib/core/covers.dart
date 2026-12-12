@@ -372,6 +372,22 @@ class CoverService extends ChangeNotifier {
   Future<Uint8List?> forFile(String fileId, {int px = 0, bool fullscreen = false}) =>
       _get('cv_$fileId', px, () => lib.downloadCover(fileId), fullscreen: fullscreen);
 
+  /// Оригинал на диске — GIF или анимированный WebP (читаем только заголовок)
+  static Future<bool> _animatedOnDisk(File f) async {
+    RandomAccessFile? r;
+    try {
+      if (!await f.exists()) return false;
+      r = await f.open();
+      final b = await r.read(32);
+      if (b.length >= 4 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38) return true;
+      return b.length >= 21 && b[0] == 0x52 && b[8] == 0x57 && b[12] == 0x56 && b[15] == 0x58 && (b[20] & 0x02) != 0;
+    } catch (_) {
+      return false;
+    } finally {
+      await r?.close();
+    }
+  }
+
   File _file(String name) => File('${dir.path}${Platform.pathSeparator}${name.replaceAll(RegExp(r'[^A-Za-z0-9_@-]'), '_')}.img');
 
   /// Только что загруженную картинку сразу кладём в кэш: скачивать её обратно не нужно
@@ -426,6 +442,13 @@ class CoverService extends ChangeNotifier {
     try {
       Uint8List? bytes;
       final thumbFile = bucket == 0 ? null : _file(mk);
+      // Уменьшенная копия анимированной обложки — один кадр (такие остались от старых версий): её не берём,
+      // плитка получит саму GIF и будет двигаться
+      if (thumbFile != null && await _animatedOnDisk(_file(key))) {
+        try {
+          if (await thumbFile.exists()) await thumbFile.delete();
+        } catch (_) {}
+      }
       if (thumbFile != null && await thumbFile.exists()) {
         bytes = await thumbFile.readAsBytes();
         if (!looksComplete(bytes)) {

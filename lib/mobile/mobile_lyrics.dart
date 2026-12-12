@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../core/lyrics.dart';
+import '../core/smooth_position.dart';
 import '../core/models.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
@@ -165,13 +167,17 @@ class _LyricsViewState extends State<LyricsView> {
             for (var i = 0; i < ly.lines.length; i++)
               KeyedSubtree(
                 key: keys[i],
-                child: _Line(
+                // Строка перерисовывается сама: караоке-заливка не заставляет перерисовывать весь текст
+                child: RepaintBoundary(
+                  child: _Line(
                   line: ly.lines[i],
                   index: i,
                   synced: ly.synced,
                   current: current,
-                  position: widget.services.player.position,
+                  // Позиция досчитывается по часам между сообщениями движка: слова заливаются плавно, без шагов
+                  position: SmoothPosition.of(widget.services.player),
                   onTap: ly.synced && ly.lines[i].at != null ? () => widget.services.player.seek(ly.lines[i].at!) : null,
+                ),
                 ),
               ),
           ]),
@@ -201,7 +207,7 @@ class _Line extends StatelessWidget {
   final int index;
   final bool synced;
   final ValueNotifier<int> current;
-  final ValueNotifier<Duration> position;
+  final ValueListenable<Duration> position;
   final VoidCallback? onTap;
 
   @override
@@ -209,12 +215,12 @@ class _Line extends StatelessWidget {
     if (line.text.trim().isEmpty) return const SizedBox(height: 18);
     return ValueListenableBuilder<int>(
       valueListenable: current,
-      builder: (_, now, __) {
+      builder: (context, now, __) {
         final active = synced && now == index;
         final past = synced && now > index;
         final dist = synced ? (now - index).abs() : 0;
         final base = lyricsLineStyle.copyWith(
-          color: !synced || active ? Colors.white : Colors.white.withValues(alpha: past ? 0.32 : (dist <= 2 ? 0.45 : 0.3)),
+          color: !synced || active ? Colors.white : Colors.white.withValues(alpha: past ? 0.32 : (dist <= 2 ? 0.45 : (dist <= 4 ? 0.3 : 0.22))),
         );
         final words = line.words;
         Widget text;
@@ -230,12 +236,22 @@ class _Line extends StatelessWidget {
             style: base,
             child: Text(line.text),
           );
-          // Как в макете: чем дальше строка от текущей, тем сильнее она размыта
-          // Дальше пятой строки размытие остаётся максимальным, иначе дальние строки снова становились чёткими
-          if (synced && dist > 0) {
-            final sigma = const [0.0, 1.5, 2.5, 4.0, 6.0, 8.0][dist.clamp(0, 5)];
-            text = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal), child: text);
-          }
+          // Как в макете: соседние строки чуть размыты, чем дальше — тем сильнее. Размытие дорогое
+          // (каждая строка — отдельная картинка, которую перерисовывают при каждой смене строки),
+          // поэтому только у трёх строк по обе стороны от текущей; дальше строки просто бледнее.
+          // Выключенные в Android анимации — без размытия
+          final calm = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+          final sigma = (!synced || calm || dist == 0 || dist > 3) ? 0.0 : const [0.0, 1.2, 2.0, 3.0][dist];
+          // Размытие меняется плавно, вместе с цветом строки, а не скачком при смене строки
+          final plain = text;
+          text = TweenAnimationBuilder<double>(
+            tween: Tween(end: sigma),
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOut,
+            child: plain,
+            builder: (_, v, child) =>
+                v < 0.05 ? child! : ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: v, sigmaY: v, tileMode: TileMode.decal), child: child),
+          );
         }
         return InkWell(
           onTap: onTap,

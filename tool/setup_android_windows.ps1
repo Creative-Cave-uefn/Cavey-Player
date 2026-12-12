@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1+. Local Android runner setup, no Bash or Python.
+﻿# Windows PowerShell 5.1+. Local Android runner setup. Python 3 + pip required for diagnostic wheels.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
@@ -150,12 +150,26 @@ Copy-Item 'tool/android/CaveyWidgets.kt' (Join-Path $src 'CaveyWidgets.kt') -For
 Copy-Item 'tool/android/CaveyAmbient.kt' (Join-Path $src 'CaveyAmbient.kt') -Force
 Copy-Item 'tool/android/CaveyNet.kt' (Join-Path $src 'CaveyNet.kt') -Force
 Copy-Item 'tool/android/CaveyAudio.kt' (Join-Path $src 'CaveyAudio.kt') -Force
+Copy-Item 'tool/android/CaveyRuntimeDiagnostics.kt' (Join-Path $src 'CaveyRuntimeDiagnostics.kt') -Force
+Copy-Item 'tool/android/CaveyLocalAudio.kt' (Join-Path $src 'CaveyLocalAudio.kt') -Force
+Copy-Item 'tool/android/CaveyDeezer.kt' (Join-Path $src 'CaveyDeezer.kt') -Force
+$diagnosticAssets = 'android/app/src/main/assets/cavey_diagnostics'
+New-Item -ItemType Directory -Path $diagnosticAssets -Force | Out-Null
+Copy-Item 'tool/android/runtime_diagnostics.py', 'tool/android/local_audio_tags.py', 'tool/android/deezer_bridge.py', 'test/fixtures/a.mp3', 'test/fixtures/c.flac' -Destination $diagnosticAssets -Force
+$pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+if ($null -eq $pythonCommand) { throw 'Python 3 with pip is required for diagnostic wheel packaging.' }
+& $pythonCommand.Source 'tool/build_diagnostic_python.py' (Join-Path $diagnosticAssets 'dependencies.zip')
+if ($LASTEXITCODE -ne 0) { throw 'Diagnostic wheel packaging failed' }
 # Виджеты, значки уведомления: разметка и картинки
 foreach ($d in @('drawable', 'layout', 'xml')) {
     $dest = "android/app/src/main/res/$d"
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
     Copy-Item "tool/android/res/$d/*.xml" $dest -Force
 }
+# Строки виджетов: не затираем сгенерированные values/styles.xml, копируем только свои
+$dest = 'android/app/src/main/res/values'
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+Copy-Item 'tool/android/res/values/cavey_strings.xml' $dest -Force
 New-Item -ItemType Directory -Path 'android/app/src/main/res/xml' -Force | Out-Null
 Copy-Item 'tool/android/file_paths.xml' 'android/app/src/main/res/xml/file_paths.xml' -Force
 $gradleInit = Join-Path $HOME '.gradle/init.d'

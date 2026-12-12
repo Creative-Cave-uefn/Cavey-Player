@@ -28,6 +28,7 @@ import 'core/player.dart';
 import 'core/store.dart';
 import 'core/covers.dart';
 import 'core/dl/service.dart';
+import 'core/deezer_mobile_download.dart';
 import 'core/lyric_sources.dart';
 import 'core/lyrics.dart';
 import 'core/preview.dart';
@@ -35,6 +36,7 @@ import 'core/social.dart';
 import 'core/wave.dart';
 import 'core/web_info.dart';
 import 'mobile/mobile_ambient.dart';
+import 'mobile/mobile_sleep_timer.dart';
 import 'mobile/mobile_auth.dart';
 import 'mobile/mobile_home.dart';
 import 'mobile/mobile_updater.dart';
@@ -59,6 +61,12 @@ Future<void> _main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   await AppLog.init();
+  // Ошибки интерфейса — в журнал, а в тестовых сборках ещё и на экран
+  FlutterError.onError = (d) {
+    FlutterError.presentError(d);
+    AppLog.error('Интерфейс', d.exception, d.stack);
+    CaveyAndroid.reportUiError(d.exceptionAsString());
+  };
   final ambient = MobileAmbient.init();
 
   try {
@@ -94,11 +102,22 @@ class MobileServices {
   final PreviewPlayer preview;
   final WaveService wave;
   final MobileYoutubeService youtube;
+  final MobileDeezerService deezerDownload;
   final JamController jam;
+  late final MobileSleepTimer sleepTimer = MobileSleepTimer(
+    pause: () async {
+      if (player.current != null) {
+        await player.pause();
+        player.onUserAction?.call();
+      }
+    },
+    canPause: () => !jam.active,
+  );
 
   MobileServices._(this.store, this.settings, this.accounts, this.drive,
       this.library, this.covers, this.cache, this.player, this.updater,
-      this.lyrics, this.social, this.web, this.preview, this.wave, this.youtube, this.jam);
+      this.lyrics, this.social, this.web, this.preview, this.wave, this.youtube,
+      this.deezerDownload, this.jam);
 
   static Future<MobileServices> open() async {
     final store = await AppStore.open();
@@ -212,8 +231,12 @@ class MobileServices {
     final wave = await WaveService.open(store, library, player, social, web, downloads);
     wave.discover = false;
     final youtube = MobileYoutubeService(library);
+    await youtube.load();
+    // Скачивание полного аудио из Deezer по ARL-куке: очередь, нативный HTTP, загрузка в библиотеку
+    final deezerDownload = MobileDeezerService(library, store.sub('downloads'));
+    await deezerDownload.ready;
     return MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
-        lyrics, social, web, preview, wave, youtube, jam);
+        lyrics, social, web, preview, wave, youtube, deezerDownload, jam);
   }
 }

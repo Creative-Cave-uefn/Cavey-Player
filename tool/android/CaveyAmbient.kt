@@ -50,15 +50,31 @@ class CaveyAmbient(context: Context) : FrameLayout(context) {
     }
 
     /** Новая обложка: [images] — основа и три пятна в PNG. null — фирменное свечение */
-    fun show(key: String?, images: List<ByteArray>?) {
-        if (key == currentKey && key != null) return
-        val bitmaps = if (key == null || images == null || images.size < 4) null
-        else images.map { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        currentKey = if (bitmaps == null) null else key
-        surface.setImages(bitmaps, System.nanoTime())
+    fun show(key: String?, images: List<ByteArray>?): Boolean {
+        if (key == currentKey && key != null) return true
+        // Reject incomplete/invalid textures rather than marking their key as
+        // displayed and leaving the previous color on screen.
+        val bitmaps: List<Bitmap>? = if (key == null) null else {
+            if (images == null || images.size != 4) return false
+            val decoded = ArrayList<Bitmap>(4)
+            for (bytes in images) {
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bitmap == null) {
+                    decoded.forEach { it.recycle() }
+                    return false
+                }
+                decoded.add(bitmap)
+            }
+            decoded
+        }
+        currentKey = key
+        surface.setImages(key, bitmaps, System.nanoTime())
         fadeUntil = System.nanoTime() + FADE_NS
         update(force = true)
+        return true
     }
+
+    fun status(): Map<String, Any?> = mapOf("requested" to currentKey, "rendered" to surface.renderedKey())
 
     fun setPlaying(on: Boolean) {
         playing = on
@@ -140,7 +156,8 @@ class CaveyAmbient(context: Context) : FrameLayout(context) {
 }
 
 interface AmbientSurface {
-    fun setImages(bitmaps: List<Bitmap>?, at: Long)
+    fun setImages(key: String?, bitmaps: List<Bitmap>?, at: Long)
+    fun renderedKey(): String?
     fun render(clock: Double)
     fun resume()
     fun pause()
@@ -165,7 +182,8 @@ class GlAmbient(context: Context) : GLSurfaceView(context), AmbientSurface {
         if (w > 0 && h > 0) holder.setFixedSize((w + k - 1) / k, (h + k - 1) / k)
     }
 
-    override fun setImages(bitmaps: List<Bitmap>?, at: Long) = renderer.setNext(bitmaps, at)
+    override fun setImages(key: String?, bitmaps: List<Bitmap>?, at: Long) = renderer.setNext(key, bitmaps, at)
+    override fun renderedKey(): String? = renderer.renderedKey
 
     override fun render(clock: Double) {
         renderer.clock = clock
@@ -180,7 +198,10 @@ class GlAmbient(context: Context) : GLSurfaceView(context), AmbientSurface {
 private class AmbientRenderer : GLSurfaceView.Renderer {
     @Volatile var clock = 0.0
 
-    private class Set(val bitmaps: List<Bitmap>?) {
+    @Volatile var renderedKey: String? = null
+        private set
+
+    private class Set(val key: String?, val bitmaps: List<Bitmap>?) {
         var textures: IntArray? = null
     }
 
@@ -203,8 +224,8 @@ private class AmbientRenderer : GLSurfaceView.Renderer {
     private var h = 1
     private val buf: FloatBuffer = ByteBuffer.allocateDirect(4 * 8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    fun setNext(bitmaps: List<Bitmap>?, at: Long) = synchronized(lock) {
-        pending = Set(bitmaps)
+    fun setNext(key: String?, bitmaps: List<Bitmap>?, at: Long) = synchronized(lock) {
+        pending = Set(key, bitmaps)
         pendingAt = at
     }
 
@@ -230,6 +251,7 @@ private class AmbientRenderer : GLSurfaceView.Renderer {
         cur?.textures = null
         prev?.textures = null
         brandTex = 0
+        renderedKey = null
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -275,6 +297,7 @@ private class AmbientRenderer : GLSurfaceView.Renderer {
 
         // Затемнение: снизу темнее, там плеер и навигация
         gradient(0x40 / 255f, 0x8C / 255f)
+        if (fade >= 1f) renderedKey = cur?.key
     }
 
     /** Те же движения, что были во Flutter: основа вращается, пятна ходят восьмёрками и «дышат» */

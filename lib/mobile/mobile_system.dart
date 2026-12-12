@@ -22,6 +22,16 @@ class PhoneBridge {
     }
   }
 
+  /// Одна картинка или GIF из галереи / файлов; null — ничего не выбрали
+  static Future<String?> pickImage() async {
+    try {
+      final r = await _files.invokeListMethod<String>('pickImage');
+      return (r == null || r.isEmpty) ? null : r.first;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// Временные копии больше не нужны (загрузка закончилась)
   static Future<void> cleanup() async {
     try {
@@ -64,11 +74,12 @@ class PhoneBridge {
   static String _lastWidget = '';
 
   /// Виджеты рабочего стола: название, исполнитель, играет ли и путь к обложке. Одинаковое не шлём
-  static void updateWidgets({required String title, required String artist, required bool playing, String? cover}) {
-    final key = '$title|$artist|$playing|$cover';
+  /// [progress] — доля прослушанного 0…1000 для полоски на плашке, [pos] — где остановились («1:18»)
+  static void updateWidgets({required String title, required String artist, required bool playing, String? cover, int progress = 0, String pos = ''}) {
+    final key = '$title|$artist|$playing|$cover|$progress|$pos';
     if (key == _lastWidget) return;
     _lastWidget = key;
-    _widget.invokeMethod<void>('update', {'title': title, 'artist': artist, 'playing': playing, 'cover': cover}).catchError((Object _) {});
+    _widget.invokeMethod<void>('update', {'title': title, 'artist': artist, 'playing': playing, 'cover': cover, 'progress': progress, 'pos': pos}).catchError((Object _) {});
   }
 }
 
