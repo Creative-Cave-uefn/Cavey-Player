@@ -62,13 +62,37 @@ ID файла, родительская папка, признак «папка�
 | # | Этап | Состояние |
 |---|------|-----------|
 | 1 | Сервер: аккаунты, 3 способа входа, дерево файлов, Range, загрузки, изменения, квота, импорт | развёрнут 2026-12-12 в /opt/cavey (127.0.0.1:8095), аккаунт ilya (owner, Google) |
-| 2 | Клиент: `VpsDriveApi` + шифрование метаданных и содержимого, выбор хранилища | — |
-| 3 | Вход на ПК и телефоне: Google / пароль / QR; ключ в DPAPI (Windows) и Keystore (Android) | — |
-| 4 | Воспроизведение: расшифровывающий прокси для ПК и Android | — |
-| 5 | Загрузки без брокера, Downloader, обложки, замена аудио | — |
-| 6 | Джем/уведомления: шифрование сообщений ntfy | — |
-| 7 | Перенос: выгрузка Диска (экспортёр ветки) → шифрование на ПК → заливка → импорт → сверка | — |
+| 2 | Клиент: `VpsDriveApi` (все методы `DriveApi`), шифрование метаданных/содержимого, тег имени, выбор хранилища (`Settings.backend`, `CAVEY_SERVER`) | готово: `lib/core/cloud/*`, тесты против живого сервера |
+| 3 | Вход на ПК и телефоне: Google (только openid email) / пароль / QR-код привязки; ключ в DPAPI (Windows) и Keystore (Android) | готово: `VpsWelcomeScreen`, `VpsLogin` (сканер QR), «Подключить ещё устройство» в настройках |
+| 4 | Воспроизведение: расшифровывающий прокси `VpsMediaProxy` на 127.0.0.1 (ПК и ExoPlayer), Range-перемотка | готово, тест |
+| 5 | Загрузки без брокера (те же свойства `cave_*`), удаление по правам сервера, перенос владения выключен; кэш/обложки/тексты через `VpsDriveApi` | готово; тест «два устройства» |
+| 6 | Джем: сообщения ntfy зашифрованы ключом, тема от ключа | готово |
+| 7 | Перенос: `export_drive.py` (4 потока) → `cavey-seal seal/verify` на ПК → заливка в `/opt/cavey/data/incoming` → `cavey import` → сверка | выгрузка идёт; ключ создан (`D:\cavey-migration\secret\library.key`) |
 | 8 | Приёмка всех функций на ПК и CMF Phone; Google Диск не трогаем до подтверждения | — |
+
+### Проверка
+
+- `cd server && go test ./...` — сервер, импорт, `cavey-seal`, общие векторы Go↔Dart.
+- `tool/vps_drive_e2e.sh` — `VpsDriveApi`, прокси воспроизведения, шифрование джема против настоящего сервера.
+- `tool/vps_drive_e2e.sh test/vps_library_test.dart` — библиотека Cavey целиком: два человека, два устройства.
+
+### Перенос (шаг 7), команды
+
+```
+python tools/migration/export_drive.py --workers 4 --library <libFileId> --hub <hubId> --credentials owner.json --out D:/cavey-migration/export
+cavey-seal seal   library.key D:/cavey-migration/export D:/cavey-migration/sealed --root-owner <почта владельца>
+cavey-seal verify library.key D:/cavey-migration/export D:/cavey-migration/sealed
+scp -r D:/cavey-migration/sealed cavey-vps:/opt/cavey/data/incoming
+ssh cavey-vps 'cd /opt/cavey/app/deploy && docker compose exec -T cavey cavey import /data/incoming && docker compose exec -T cavey cavey storage-verify'
+```
+
+ID файлов с Диска сохраняются, поэтому `hubId`/`libFileId` в настройках ПК остаются прежними: переключение — `backend = vps`.
+
+### Что ещё не сделано
+
+- Приёмка на устройствах (шаг 8): сборка Windows с `CAVEY_SERVER`, APK для CMF Phone (Android-код ветки взят из main — до выпуска свести с `android/release`).
+- Домен и HTTPS через Caddy хоста (Владислав). До этого — SSH-туннель `ssh -L 8095:127.0.0.1:8095 cavey-vps`.
+- Аккаунты друзей на сервере (`cavey user-create`).
 
 ## Развёртывание (VPS)
 
