@@ -1,0 +1,180 @@
+import 'dart:math' as math;
+
+import 'package:cave_player/ui/fields/engine.dart';
+import 'package:cave_player/ui/fields/oklab.dart';
+import 'package:cave_player/ui/fields/palette.dart';
+import 'package:cave_player/ui/fields/states.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// «Живой свет»: палитра, ДНК, состояния и непрерывность морфинга (без отрисовки)
+void main() {
+  group('палитра', () {
+    test('нет обложки — фирменная палитра Cavey', () {
+      expect(FieldPalette.fromArtwork(null).primary.distance(FieldPalette.brand.primary), lessThan(1e-9));
+    });
+
+    test('чёрно-белая, почти чёрная и почти белая обложки остаются нейтральными', () {
+      for (final name in ['Чёрно-белая', 'Почти чёрная', 'Почти белая']) {
+        final p = FieldPalette.fromArtwork(ArtworkInfo.samples[name]);
+        for (final r in p.roles) {
+          expect(r.chroma, lessThan(0.05), reason: '$name: $r');
+        }
+      }
+    });
+
+    test('основной цвет узнаваемо из обложки', () {
+      final p = FieldPalette.fromArtwork(ArtworkInfo.samples['Оранжевый и бирюза']);
+      expect(hueDelta(p.primary.hue, 55).abs(), lessThan(20));
+      final g = FieldPalette.fromArtwork(ArtworkInfo.samples['Зелёная моно']);
+      expect(hueDelta(g.primary.hue, 140).abs(), lessThan(20));
+    });
+
+    test('тени тёплых оттенков уведены от коричневого', () {
+      for (final name in ['Оранжевый и бирюза', 'Красно-жёлтая']) {
+        final p = FieldPalette.fromArtwork(ArtworkInfo.samples[name]);
+        // Коричневое — оранжево-жёлтый оттенок (около 40–100°) при малой светлоте
+        for (final r in [p.shadow, p.ambient]) {
+          final brownish = r.hue > 40 && r.hue < 100 && r.l < 0.45 && r.chroma > 0.02;
+          expect(brownish, isFalse, reason: '$name: $r');
+        }
+      }
+    });
+
+    test('все роли в охвате sRGB', () {
+      for (final info in ArtworkInfo.samples.values) {
+        for (final r in FieldPalette.fromArtwork(info).roles) {
+          final (lr, lg, lb) = r.toLinearRaw();
+          for (final v in [lr, lg, lb]) {
+            expect(v, inInclusiveRange(-1e-3, 1.001), reason: '$r');
+          }
+        }
+      }
+    });
+
+    test('переход между противоположными палитрами не проходит через серое', () async {
+      final e = FieldsEngine();
+      e.setTrack(albumKey: 'a', trackKey: 'orange', art: ArtworkInfo.samples['Оранжевый и бирюза']);
+      e.debugJump();
+      e.setTrack(albumKey: 'b', trackKey: 'teal', art: ArtworkInfo.samples['Розово-фиолетовая']);
+      var minChroma = double.infinity;
+      for (var i = 0; i < 120; i++) {
+        e.step(1 / 30, speed: 1, playing: false);
+        minChroma = math.min(minChroma, e.paletteNow.primary.chroma);
+      }
+      final a = FieldPalette.fromArtwork(ArtworkInfo.samples['Оранжевый и бирюза']).primary.chroma;
+      final b = FieldPalette.fromArtwork(ArtworkInfo.samples['Розово-фиолетовая']).primary.chroma;
+      expect(minChroma, greaterThan(math.min(a, b) * 0.7));
+    });
+  });
+
+  group('ДНК и состояния', () {
+    test('один и тот же трек — одна и та же ДНК и первое состояние', () {
+      final a = FieldDna.of(albumKey: 'x', trackKey: 'y', art: ArtworkInfo.samples['Кислотная']);
+      final b = FieldDna.of(albumKey: 'x', trackKey: 'y', art: ArtworkInfo.samples['Кислотная']);
+      expect(a.signature, b.signature);
+      expect(makeState(a.signature, a, 0), makeState(b.signature, b, 0));
+    });
+
+    test('шесть состояний заметно отличаются друг от друга', () {
+      final dna = FieldDna.of(albumKey: 'x', trackKey: 'y');
+      final states = {for (final k in FieldKind.values) k: makeState(k, dna, 0)};
+      for (final a in FieldKind.values) {
+        for (final b in FieldKind.values) {
+          if (a.index >= b.index) continue;
+          var d = 0.0;
+          for (var i = 0; i < P.count; i++) {
+            if (P.isAngle(i)) continue;
+            d += (states[a]![i] - states[b]![i]).abs();
+          }
+          expect(d, greaterThan(1.0), reason: '$a ~ $b');
+        }
+      }
+    });
+
+    test('масса переезжает к ближайшей цели, а не меняется местами', () {
+      final dna = FieldDna.of(albumKey: 'x', trackKey: 'y');
+      final cur = makeState(FieldKind.islands, dna, 0);
+      // Та же композиция, но источники перечислены в другом порядке
+      final shuffled = makeState(FieldKind.islands, dna, 0);
+      for (var k = 0; k < 8; k++) {
+        final t = shuffled[P.src(0) + k];
+        shuffled[P.src(0) + k] = shuffled[P.src(1) + k];
+        shuffled[P.src(1) + k] = t;
+      }
+      final aligned = alignTarget(cur, shuffled);
+      for (var i = 0; i < 24; i++) {
+        expect(aligned[i], closeTo(cur[i], 1e-9));
+      }
+    });
+  });
+
+  group('морфинг', () {
+    double maxJump(FieldsEngine e, int steps, {void Function(int)? at}) {
+      var prev = e.frameParams();
+      var worst = 0.0;
+      for (var i = 0; i < steps; i++) {
+        at?.call(i);
+        e.step(1 / 30, speed: 1, playing: true);
+        final now = e.frameParams();
+        for (var k = 0; k < P.count; k++) {
+          // Невидимый источник (вес около нуля) переставляется туда, где появится, — на экране этого не видно
+          if (k < 24 && now[(k ~/ 8) * 8 + P.w] < 0.02 && prev[(k ~/ 8) * 8 + P.w] < 0.02) continue;
+          worst = math.max(worst, (now[k] - prev[k]).abs());
+        }
+        prev = now;
+      }
+      return worst;
+    }
+
+    test('смена трека не даёт скачка, быстрые переключения перенаправляют переход', () {
+      final e = FieldsEngine();
+      e.setTrack(albumKey: 'a', trackKey: '1', art: ArtworkInfo.samples['Кислотная']);
+      e.debugJump();
+      // Три трека подряд с интервалом 0,7 с — посреди незаконченного перехода
+      final worst = maxJump(e, 300, at: (i) {
+        if (i == 30) e.setTrack(albumKey: 'b', trackKey: '2', art: ArtworkInfo.samples['Зелёная моно']);
+        if (i == 51) e.setTrack(albumKey: 'c', trackKey: '3', art: ArtworkInfo.samples['Почти белая']);
+        if (i == 72) e.setTrack(albumKey: 'd', trackKey: '4', art: null);
+      });
+      // За кадр (1/30 с) ни один параметр не прыгает больше чем на 0,05 (центры — доли экрана)
+      expect(worst, lessThan(0.05));
+    });
+
+    test('смена профиля экрана не сбрасывает форму', () {
+      final e = FieldsEngine();
+      e.setTrack(albumKey: 'a', trackKey: '1', art: null);
+      e.debugJump();
+      final worst = maxJump(e, 120, at: (i) {
+        if (i == 10) e.setProfile(FieldProfile.wrapped);
+        if (i == 40) e.setProfile(FieldProfile.library);
+      });
+      expect(worst, lessThan(0.05));
+    });
+
+    test('в статичном режиме движение плавно замирает, звук не действует', () {
+      final e = FieldsEngine()..quality = FieldQuality.still;
+      e.setTrack(albumKey: 'a', trackKey: '1', art: null);
+      e.debugJump();
+      for (var i = 0; i < 180; i++) {
+        e.step(1 / 30, speed: 1, playing: true, bands: (1, 1, 1, 1));
+      }
+      final t0 = e.time;
+      for (var i = 0; i < 30; i++) {
+        e.step(1 / 30, speed: 1, playing: true, bands: (1, 1, 1, 1));
+      }
+      expect(e.time - t0, lessThan(0.02));
+      expect(e.bass, 0);
+    });
+
+    test('звук — только добавка: даже на максимуме он ограничен', () {
+      final e = FieldsEngine()..setProfile(FieldProfile.wrapped);
+      e.setTrack(albumKey: 'a', trackKey: '1', art: null);
+      e.debugJump();
+      for (var i = 0; i < 120; i++) {
+        e.step(1 / 30, speed: 1, playing: true, bands: (5, 5, 5, 5));
+      }
+      expect(e.bass, lessThanOrEqualTo(1));
+      expect(e.level, lessThanOrEqualTo(1));
+    });
+  });
+}

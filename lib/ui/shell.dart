@@ -46,6 +46,8 @@ import 'device_export_ui.dart';
 import 'migration_ui.dart';
 import 'pin_drag.dart';
 import 'queue_panel.dart';
+import 'fields/engine.dart' show FieldsEngine, fieldProfileFor;
+import 'fields/glass.dart';
 import 'secret_settings.dart';
 import 'wrapped_view.dart' show WrappedLauncherPage, WrappedNavGlow, wrappedEnabled, kWrappedYear;
 
@@ -167,7 +169,12 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_keepKeyFocus);
+    _nav.addListener(_fieldsProfile);
+    _fieldsProfile();
   }
+
+  /// Профиль «Живого света» по странице: медиатека спокойнее, «Сейчас играет» и итоги — выразительнее
+  void _fieldsProfile() => FieldsEngine.instance.setProfile(fieldProfileFor(_nav.value.kind));
 
   /// Фокус ушёл «в никуда» (поле ввода исчезло или потеряло фокус, закрылось окно): возвращаем его оболочке,
   /// иначе клавиши до неё не доходят и пробел перестаёт ставить паузу
@@ -367,6 +374,7 @@ class _ShellState extends State<Shell> {
     _keyFocus.dispose();
     if (shellNav.value == _nav) shellNav.value = null;
     _nav.removeListener(_onNavForScroll);
+    _nav.removeListener(_fieldsProfile);
     _scrollTopVisible.dispose();
     _toastTimer?.cancel();
     _hideSide?.cancel();
@@ -814,8 +822,10 @@ class _SidebarHostState extends State<_SidebarHost> with SingleTickerProviderSta
           // Ширину плавно меняет сама панель (её место в окне анимируется), содержимое имеет постоянную ширину
           // и обрезается краем
           Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: C.surface, borderRadius: BorderRadius.circular(24), border: Border.all(color: C.line)),
+            child: EtchedGlass(
+              material: GlassMaterial.sidebar,
+              radius: 24,
+              border: C.line,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(24),
                 child: OverflowBox(

@@ -19,7 +19,7 @@ import '../core/updater.dart';
 import 'sources_view.dart';
 import 'ambient.dart';
 import 'prism.dart';
-import 'topo.dart' show TopoRamp;
+import 'fields/engine.dart' show FieldQuality;
 import 'player_bar.dart' show SeekEdgeSample, seekEdgeWave, seekWaveLength, seekWaveMin, seekWaveMax;
 import 'migration_ui.dart';
 import 'vps_account_view.dart';
@@ -1525,7 +1525,7 @@ class _LookSectionState extends State<_LookSection> {
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         const Text('Рисунок:', style: TextStyle(color: C.muted)),
-        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка'), ('prism', 'Призма'), ('topo', 'Рельеф')])
+        for (final (id, label) in const [('fields', 'Живой свет'), ('aura', 'Цвета обложки'), ('cover', 'Размытая обложка'), ('prism', 'Призма')])
           ChoiceChip(
             label: Text(label),
             selected: AmbientScope.styleOf(app.settings) == id,
@@ -1553,18 +1553,19 @@ class _LookSectionState extends State<_LookSection> {
             ),
         ]),
       ],
-      // Визуализатор «Рельеф»: рельеф дышит под звук трека (бас, середина, верха)
-      if (AmbientScope.styleOf(app.settings) == 'topo') ...[
+      // «Живой свет»: качество. Ниже качество — меньше разрешение промежуточного кадра и реже кадры,
+      // характер света остаётся тем же
+      if (AmbientScope.styleOf(app.settings) == 'fields') ...[
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Text('Цвета:', style: TextStyle(color: C.muted)),
-          for (final (id, label) in TopoRamp.choices)
+          const Text('Качество:', style: TextStyle(color: C.muted)),
+          for (final q in FieldQuality.values)
             ChoiceChip(
-              label: Text(label),
-              selected: TopoRamp.idOf(app.settings) == id,
+              label: Text(q.label),
+              selected: FieldQuality.parse(app.settings.view['ambient.quality']) == q,
               onSelected: (_) {
-                setState(() => app.settings.view['ambient.topo'] = id);
-                AmbientScope.topo.value = id;
+                setState(() => app.settings.view['ambient.quality'] = q.name);
+                AmbientScope.quality.value = q.name;
                 app.lib.saveSettings();
               },
             ),
