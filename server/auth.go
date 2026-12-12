@@ -190,6 +190,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 func (s *server) loginGoogle(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		IDToken string `json:"idToken"`
+		Invite  string `json:"invite"`
 	}
 	if !readJSON(w, r, 16<<10, &b) {
 		return
@@ -209,8 +210,17 @@ func (s *server) loginGoogle(w http.ResponseWriter, r *http.Request) {
 	}
 	u, _, disabled, err := scanUser(s.db.QueryRowContext(r.Context(),
 		"SELECT "+userColumns+" FROM users WHERE email=?", email))
+	if errors.Is(err, sql.ErrNoRows) && b.Invite != "" {
+		// Registration only through an invite link; the email is verified by Google.
+		u, err = s.registerGoogle(r.Context(), b.Invite, email)
+		if errors.Is(err, errInvite) {
+			problem(w, 403, "invalid_invite")
+			return
+		}
+		disabled = false
+	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && disabled) {
-		// No self-registration: the admin creates accounts with known emails.
+		// No self-registration without an invite: the admin creates accounts with known emails.
 		problem(w, 403, "account_not_found")
 		return
 	}

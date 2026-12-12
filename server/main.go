@@ -31,13 +31,15 @@ type config struct {
 	maxFileBytes  int64    // largest single object
 	googleClients []string // accepted Google OAuth client IDs (aud/azp)
 	trustProxy    bool     // honour X-Forwarded-For from the local reverse proxy
+	releasesRepo  string   // GitHub repo with Cavey downloads, shown on invite pages
 }
 
 func loadConfig() (config, error) {
 	c := config{
-		listen:     env("CAVEY_LISTEN", ":8080"),
-		dataDir:    env("CAVEY_DATA", "/data"),
-		trustProxy: env("CAVEY_TRUST_PROXY", "true") == "true",
+		listen:       env("CAVEY_LISTEN", ":8080"),
+		dataDir:      env("CAVEY_DATA", "/data"),
+		trustProxy:   env("CAVEY_TRUST_PROXY", "true") == "true",
+		releasesRepo: env("CAVEY_RELEASES_REPO", "Creative-Cave-uefn/cave-player-releases"),
 	}
 	var err error
 	if c.storageLimit, err = strconv.ParseInt(env("CAVEY_STORAGE_LIMIT_BYTES", "0"), 10, 64); err != nil || c.storageLimit < 0 {
@@ -95,6 +97,12 @@ func run(args []string) error {
 		return s.cliDisableUser(ctx, args)
 	case "user-list":
 		return s.cliListUsers(ctx, os.Stdout)
+	case "invite-create":
+		return s.cliCreateInvite(ctx, args, os.Stdout)
+	case "invite-list":
+		return s.cliListInvites(ctx, os.Stdout)
+	case "invite-revoke":
+		return s.cliRevokeInvite(ctx, args)
 	case "import":
 		return s.cliImport(ctx, args)
 	case "storage-verify":
@@ -102,7 +110,7 @@ func run(args []string) error {
 	case "backup-db":
 		return s.cliBackupDB(ctx, args)
 	default:
-		return fmt.Errorf("unknown command %q (serve, user-create, user-password, user-disable, user-list, import, storage-verify, backup-db)", cmd)
+		return fmt.Errorf("unknown command %q (serve, user-create, user-password, user-disable, user-list, invite-create, invite-list, invite-revoke, import, storage-verify, backup-db)", cmd)
 	}
 }
 
@@ -126,6 +134,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("POST /v1/auth/google", s.loginGoogle)
 	mux.HandleFunc("POST /v1/auth/pair", s.loginPairing)
+	mux.HandleFunc("POST /v1/auth/register", s.register)
+	mux.HandleFunc("POST /v1/invites", s.auth(s.createInvite))
+	mux.HandleFunc("GET /v1/invites", s.auth(s.getInvites))
+	mux.HandleFunc("DELETE /v1/invites/{id}", s.auth(s.revokeInvite))
+	mux.HandleFunc("GET /i/{token}", s.showInvite)
 	mux.HandleFunc("POST /v1/auth/refresh", s.refresh)
 	mux.HandleFunc("POST /v1/auth/logout", s.logout)
 	mux.HandleFunc("POST /v1/pairings", s.auth(s.createPairing))

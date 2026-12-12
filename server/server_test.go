@@ -297,6 +297,95 @@ func TestGoogleLogin(t *testing.T) {
 	}
 }
 
+func TestInvites(t *testing.T) {
+	g := newFakeGoogle(t)
+	h := newHarness(t, func(c *config) { c.googleClients = []string{"cavey-desktop"} })
+	h.s.google.certURL = g.srv.URL
+	h.user("ilya", "ilya@example.com", "owner", "correct horse battery")
+	h.user("old", "old.friend@example.com", "member", "") // migrated member: account made beforehand
+	h.user("member1", "m1@example.com", "member", "member password!")
+	owner := h.login("ilya", "correct horse battery").Access
+	member := h.login("member1", "member password!").Access
+	now := time.Now().Unix()
+	google := func(email, invite string) resp {
+		tok := g.token(t, map[string]any{"iss": "https://accounts.google.com", "aud": "cavey-desktop", "azp": "cavey-desktop",
+			"exp": now + 3600, "iat": now, "email": email, "email_verified": true})
+		return h.do("POST", "/v1/auth/google", "", map[string]string{"idToken": tok, "invite": invite})
+	}
+
+	if r := h.do("POST", "/v1/invites", member, inviteSpec{}); r.status != 403 {
+		t.Fatalf("member created an invite: %d", r.status)
+	}
+	var inv invite
+	r := h.do("POST", "/v1/invites", owner, inviteSpec{Uses: 2})
+	r.json(t, &inv)
+	if r.status != 201 || len(inv.Token) != 64 || inv.Role != "member" || inv.UsesLeft != 2 {
+		t.Fatalf("create invite: %d %s", r.status, r.body)
+	}
+	// Without an invite a stranger cannot register; with a bad one neither
+	if r := google("new@example.com", ""); r.status != 403 {
+		t.Fatalf("self-registration without invite: %d", r.status)
+	}
+	if r := google("new@example.com", strings.Repeat("ab", 32)); r.status != 403 {
+		t.Fatalf("bogus invite: %d", r.status)
+	}
+	// Existing member signs in through the link without using it up
+	var tk tokens
+	r = google("Old.Friend@example.com", inv.Token)
+	r.json(t, &tk)
+	if r.status != 200 || tk.User.Username != "old" {
+		t.Fatalf("existing member via invite: %d %s", r.status, r.body)
+	}
+	// New Google account becomes a member
+	r = google("Infiresu.1@gmail.com", inv.Token)
+	r.json(t, &tk)
+	if r.status != 200 || tk.User.Username != "infiresu.1" || tk.User.Role != "member" || tk.User.Email != "infiresu.1@gmail.com" {
+		t.Fatalf("register via google: %d %s", r.status, r.body)
+	}
+	if r := google("infiresu.1@gmail.com", ""); r.status != 200 {
+		t.Fatalf("registered user signs in again without invite: %d", r.status)
+	}
+	// Login+password registration; username collisions are refused
+	if r := h.do("POST", "/v1/auth/register", "", map[string]string{"invite": inv.Token, "username": "old", "password": "long enough password"}); r.status != 409 {
+		t.Fatalf("taken username: %d", r.status)
+	}
+	if r := h.do("POST", "/v1/auth/register", "", map[string]string{"invite": inv.Token, "username": "partizan", "password": "short"}); r.status != 400 {
+		t.Fatalf("weak password: %d", r.status)
+	}
+	if r := h.do("POST", "/v1/auth/register", "", map[string]string{"invite": inv.Token, "username": "partizan", "password": "long enough password", "name": "Just PartizaN"}); r.status != 200 {
+		t.Fatalf("register with password: %d %s", r.status, r.body)
+	}
+	if h.login("partizan", "long enough password").Access == "" {
+		t.Fatal("registered password account cannot log in")
+	}
+	// Two uses spent: the link is used up
+	if r := google("third@example.com", inv.Token); r.status != 403 {
+		t.Fatalf("used-up invite: %d", r.status)
+	}
+	// Email-bound invite works only for that email; revoke removes a link
+	var bound invite
+	h.do("POST", "/v1/invites", owner, inviteSpec{Email: "Only@Example.com"}).json(t, &bound)
+	if r := google("someone@example.com", bound.Token); r.status != 403 {
+		t.Fatalf("bound invite used by another email: %d", r.status)
+	}
+	var list struct{ Invites []invite }
+	h.do("GET", "/v1/invites", owner, nil).json(t, &list)
+	if len(list.Invites) != 1 || list.Invites[0].Token != "" || list.Invites[0].Email != "only@example.com" {
+		t.Fatalf("list invites: %+v", list)
+	}
+	if r := h.do("DELETE", "/v1/invites/"+bound.ID, owner, nil); r.status != 204 {
+		t.Fatalf("revoke: %d", r.status)
+	}
+	if r := google("only@example.com", bound.Token); r.status != 403 {
+		t.Fatalf("revoked invite still works: %d", r.status)
+	}
+	// The page never needs the key and does not echo the token back
+	page := h.do("GET", "/i/"+inv.Token, "", nil)
+	if page.status != 200 || !strings.Contains(string(page.body), "Cavey") || strings.Contains(string(page.body), inv.Token) {
+		t.Fatalf("invite page: %d", page.status)
+	}
+}
+
 // ---- files ----
 
 func TestFileTreeContentRangeAndChanges(t *testing.T) {

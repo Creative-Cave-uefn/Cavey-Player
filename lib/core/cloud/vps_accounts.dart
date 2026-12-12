@@ -64,6 +64,47 @@ class VpsPairing {
   }
 }
 
+/// Ссылка-приглашение: https://<сервер>/i/<код>#k=<ключ библиотеки>.
+/// Часть после «#» браузер на сервер не отправляет, поэтому ключ серверу не виден.
+class VpsInvite {
+  final String server;
+  final String token;
+  final String key;
+  const VpsInvite(this.server, this.token, this.key);
+
+  String get link => '$server/i/$token#k=$key';
+
+  static VpsInvite? parse(String text) {
+    var t = text.trim();
+    try {
+      // caveyplayer://invite?u=<ссылка> — так страница приглашения открывает приложение
+      if (t.startsWith('caveyplayer://invite')) t = Uri.parse(t).queryParameters['u'] ?? '';
+      final u = Uri.parse(t);
+      final segs = u.pathSegments;
+      final key = u.fragment.startsWith('k=') ? u.fragment.substring(2).toLowerCase() : '';
+      if (segs.length < 2 || segs[segs.length - 2] != 'i') return null;
+      final token = segs.last.toLowerCase();
+      final hex = RegExp(r'^[0-9a-f]{64}$');
+      if (!hex.hasMatch(token) || !hex.hasMatch(key)) return null;
+      final base = u.replace(pathSegments: segs.sublist(0, segs.length - 2), fragment: '', query: '').toString();
+      final server = base.replaceAll(RegExp(r'[#?]+$'), '').replaceAll(RegExp(r'/+$'), '');
+      VpsSession.normalizeServer(server);
+      return VpsInvite(server, token, key);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Действующее приглашение (для списка у администратора; сам код сервер больше не показывает)
+class VpsInviteInfo {
+  final String id;
+  final int usesLeft;
+  final DateTime expires;
+  final String email;
+  VpsInviteInfo(this.id, this.usesLeft, this.expires, this.email);
+}
+
 class VpsAccountManager extends AccountManager {
   static const _secretName = 'vps-account';
   final SecretStore secrets;
@@ -144,6 +185,45 @@ class VpsAccountManager extends AccountManager {
     if (id.isEmpty) throw AuthException('Google не вернул подтверждение входа');
     await signInGoogle(server, id, keyHex);
   }
+
+  /// Вход по ссылке-приглашению через Google: существующий аккаунт просто входит, новый создаётся
+  Future<void> signInGoogleInvite(VpsInvite inv) async {
+    final platform = googleIdToken;
+    final String id;
+    if (platform != null) {
+      id = await platform();
+    } else {
+      final tok = await browserGrant(scopeList: const ['openid', 'email'], offline: false);
+      id = '${tok['id_token'] ?? ''}';
+      if (id.isEmpty) throw AuthException('Google не вернул подтверждение входа');
+    }
+    await _finish(await VpsSession.loginGoogle(inv.server, id, invite: inv.token), inv.key);
+  }
+
+  /// Регистрация логином и паролем по приглашению
+  Future<void> registerInvite(VpsInvite inv, String username, String password, String name) async =>
+      _finish(await VpsSession.register(inv.server, inv.token, username, password, name), inv.key);
+
+  /// Новая ссылка-приглашение (только администратор): по умолчанию 20 входов, 14 дней
+  Future<VpsInvite> createInvite({int uses = 20, int days = 14, String? email}) async {
+    final s = session, v = vault;
+    if (s == null || v == null) throw AuthException('Сначала войдите на этом устройстве');
+    final j = await s.sendJson('POST', '/v1/invites', {'uses': uses, 'days': days, if (email != null) 'email': email});
+    return VpsInvite(s.base.toString().replaceAll(RegExp(r'/+$'), ''), '${j['token']}', v.rootHex);
+  }
+
+  Future<List<VpsInviteInfo>> listInvites() async {
+    final s = session;
+    if (s == null) return const [];
+    final j = await s.getJson('/v1/invites');
+    return [
+      for (final i in (j['invites'] as List? ?? const []))
+        VpsInviteInfo('${(i as Map)['id']}', (i['usesLeft'] as num).toInt(),
+            DateTime.fromMillisecondsSinceEpoch((i['expires'] as num).toInt() * 1000), '${i['email'] ?? ''}')
+    ];
+  }
+
+  Future<void> revokeInvite(String id) async => session?.send('DELETE', '/v1/invites/$id');
 
   /// Привязка по QR с уже вошедшего устройства: и вход, и ключ сразу
   Future<void> signInPairing(VpsPairing p) async => _finish(await VpsSession.loginPairing(p.server, p.code), p.key);

@@ -89,4 +89,47 @@ void main() {
     await a.lib.reload();
     expect(a.lib.data.likes[t.id], containsAll(['e2e@example.com', 'friend@example.com']));
   }, skip: skip);
+
+  test('invite links parse; the key is only in the fragment', () {
+    const t = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const k = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    final inv = VpsInvite.parse('https://cavey.example.org/i/$t#k=$k')!;
+    expect(inv.server, 'https://cavey.example.org');
+    expect(inv.token, t);
+    expect(inv.key, k);
+    expect(VpsInvite.parse(inv.link)!.key, k);
+    expect(VpsInvite.parse('caveyplayer://invite?u=${Uri.encodeComponent(inv.link)}')!.token, t);
+    expect(VpsInvite.parse('https://cavey.example.org/i/$t'), isNull); // без ключа ссылка бесполезна
+    expect(VpsInvite.parse('http://evil.example.org/i/$t#k=$k'), isNull); // только https
+    expect(VpsInvite.parse('https://cavey.example.org/x/$t#k=$k'), isNull);
+  });
+
+  test('a new person registers through an invite link and joins the library', () async {
+    final a = await _Device.open();
+    final c = await _Device.open();
+    addTearDown(() async {
+      a.lib.dispose();
+      c.lib.dispose();
+      await a.dir.delete(recursive: true);
+      await c.dir.delete(recursive: true);
+    });
+    await a.accounts.signInPassword(server!, 'e2e', password!, key);
+    await a.lib.start();
+    if (!await a.lib.autoJoin()) await a.lib.createHub(a.lib.me!);
+    final inv = await a.accounts.createInvite(uses: 1);
+    expect(inv.key, key);
+    expect((await a.accounts.listInvites()).any((i) => i.usesLeft == 1), isTrue);
+
+    await c.accounts.registerInvite(inv, 'newbie', 'newbie long password', 'Новенький');
+    expect(c.accounts.session!.user.username, 'newbie');
+    expect(c.accounts.session!.user.role, 'member');
+    await c.lib.start();
+    expect(await c.lib.autoJoin(), isTrue);
+    expect(c.lib.settings.hubId, a.lib.settings.hubId);
+
+    // одноразовая ссылка больше не работает
+    final d = await _Device.open();
+    addTearDown(() => d.dir.delete(recursive: true));
+    await expectLater(d.accounts.registerInvite(inv, 'second', 'second long password', ''), throwsA(anything));
+  }, skip: skip);
 }

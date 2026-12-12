@@ -100,7 +100,15 @@ class VpsSession {
       case 'rate_limited':
         return 'Слишком много попыток. Подождите минуту';
       case 'account_not_found':
-        return 'На сервере нет аккаунта с этой почтой Google. Попросите владельца библиотеки создать его';
+        return 'На сервере нет аккаунта с этой почтой Google. Войдите по ссылке-приглашению';
+      case 'invalid_invite':
+        return 'Приглашение устарело, отозвано или уже использовано. Попросите новую ссылку';
+      case 'username_taken':
+        return 'Такой логин уже занят';
+      case 'invalid_username':
+        return 'Логин: 3–48 символов, латиница, цифры, точка, дефис, подчёркивание';
+      case 'weak_password':
+        return 'Пароль должен быть не короче 12 символов';
       case 'invalid_google_token':
         return 'Google не подтвердил вход. Попробуйте ещё раз';
       case 'google_disabled':
@@ -124,8 +132,12 @@ class VpsSession {
       _login(server, '/v1/auth/login', {'identifier': identifier, 'password': password});
 
   /// [idToken] — ID-токен Google (scope openid email). Доступа к Диску сервер не получает
-  static Future<VpsSession> loginGoogle(String server, String idToken) =>
-      _login(server, '/v1/auth/google', {'idToken': idToken});
+  static Future<VpsSession> loginGoogle(String server, String idToken, {String? invite}) =>
+      _login(server, '/v1/auth/google', {'idToken': idToken, if (invite != null) 'invite': invite});
+
+  /// Регистрация логином и паролем по приглашению (для тех, у кого нет Google)
+  static Future<VpsSession> register(String server, String invite, String username, String password, String name) =>
+      _login(server, '/v1/auth/register', {'invite': invite, 'username': username, 'password': password, 'name': name});
 
   static Future<VpsSession> loginPairing(String server, String code) =>
       _login(server, '/v1/auth/pair', {'code': code});

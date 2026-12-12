@@ -120,7 +120,7 @@ func openServer(cfg config) (*server, error) {
 	// One connection serialises writers; request handlers never hold a
 	// transaction across network or large disk I/O.
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(schema); err != nil {
+	if _, err = db.Exec(schema + invitesSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
@@ -153,6 +153,7 @@ func (s *server) cleanup(now time.Time) {
 	t := now.Unix()
 	_, _ = s.db.ExecContext(ctx, "DELETE FROM sessions WHERE refresh_until<=?", t)
 	_, _ = s.db.ExecContext(ctx, "DELETE FROM pairings WHERE expires<=?", t)
+	_, _ = s.db.ExecContext(ctx, "DELETE FROM invites WHERE expires<=? OR uses_left<=0", t)
 	// Abandoned uploads expire after a week; their reservation is released.
 	rows, err := s.db.QueryContext(ctx, "SELECT id FROM uploads WHERE created<=?", now.Add(-7*24*time.Hour).UnixMilli())
 	if err != nil {

@@ -25,6 +25,9 @@ class _VpsLoginState extends State<VpsLogin> {
   final _password = TextEditingController();
   final _key = TextEditingController();
   final _code = TextEditingController();
+  final _invite = TextEditingController();
+  final _name = TextEditingController();
+  bool _noGoogle = false;
 
   VpsAccountManager get _accounts => widget.services.accounts as VpsAccountManager;
 
@@ -36,7 +39,7 @@ class _VpsLoginState extends State<VpsLogin> {
 
   @override
   void dispose() {
-    for (final c in [_server, _login, _password, _key, _code]) {
+    for (final c in [_server, _login, _password, _key, _code, _invite, _name]) {
       c.dispose();
     }
     super.dispose();
@@ -67,8 +70,25 @@ class _VpsLoginState extends State<VpsLogin> {
 
   Future<void> _scan() async {
     final text = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const _Scanner()));
-    if (text != null) await _pair(text);
+    if (text == null) return;
+    if (VpsInvite.parse(text) != null) {
+      setState(() => _invite.text = text);
+      return _join();
+    }
+    await _pair(text);
   }
+
+  /// Вход по ссылке-приглашению: Google или новый логин с паролем
+  Future<void> _join() => _run(() async {
+        final inv = VpsInvite.parse(_invite.text);
+        if (inv == null) throw const FormatException('Это не ссылка-приглашение Cavey. Скопируйте её целиком');
+        widget.services.settings.vpsServer = inv.server;
+        if (_noGoogle) {
+          await _accounts.registerInvite(inv, _login.text.trim(), _password.text, _name.text.trim());
+        } else {
+          await _accounts.signInGoogleInvite(inv);
+        }
+      });
 
   String _keyHex() {
     final raw = _key.text.trim();
@@ -113,13 +133,29 @@ class _VpsLoginState extends State<VpsLogin> {
                 const Text('Музыка на вашем сервере, зашифрована ключом библиотеки',
                     textAlign: TextAlign.center, style: TextStyle(color: C.muted)),
                 const SizedBox(height: 28),
+                _field(_invite, 'Ссылка-приглашение', secret: true),
+                if (_noGoogle) ...[
+                  _field(_login, 'Придумайте логин'),
+                  _field(_name, 'Имя в Cavey'),
+                  _field(_password, 'Пароль (от 12 символов)', secret: true),
+                ],
                 FilledButton.icon(
+                  onPressed: _busy ? null : _join,
+                  icon: const Icon(Icons.account_circle_outlined),
+                  label: Text(_busy ? 'Подключаем…' : (_noGoogle ? 'Создать аккаунт' : 'Войти через Google')),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : () => setState(() => _noGoogle = !_noGoogle),
+                  child: Text(_noGoogle ? 'Войти через Google' : 'У меня нет Google — логин и пароль'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
                   onPressed: _busy ? null : _scan,
                   icon: const Icon(Icons.qr_code_scanner_rounded),
-                  label: Text(_busy ? 'Подключаем…' : 'Сканировать QR с компьютера'),
+                  label: const Text('Сканировать QR'),
                 ),
                 const SizedBox(height: 6),
-                const Text('На компьютере: Настройки → Аккаунт → «Подключить ещё устройство»',
+                const Text('QR приглашения или с компьютера, где вы уже вошли (Настройки → Аккаунт → «Подключить ещё устройство»)',
                     textAlign: TextAlign.center, style: TextStyle(color: C.faint, fontSize: 12)),
                 const SizedBox(height: 14),
                 if (!_manual)
@@ -177,7 +213,7 @@ class _ScannerState extends State<_Scanner> {
             if (_done) return;
             for (final b in capture.barcodes) {
               final v = b.rawValue;
-              if (v != null && VpsPairing.decode(v) != null) {
+              if (v != null && (VpsPairing.decode(v) != null || VpsInvite.parse(v) != null)) {
                 _done = true;
                 Navigator.of(context).pop(v);
                 return;
