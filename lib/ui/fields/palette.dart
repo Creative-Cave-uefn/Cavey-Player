@@ -11,6 +11,8 @@ class ArtworkInfo {
   /// Значимые цветовые кластеры в OKLab, по убыванию веса (площадь × заметность)
   final List<Lab> clusters;
   final List<double> weights;
+  /// Perceptually prominent, observed chromatic swatches, in score order.
+  final List<Lab> accents;
 
   /// Средняя насыщенность (OKLab chroma), средняя и разброс светлоты
   final double chroma, lightness, contrast;
@@ -24,6 +26,7 @@ class ArtworkInfo {
   const ArtworkInfo({
     required this.clusters,
     required this.weights,
+    this.accents = const [],
     required this.chroma,
     required this.lightness,
     required this.contrast,
@@ -112,6 +115,72 @@ class ArtworkInfo {
     'Кислотная': synthetic([(Lab.lch(0.85, 0.2, 125), 0.4), (Lab.lch(0.6, 0.25, 330), 0.35), (Lab.lch(0.55, 0.15, 250), 0.25)]),
   };
 
+  /// Lightweight prominence heuristic: support, chroma and local/global contrast.
+  /// Inspired by Lin & Hanrahan (2013) and Jahanian et al. (2015);
+  /// not a reproduction of their learned models or saliency algorithms.
+  static List<Lab> _accentFamilies(List<Lab> grid, int n) {
+    const bins = 36;
+    final scores = List<double>.filled(bins, 0);
+    final weighted = List<double>.filled(grid.length, 0);
+    final hues = [for (final c in grid) c.hue];
+    var ml = 0.0, ma = 0.0, mb = 0.0;
+    for (final c in grid) { ml += c.l; ma += c.a; mb += c.b; }
+    final mean = Lab(ml / grid.length, ma / grid.length, mb / grid.length);
+    for (var i = 0; i < grid.length; i++) {
+      final c = grid[i];
+      if (c.chroma < .045 || c.l < .13 || c.l > .98) continue;
+      final x = i % n, y = i ~/ n;
+      var contrast = 0.0, agreement = 0.0;
+      var count = 0;
+      for (final (dx, dy) in const [(2,0),(-2,0),(0,2),(0,-2)]) {
+        final xx = x + dx, yy = y + dy;
+        if (xx < 0 || xx >= n || yy < 0 || yy >= n) continue;
+        final j = yy * n + xx;
+        contrast += c.distance(grid[j]);
+        if (grid[j].chroma > .035 && hueDelta(hues[i], hues[j]).abs() < 25) agreement++;
+        count++;
+      }
+      final local = count == 0 ? 0.0 : contrast / count;
+      final coherence = count == 0 ? 1.0 : .55 + .45 * agreement / count;
+      final w = c.chroma * (.55 + .45 * c.l) * coherence
+          * (1 + 1.8 * local.clamp(0.0, .5) + .8 * c.distance(mean).clamp(0.0, .5));
+      weighted[i] = w;
+      final bin = (hues[i] / 10).floor() % bins;
+      scores[bin] += w;
+    }
+    final order = List<int>.generate(bins, (i) => i)
+      ..sort((a,b) => scores[b].compareTo(scores[a]));
+    final total = scores.fold<double>(0, (a,b) => a+b);
+    if (total <= 0) return const [];
+    final out = <Lab>[];
+    for (final bin in order) {
+      if (scores[bin] <= 0) break;
+      double w = 0, l = 0, a = 0, b = 0;
+      var area = 0;
+      final h = bin * 10 + 5.0;
+      for (var i = 0; i < grid.length; i++) {
+        final v = weighted[i];
+        if (v == 0 || hueDelta(h, hues[i]).abs() > 15) continue;
+        final c = grid[i];
+        area++; w += v; l += c.l * v; a += c.a * v; b += c.b * v;
+      }
+      if (area < math.max(3, grid.length * .008) || w < total * .025) continue;
+      final centroid = Lab(l / w, a / w, b / w);
+      if (out.any((c) => hueDelta(c.hue, centroid.hue).abs() < 33)) continue;
+      // Use a representative observed swatch, not a new average hue.
+      Lab? representative;
+      var distance = double.infinity;
+      for (var i = 0; i < grid.length; i++) {
+        if (weighted[i] == 0 || hueDelta(h, hues[i]).abs() > 15) continue;
+        final d = grid[i].distance(centroid);
+        if (d < distance) { representative = grid[i]; distance = d; }
+      }
+      if (representative != null) out.add(representative);
+      if (out.length == 4) break;
+    }
+    return out;
+  }
+
   static ArtworkInfo fromGrid(List<Lab> grid, int n) {
     // Общие характеристики
     var sumL = 0.0, sumL2 = 0.0, sumC = 0.0, det = 0.0, bx = 0.0, by = 0.0, bw = 0.0, asym = 0.0;
@@ -186,6 +255,7 @@ class ArtworkInfo {
       weights.add(weight[j] / total);
     }
     return ArtworkInfo(
+      accents: _accentFamilies(grid, n),
       clusters: clusters,
       weights: weights,
       chroma: sumC / count,
@@ -222,7 +292,7 @@ class FieldPalette {
     final cl = info.clusters;
 
     // Чёрно-белая или почти бесцветная обложка: нейтральная эстетика, лёгкий оттенок самой обложки
-    if (info.chroma < 0.028) {
+    if (info.chroma < 0.028 && info.accents.isEmpty) {
       final tint = cl.reduce((x, y) => x.chroma > y.chroma ? x : y);
       final h = tint.chroma > 0.012 ? tint.hue : 260.0;
       // Почти белая обложка — светлее материя, почти чёрная — свет тише, но не пропадает
@@ -233,36 +303,31 @@ class FieldPalette {
       return _build(p, s, acc, 0.35, neutral: true);
     }
 
-    // Основной: самый весомый насыщенный кластер
-    Lab primary = cl.first;
-    for (final c in cl) {
-      if (c.chroma > 0.045) {
-        primary = c;
-        break;
-      }
+    final candidates = info.accents.isNotEmpty ? info.accents : cl;
+    Lab primary = candidates.first;
+    for (final c in candidates) {
+      if (c.chroma > .045) { primary = c; break; }
     }
-    // Второй: заметно другой оттенок; если обложка однотонная — соседний оттенок того же цвета
     Lab? second;
-    for (final c in cl) {
-      if (identical(c, primary) || c.chroma < 0.035) continue;
-      if (hueDelta(primary.hue, c.hue).abs() > 28) {
-        second = c;
-        break;
-      }
+    double best = -1;
+    for (var i = 0; i < candidates.length; i++) {
+      final c = candidates[i];
+      final separation = hueDelta(primary.hue, c.hue).abs();
+      if (c.chroma < .035 || separation < 34) continue;
+      final rank = 1.0 / (1.0 + .18 * i);
+      final score = rank * c.chroma * (.55 + .45 * math.min(1.0, separation / 100));
+      if (score > best) { best = score; second = c; }
     }
-    final mono = second == null;
-    second ??= primary.withLch(h: primary.hue + (primary.hue > 180 ? -32 : 32), c: primary.chroma * 0.9);
-
-    // Акцент: из обложки, если там есть третий яркий цвет, иначе — процедурно, рядом по кругу
+    // Monochrome covers stay monochrome. No invented purple/complementary accent.
+    second ??= primary.withLch(l: (primary.l + .07).clamp(0.0, 1.0), c: primary.chroma * .82);
     Lab? acc;
-    for (final c in cl) {
-      if (identical(c, primary) || identical(c, second) || c.chroma < 0.06) continue;
-      if (hueDelta(primary.hue, c.hue).abs() > 40 && hueDelta(second.hue, c.hue).abs() > 30) {
-        acc = c;
-        break;
+    for (final c in candidates) {
+      if (c.chroma < .06) continue;
+      if (hueDelta(primary.hue, c.hue).abs() > 40 && hueDelta(second.hue, c.hue).abs() > 36) {
+        acc = c; break;
       }
     }
-    acc ??= primary.withLch(h: primary.hue + (mono ? 55 : 120), c: math.max(primary.chroma, 0.1));
+    acc ??= second.withLch(l: math.max(.68, second.l));
     final sat = (info.chroma / 0.09).clamp(0.6, 1.25);
     return _build(primary, second, acc, sat);
   }

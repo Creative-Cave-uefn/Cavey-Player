@@ -22,6 +22,32 @@ void main() {
       }
     });
 
+    test('prominent blue and pink remain independent despite dark majority', () {
+      const n = 32;
+      final dark = Lab.lch(.15, .005, 260);
+      final pink = Lab.lch(.65, .19, 350).inGamut();
+      final blue = Lab.lch(.57, .19, 255).inGamut();
+      final grid = List<Lab>.filled(n*n, dark);
+      for (var y = 5; y < 24; y++) {
+        for (var x = 4; x < 15; x++) { grid[y*n+x] = pink; }
+      }
+      for (var y = 10; y < 16; y++) {
+        for (var x = 22; x < 27; x++) { grid[y*n+x] = blue; }
+      }
+      final info = ArtworkInfo.fromGrid(grid, n);
+      final p = FieldPalette.fromArtwork(info);
+      expect(info.accents.length, greaterThanOrEqualTo(2));
+      for (final expected in [pink, blue]) {
+        expect([p.primary, p.secondary].any((c) => hueDelta(c.hue, expected.hue).abs() < 12), isTrue);
+      }
+    });
+
+    test('monochrome covers do not invent complementary chromatic accents', () {
+      final p = FieldPalette.fromArtwork(ArtworkInfo.samples['Зелёная моно']);
+      expect(hueDelta(p.primary.hue, p.secondary.hue).abs(), lessThan(12));
+      expect(hueDelta(p.primary.hue, p.accent.hue).abs(), lessThan(12));
+    });
+
     test('основной цвет узнаваемо из обложки', () {
       final p = FieldPalette.fromArtwork(ArtworkInfo.samples['Оранжевый и бирюза']);
       expect(hueDelta(p.primary.hue, 55).abs(), lessThan(20));

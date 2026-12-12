@@ -185,24 +185,22 @@ void main() {
 
   // Цвет в OKLab. Оттенок массы (основной или второй) с лёгким дрейфом по полю; соседние вложенные
   // области чередуют цвета палитры — цвет появляется, уходит и возвращается внутри одной формы
-  float own = smoothstep(0.15, 0.85, mixv);
-  vec3 hueA = mix(uPrimary, uSecondary, own);
-  vec3 hueB = mix(uSecondary, uPrimary, own);
-  float ang = (n3 - 0.5) * 0.6;
-  hueA.yz = vec2(cos(ang) * hueA.y - sin(ang) * hueA.z, sin(ang) * hueA.y + cos(ang) * hueA.z);
-  float alt = chromaticField * imask;
-  vec3 hue = mix(hueA, hueB, alt * 0.7);
-  // Светлота растёт к ядру; в тени цвет уходит в хроматическую «тень» палитры, не в серое
-  vec3 deep = vec3(uShadow.x, mix(uShadow.yz, hue.yz, 0.55));
+  // Preserve actual cover hues in spatial regions. Only a narrow
+  // continuous transition mixes them, avoiding a screen-wide third hue.
+  float colorCoord = mix(mixv, chromaticField, 0.25 + 0.30 * imask);
+  float own = smoothstep(0.40, 0.60, colorCoord);
+  vec3 hue = mix(uPrimary, uSecondary, own);
+  vec3 deep = vec3(uShadow.x, hue.yz * 0.48);
   vec3 lab = mix(deep, hue, smoothstep(0.0, 0.55, xs));
-  lab = mix(lab, vec3(uHighlight.x, mix(hue.yz, uHighlight.yz, 0.6)), illumination * 0.42);
+  vec3 localHighlight = vec3(uHighlight.x, hue.yz * 0.24);
+  lab = mix(lab, localHighlight, illumination * 0.32);
   vec3 bodyLin = oklabToLinear(lab);
   vec3 hueLin = oklabToLinear(vec3(min(hue.x, 0.62), hue.yz));
 
   vec3 col = oklabToLinear(uBase);
   // Атмосфера: свет вокруг масс, быстро растворяется в негативном пространстве
   float atmos = pow(clamp(Dw, 0.0, 2.0), 2.2) * uOptic.x * (0.35 + 0.8 * n2) * smoothstep(uTone.y + 0.1, uTone.y + 0.7, Dw);
-  vec3 ambLin = oklabToLinear(uAmbient);
+  vec3 ambLin = oklabToLinear(vec3(uAmbient.x, hue.yz * 0.65));
   col += ambLin * atmos * 0.22;
   // Свет за кромкой: тело светит наружу и гаснет к черноте (рассеивание, а не обводка)
   // Хвост света берёт цвет окружения палитры: у тёплых оттенков он уведён к красному, поэтому
@@ -213,7 +211,7 @@ void main() {
   vec3 cov = vec3(cR, cG, cB);
   col += bodyLin * cov * (0.45 + 0.75 * illumination + 0.35 * xs);
   // Локальные световые максимумы: зона контакта и самые плотные ядра
-  vec3 hi = oklabToLinear(uHighlight);
+  vec3 hi = oklabToLinear(localHighlight);
   col += hi * pow(clamp(con, 0.0, 1.2), 2.2) * uTone.w * 0.32 * cG * (0.6 + 0.8 * n1);
   col += hi * pow(illumination, 3.0) * 0.24 * cG * (1.0 + 0.5 * uAudio.z);
   // Спектральный акцент — только там, где каналы разошлись
