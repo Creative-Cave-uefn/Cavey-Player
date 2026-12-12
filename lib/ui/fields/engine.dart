@@ -13,6 +13,7 @@ enum FieldProfile {
   library('Медиатека'),
   home('Главная'),
   nowPlaying('Сейчас играет'),
+  lyrics('Текст во весь экран'),
   wrapped('Итоги');
 
   final String label;
@@ -21,9 +22,9 @@ enum FieldProfile {
 
 /// Качество фона: сначала падает разрешение промежуточного кадра, эстетика остаётся
 enum FieldQuality {
-  high('Высокое', 2.0, 60),
-  balanced('Сбалансированное', 2.8, 30),
-  low('Низкое', 4.0, 24),
+  high('Высокое', 2.5, 30),
+  balanced('Сбалансированное', 3.2, 24),
+  low('Низкое', 4.5, 15),
   still('Статичное', 3.2, 12),
   off('Выключено', 6, 1);
 
@@ -43,6 +44,7 @@ class _ProfileVals {
         FieldProfile.library => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4],
         FieldProfile.home => [0.3, 0.95, 0.1, 0.6, 1.0, 0.45, 1.1],
         FieldProfile.nowPlaying => [0.0, 1.1, 0.0, 1.0, 1.2, 0.25, 1.0],
+        FieldProfile.lyrics => [0.55, 0.72, 0.22, 0.35, 0.75, 0.72, 1.4],
         FieldProfile.wrapped => [0.0, 1.15, -0.04, 1.1, 1.6, 0.2, 0.6],
       };
 }
@@ -127,6 +129,7 @@ class FieldsEngine {
   final lab = FieldsLab.instance;
   // User gain, background grain, optical expression, glass grain.
   final appearance = ValueNotifier<(double, double, double, double)>((1.0, 1.0, 1.0, 1.0));
+  final musicReaction = ValueNotifier<double>(0.0);
   final glassOptics = ValueNotifier<(double, double, double)>((1.0, 1.0, 1.0)); // frost, refraction, transmission
 
   // ---------- геометрия ----------
@@ -144,7 +147,9 @@ class FieldsEngine {
   double _geoBoost = 0;
 
   FieldDna dna = FieldDna.neutral;
-  String? _trackKey;
+  (String, String)? _trackKey;
+  ArtworkInfo? _lastArtwork;
+  bool _hasArtwork = false;
 
   // ---------- палитра ----------
   final Float64List _pal = Float64List(21);
@@ -191,11 +196,14 @@ class FieldsEngine {
 
   /// Трек сменился (или обложка догрузилась). [albumKey] — общий для альбома, [trackKey] — свой
   void setTrack({required String albumKey, required String trackKey, ArtworkInfo? art}) {
-    final pal = FieldPalette.fromArtwork(art);
-    _setPalette(pal);
-    final key = '$albumKey|$trackKey|${art != null}';
-    if (key == _trackKey) return;
-    final sameTrack = _trackKey?.startsWith('$albumKey|$trackKey|') ?? false;
+    final key = (albumKey, trackKey);
+    final sameTrack = key == _trackKey;
+    if (sameTrack && _hasArtwork && identical(art, _lastArtwork)) return;
+    if (!_hasArtwork || !identical(art, _lastArtwork)) {
+      _setPalette(FieldPalette.fromArtwork(art));
+      _lastArtwork = art;
+      _hasArtwork = true;
+    }
     _trackKey = key;
     dna = FieldDna.of(albumKey: albumKey, trackKey: trackKey, art: art);
     if (sameTrack) return; // обложка догрузилась — цвет сменится, форма остаётся
@@ -247,25 +255,10 @@ class FieldsEngine {
   FieldPalette get paletteNow => FieldPalette.fromRoles([for (var i = 0; i < 7; i++) _role(i)]);
 
   FieldKind _pickFor({bool first = false}) {
-    if (first) return dna.signature;
-    final prefs = Map.of(dna.prefs);
-    // Профиль экрана: в медиатеке спокойнее, в «Сейчас играет» и итогах — выразительнее
-    final calm = profile == FieldProfile.library || profile == FieldProfile.home;
-    for (final k in FieldKind.values) {
-      var w = prefs[k]!;
-      if (calm && (k == FieldKind.voidField || k == FieldKind.diffused || k == FieldKind.islands)) w *= 1.5;
-      if (!calm && (k == FieldKind.contact || k == FieldKind.fold || k == FieldKind.terrain)) w *= 1.5;
-      if (k == kind) w = 0;
-      if (_history.length >= 2 && _history[_history.length - 2] == k) w *= 0.15;
-      prefs[k] = w;
-    }
-    final total = prefs.values.fold<double>(0, (s, v) => s + v);
-    var x = math.Random(dna.track ^ (_history.length * 31) ^ DateTime.now().millisecondsSinceEpoch).nextDouble() * total;
-    for (final e in prefs.entries) {
-      x -= e.value;
-      if (x <= 0) return e.key;
-    }
-    return FieldKind.terrain;
+    final seed = first ? dna.track ^ dna.album ^ 0x517cc1b7
+        : dna.track ^ (_variant * 104729) ^ DateTime.now().millisecondsSinceEpoch;
+    final calm = profile == FieldProfile.library || profile == FieldProfile.home || profile == FieldProfile.lyrics;
+    return dna.choose(math.Random(seed), recent: _history, calm: calm);
   }
 
   void _goTo(FieldKind k, {bool trackChange = false}) {
@@ -294,7 +287,7 @@ class FieldsEngine {
 
     // Звук: мягкие attack/release, амплитуда ограничена; на паузе поле успокаивается
     final b = playing && !still ? bands : null;
-    final gain = _prof[3];
+    final gain = _prof[3] * musicReaction.value.clamp(0.0, 2.0);
     double follow(double cur, double target, double attack, double release) {
       final k = target > cur ? attack : release;
       return cur + (target - cur) * (1 - math.exp(-dt / k));
@@ -569,7 +562,7 @@ class FieldsEngine {
 
 /// Какой профиль у страницы
 FieldProfile fieldProfileFor(String navKind) => switch (navKind) {
-      'cinema' => FieldProfile.nowPlaying,
+      'cinema' => FieldProfile.lyrics,
       'wrapped' => FieldProfile.wrapped,
       'all' || 'wave' || 'new' || 'recent' || 'websection' => FieldProfile.home,
       _ => FieldProfile.library,

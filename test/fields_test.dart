@@ -75,6 +75,20 @@ void main() {
       expect(makeState(a.signature, a, 0), makeState(b.signature, b, 0));
     });
 
+    test('weighted random signatures cover all six families across tracks', () {
+      final seen = <FieldKind>{};
+      for (var i = 0; i < 300; i++) {
+        final dna = FieldDna.of(albumKey: 'same-album', trackKey: 'track-$i');
+        seen.add(dna.signature);
+      }
+      expect(seen, FieldKind.values.toSet());
+      final dna = FieldDna.of(albumKey: 'a', trackKey: 'b');
+      final rng = math.Random(33);
+      final picks = [for (var i = 0; i < 500; i++) dna.choose(rng, recent: [FieldKind.fold])];
+      expect(picks, contains(FieldKind.fold)); // no forbidden/forced family
+      expect(picks.toSet(), FieldKind.values.toSet());
+    });
+
     test('шесть состояний заметно отличаются друг от друга', () {
       final dna = FieldDna.of(albumKey: 'x', trackKey: 'y');
       final states = {for (final k in FieldKind.values) k: makeState(k, dna, 0)};
@@ -188,8 +202,21 @@ void main() {
       expect(e.bass, 0);
     });
 
+    test('music reaction zero ignores audio, lyrics uses a protected profile', () {
+      final e = FieldsEngine();
+      e.setTrack(albumKey: 'a', trackKey: '1');
+      e.debugJump();
+      for (var i = 0; i < 60; i++) { e.step(1/30, speed: 1, playing: true, bands: (1,1,1,1)); }
+      expect(e.bass, 0);
+      e.musicReaction.value = 1;
+      for (var i = 0; i < 60; i++) { e.step(1/30, speed: 1, playing: true, bands: (1,1,1,1)); }
+      expect(e.bass, greaterThan(0));
+      expect(fieldProfileFor('cinema'), FieldProfile.lyrics);
+    });
+
     test('звук — только добавка: даже на максимуме он ограничен', () {
       final e = FieldsEngine()..setProfile(FieldProfile.wrapped);
+      e.musicReaction.value = 2.0;
       e.setTrack(albumKey: 'a', trackKey: '1', art: null);
       e.debugJump();
       for (var i = 0; i < 120; i++) {

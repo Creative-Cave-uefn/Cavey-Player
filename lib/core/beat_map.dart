@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:isolate';
 
 import 'dl/tools.dart';
 import 'log.dart';
@@ -169,7 +170,7 @@ class BeatTracker {
   }
 
   void _prepare(String id) {
-    if (_busy.contains(id) || _failed.contains(id)) return;
+    if (_busy.isNotEmpty || _failed.contains(id)) return; // At most one audio analysis per player.
     _busy.add(id);
     unawaited(_analyze(id).whenComplete(() => _busy.remove(id)));
   }
@@ -203,8 +204,9 @@ class BeatTracker {
       final raw = File('${mixer.dir.path}${Platform.pathSeparator}beat_$id.raw');
       // Три полосы — низы (бочка и бас), середина и верха — квадратами сигнала, три канала по 2 кГц.
       // Квадрат до понижения частоты: верха выше 1 кГц иначе пропали бы, а энергия от него не зависит
+      if (player.current?.id != id) return;
       await Tools.run(tools.ffmpeg.path, [
-        '-y', '-v', 'error', '-i', src.path,
+        '-y', '-v', 'error', '-threads', '1', '-filter_complex_threads', '1', '-i', src.path,
         '-filter_complex',
         '[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,asplit=3[a][b][c];'
             '[a]lowpass=f=160,aeval=val(0)*val(0)[l];'
@@ -219,7 +221,7 @@ class BeatTracker {
       }
       final bytes = await raw.readAsBytes();
       await raw.delete();
-      final m = BeatMap.fromBands(bytes);
+      final m = await Isolate.run(() => BeatMap.fromBands(bytes));
       if (m == null) {
         _failed.add(id);
         return;

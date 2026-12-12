@@ -1564,7 +1564,7 @@ class _LookSectionState extends State<_LookSection> {
           Text('${(v * 100).round()}%', style: const TextStyle(color: C.muted)),
           IconButton(
             tooltip: 'Сбросить параметр',
-            onPressed: (v - 1).abs() < .005 ? null : () => reset([key]),
+            onPressed: (v - (key == 'fields.musicReaction' ? 0 : 1)).abs() < .005 ? null : () => reset([key]),
             icon: const Icon(Icons.restart_alt_rounded, size: 18),
             visualDensity: VisualDensity.compact,
           ),
@@ -1594,7 +1594,7 @@ class _LookSectionState extends State<_LookSection> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text('Оформление', style: display(24))),
-        TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast']),
+        TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast', 'fields.musicReaction']),
           icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Сбросить эффекты')),
       ]),
       const Text('Изменения видны сразу. Настройки сохраняются автоматически.', style: TextStyle(color: C.muted)),
@@ -1645,6 +1645,7 @@ class _LookSectionState extends State<_LookSection> {
           AmbientScope.mode.value = id;
           save();
         }),
+        if (fields) slider('Реакция на музыку', 'fields.musicReaction', settings.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble(), 0, 2, '0% — автономное движение, без запуска анализа звука. Более высокие значения усиливают реакцию на ритм.'),
         if (fields) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Качество рендеринга'),
           subtitle: Text(FieldQuality.parse(settings.view['ambient.quality']).label),
           children: [
@@ -1654,7 +1655,7 @@ class _LookSectionState extends State<_LookSection> {
                 AmbientScope.quality.value = id;
                 save();
               }),
-            const Text('Высокое — цель 60 FPS. Сбалансированное — 30 FPS. Разрешение автоматически снижается при нагрузке.',
+            const Text('Высокое — цель 30 FPS. Сбалансированное — 24 FPS. Разрешение автоматически снижается при нагрузке.',
               style: TextStyle(color: C.faint, fontSize: 12)),
           ]),
               ]);

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -40,7 +41,8 @@ class ArtworkInfo {
     try {
       final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null) return null;
-      final info = fromPixels(data, img.width, img.height);
+      final w = img.width, h = img.height;
+      final info = await Isolate.run(() => fromPixels(data, w, h));
       _cache[img] = info;
       return info;
     } catch (_) {

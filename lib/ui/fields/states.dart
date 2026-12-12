@@ -117,18 +117,30 @@ class FieldDna {
 
   static final neutral = FieldDna.of(albumKey: '', trackKey: '');
 
-  /// Первое состояние трека — всегда одно и то же для этого трека
-  FieldKind get signature {
-    var best = FieldKind.terrain;
-    var bv = -1.0;
-    for (final e in prefs.entries) {
-      if (e.value > bv) {
-        bv = e.value;
-        best = e.key;
+  /// Deterministic weighted lottery, rather than always selecting the maximum.
+  /// Every family retains a non-zero chance; recent families are softly penalized.
+  FieldKind choose(math.Random random, {List<FieldKind> recent = const [], bool calm = false}) {
+    final weights = <FieldKind, double>{};
+    for (final k in FieldKind.values) {
+      // Flatten strong cover preferences, without discarding them.
+      var weight = math.sqrt(math.max(0.01, prefs[k]!));
+      if (calm && (k == FieldKind.voidField || k == FieldKind.diffused)) weight *= 1.15;
+      for (var i = 0; i < recent.length && i < 4; i++) {
+        if (recent[recent.length - 1 - i] == k) {
+          weight *= [0.24, 0.55, 0.75, 0.9][i];
+        }
       }
+      weights[k] = weight;
     }
-    return best;
+    var x = random.nextDouble() * weights.values.fold<double>(0, (a, b) => a + b);
+    for (final entry in weights.entries) {
+      x -= entry.value;
+      if (x <= 0) return entry.key;
+    }
+    return FieldKind.values.last;
   }
+
+  FieldKind get signature => choose(math.Random(track ^ album ^ 0x517cc1b7));
 }
 
 /// Генератор параметров состояния. [variant] — номер варианта (разные композиции одного семейства)

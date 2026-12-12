@@ -99,6 +99,7 @@ class AmbientScope {
     engine.appearance.value = (
       lookOf(s).$1, value('fields.grain', 2.0), value('fields.optics', 2.0), value('fields.glassGrain', 2.0),
     );
+    engine.musicReaction.value = s.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble();
     engine.glassOptics.value = (
       value('fields.frost', 2.0), value('fields.refraction', 2.0), value('fields.transmission', 1.25),
     );
@@ -350,6 +351,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   /// Картинка фона сменилась: новые цвета переливов, переход плавный
   Future<void> _retint() async {
     _feedFields();
+    if (_isFields) return; // No parallel mesh crossfade while rendering Living Fields.
     final seq = ++_auraSeq;
     final img = _image;
     final color = _color;
@@ -415,6 +417,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 66000);
     }
     _updateTicker();
+    if (_isFields) {
+      _auraMix.stop();
+    } else {
+      unawaited(_retint());
+    }
     if (_isFields && _fields.quality != FieldQuality.off) {
       FieldsEngine.ensureLoaded();
       _kickStill();
@@ -482,7 +489,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       }
       return;
     }
-    _fields.step(dt, speed: _speed, playing: p.playing, bands: BeatTracker.of(p).bands());
+    final react = p.playing && !_fields.reducedMotion && _fields.quality != FieldQuality.still && _fields.musicReaction.value > 0;
+    _fields.step(dt, speed: _speed, playing: p.playing, bands: react ? BeatTracker.of(p).bands() : null);
     _fields.render(box.size, dpr: MediaQuery.devicePixelRatioOf(context));
   }
 
@@ -548,6 +556,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
     AmbientScope.syncFieldsLook(Services.of(context).settings);
     _fields.appearance.addListener(_kickStill);
+    _fields.musicReaction.addListener(_kickStill);
     _fields.lab.addListener(_kickStill);
     SchedulerBinding.instance.addTimingsCallback(_reportFieldTimings);
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
@@ -560,7 +569,17 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.suspended.addListener(_visualVisibilityChanged);
     windowAway.addListener(_visualVisibilityChanged);
     final covers = Services.of(context).covers;
+    String? lastTrack;
+    bool? lastPlaying;
+    String? lastOverride;
     void changed() {
+      final track = player.current?.id;
+      final playing = player.playing;
+      final override = AmbientScope.override.value?.key;
+      if (track == lastTrack && playing == lastPlaying && override == lastOverride) return;
+      lastTrack = track;
+      lastPlaying = playing;
+      lastOverride = override;
       _sync();
       _trackTempo();
       _updateTicker();
@@ -615,6 +634,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
     _fields.appearance.removeListener(_kickStill);
+    _fields.musicReaction.removeListener(_kickStill);
     _fields.lab.removeListener(_kickStill);
     SchedulerBinding.instance.removeTimingsCallback(_reportFieldTimings);
     AmbientScope.mode.removeListener(_visualVisibilityChanged);

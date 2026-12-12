@@ -71,12 +71,12 @@ class _CinemaPageState extends State<CinemaPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => AmbientScope.vivid.value = true);
+    // Full-screen lyrics must respect the normal background brightness.
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.addPostFrameCallback((_) => AmbientScope.vivid.value = false);
+    // No special vivid-mode override.
     super.dispose();
   }
 
