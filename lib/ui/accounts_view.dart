@@ -19,6 +19,7 @@ import '../core/updater.dart';
 import 'sources_view.dart';
 import 'ambient.dart';
 import 'prism.dart';
+import 'topo.dart' show TopoRamp;
 import 'player_bar.dart' show SeekEdgeSample, seekEdgeWave, seekWaveLength, seekWaveMin, seekWaveMax;
 import 'migration_ui.dart';
 import 'vps_account_view.dart';
@@ -1524,7 +1525,7 @@ class _LookSectionState extends State<_LookSection> {
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         const Text('Рисунок:', style: TextStyle(color: C.muted)),
-        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка'), ('prism', 'Призма')])
+        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка'), ('prism', 'Призма'), ('topo', 'Рельеф')])
           ChoiceChip(
             label: Text(label),
             selected: AmbientScope.styleOf(app.settings) == id,
@@ -1548,6 +1549,23 @@ class _LookSectionState extends State<_LookSection> {
                 setState(() => app.settings.view['ambient.prism'] = id);
                 AmbientScope.prism.value = id;
                 _applyThemeAccent(app);
+              },
+            ),
+        ]),
+      ],
+      // Визуализатор «Рельеф»: рельеф дышит под звук трека (бас, середина, верха)
+      if (AmbientScope.styleOf(app.settings) == 'topo') ...[
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('Цвета:', style: TextStyle(color: C.muted)),
+          for (final (id, label) in TopoRamp.choices)
+            ChoiceChip(
+              label: Text(label),
+              selected: TopoRamp.idOf(app.settings) == id,
+              onSelected: (_) {
+                setState(() => app.settings.view['ambient.topo'] = id);
+                AmbientScope.topo.value = id;
+                app.lib.saveSettings();
               },
             ),
         ]),

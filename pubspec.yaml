@@ -67,3 +67,4 @@ flutter:
     - shaders/aura.frag
     - shaders/mesh.frag
     - shaders/prism.frag
+    - shaders/topo.frag

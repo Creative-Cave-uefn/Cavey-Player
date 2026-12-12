@@ -13,7 +13,8 @@ import '../core/visibility.dart';
 /// приложение спит. Для медленных и фоновых анимаций (полоса перемотки, текст песни, фон) 20–30 кадров
 /// на глаз не отличить от 144, а процессору и видеокарте работы в разы меньше.
 class CappedTicker extends Ticker {
-  final Duration interval;
+  /// Можно менять на ходу: визуализатору нужно 30 кадров, спокойному фону хватает 15
+  Duration interval;
   final void Function(CappedTicker)? onDispose;
   CappedTicker(super.onTick, {required this.interval, this.onDispose, super.debugLabel});
 

@@ -19,7 +19,48 @@ class BeatMap {
 
   /// Громкость низов, 0..1
   final Float32List level;
-  const BeatMap(this.onset, this.level);
+
+  /// Громкость середины (300–3000 Гц) и верхов (от 4 кГц), 0..1. Пустые — не считались
+  final Float32List mid;
+  final Float32List high;
+  BeatMap(this.onset, this.level, {Float32List? mid, Float32List? high})
+      : mid = mid ?? Float32List(0),
+        high = high ?? Float32List(0);
+
+  /// Три полосы из ffmpeg: f32le, по три канала (квадраты сигнала низов, середины и верхов), [rate] Гц.
+  /// Квадраты усредняем по 20 мс — получается энергия, из неё громкость в дБ
+  static BeatMap? fromBands(Uint8List raw, {int rate = 2000}) {
+    final data = ByteData.sublistView(raw);
+    final n = raw.length ~/ 12;
+    final frame = rate * frameMs ~/ 1000;
+    final frames = n ~/ frame;
+    if (frames < 50) return null;
+    final db = [Float32List(frames), Float32List(frames), Float32List(frames)];
+    for (var f = 0; f < frames; f++) {
+      final sum = [0.0, 0.0, 0.0];
+      for (var k = f * frame; k < (f + 1) * frame; k++) {
+        for (var ch = 0; ch < 3; ch++) {
+          sum[ch] += data.getFloat32((k * 3 + ch) * 4, Endian.little).abs();
+        }
+      }
+      for (var ch = 0; ch < 3; ch++) {
+        final rms = math.sqrt(sum[ch] / frame);
+        db[ch][f] = rms <= 1e-6 ? -60.0 : math.max(-60.0, 20 * math.log(rms) / math.ln10);
+      }
+    }
+    final low = fromEnergyDb(db[0]);
+    return BeatMap(low.onset, low.level, mid: levelsOf(db[1]), high: levelsOf(db[2]));
+  }
+
+  /// Громкость 0..1: от «на 30 дБ тише самого громкого» до самого громкого места
+  static Float32List levelsOf(List<double> db) {
+    final peak = db.fold<double>(-60.0, (a, b) => math.max(a, b));
+    final out = Float32List(db.length);
+    for (var i = 0; i < db.length; i++) {
+      out[i] = ((db[i] - (peak - 30)) / 30).clamp(0.0, 1.0);
+    }
+    return out;
+  }
 
   /// PCM 16 бит моно → карта ударов. [rate] — частота PCM
   static BeatMap? fromPcm(Uint8List pcm, {int rate = 2000}) {
@@ -64,13 +105,7 @@ class BeatMap {
       final v = (flux[i] / ref).clamp(0.0, 1.0);
       onset[i] = v < 0.25 ? 0 : math.pow(v, 1.5).toDouble();
     }
-    // Громкость: от тишины (-45 дБ) до самого громкого места
-    final peak = db.fold<double>(-60.0, (a, b) => math.max(a, b));
-    final level = Float32List(n);
-    for (var i = 0; i < n; i++) {
-      level[i] = ((db[i] - (peak - 30)) / 30).clamp(0.0, 1.0);
-    }
-    return BeatMap(onset, level);
+    return BeatMap(onset, levelsOf(db));
   }
 
   /// Пульс в момент [ms]: удар вспыхивает и гаснет за ~150 мс
@@ -86,9 +121,13 @@ class BeatMap {
     return best;
   }
 
-  double levelAt(int ms) {
+  double levelAt(int ms) => _at(level, ms);
+  double midAt(int ms) => _at(mid, ms);
+  double highAt(int ms) => _at(high, ms);
+
+  static double _at(Float32List a, int ms) {
     final i = ms ~/ frameMs;
-    return i < 0 || i >= level.length ? 0 : level[i];
+    return i < 0 || i >= a.length ? 0 : a[i];
   }
 }
 
@@ -116,6 +155,19 @@ class BeatTracker {
     return (m.pulseAt(ms), m.levelAt(ms));
   }
 
+  /// Для визуализатора: удар низов, громкость низов, середины и верхов (0..1). Пока карты нет — нули
+  (double, double, double, double) bands() {
+    final t = player.current;
+    if (t == null || !player.playing) return (0, 0, 0, 0);
+    final m = _maps[t.id];
+    if (m == null) {
+      _prepare(t.id);
+      return (0, 0, 0, 0);
+    }
+    final ms = SmoothPosition.of(player).value.inMilliseconds;
+    return (m.pulseAt(ms), m.levelAt(ms), m.midAt(ms), m.highAt(ms));
+  }
+
   void _prepare(String id) {
     if (_busy.contains(id) || _failed.contains(id)) return;
     _busy.add(id);
@@ -130,6 +182,9 @@ class BeatTracker {
     }
     try {
       final src = mixer.cache.fileFor(id);
+      // Трек играет потоком (с сервера) и ещё не сохранён — просим кэш скачать его первым:
+      // ffmpeg разбирает файл с диска, а в следующий раз трек и так включится без сети
+      if (!mixer.cache.has(id)) mixer.cache.enqueue(id, front: true);
       // Звук ещё докачивается в кэш — ждём
       for (var i = 0; i < 60 && !(mixer.cache.has(id) && src.existsSync()); i++) {
         await Future<void>.delayed(const Duration(seconds: 1));
@@ -146,16 +201,25 @@ class BeatTracker {
       }
       await mixer.dir.create(recursive: true);
       final raw = File('${mixer.dir.path}${Platform.pathSeparator}beat_$id.raw');
-      // Только низы (бочка и бас), моно, 2 кГц
-      await Tools.run(tools.ffmpeg.path,
-          ['-y', '-v', 'error', '-i', src.path, '-af', 'lowpass=f=160', '-ac', '1', '-ar', '2000', '-f', 's16le', raw.path]);
+      // Три полосы — низы (бочка и бас), середина и верха — квадратами сигнала, три канала по 2 кГц.
+      // Квадрат до понижения частоты: верха выше 1 кГц иначе пропали бы, а энергия от него не зависит
+      await Tools.run(tools.ffmpeg.path, [
+        '-y', '-v', 'error', '-i', src.path,
+        '-filter_complex',
+        '[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,asplit=3[a][b][c];'
+            '[a]lowpass=f=160,aeval=val(0)*val(0)[l];'
+            '[b]highpass=f=300,lowpass=f=3000,aeval=val(0)*val(0)[m];'
+            '[c]highpass=f=4000,aeval=val(0)*val(0)[h];'
+            '[l][m][h]amerge=inputs=3,aresample=2000',
+        '-f', 'f32le', raw.path,
+      ]);
       if (!raw.existsSync()) {
         _failed.add(id);
         return;
       }
       final bytes = await raw.readAsBytes();
       await raw.delete();
-      final m = BeatMap.fromPcm(bytes);
+      final m = BeatMap.fromBands(bytes);
       if (m == null) {
         _failed.add(id);
         return;

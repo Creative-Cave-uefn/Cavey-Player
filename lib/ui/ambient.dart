@@ -14,6 +14,7 @@ import '../core/visibility.dart';
 import 'aura.dart';
 import 'capped_ticker.dart';
 import 'prism.dart';
+import 'topo.dart';
 import 'theme.dart';
 
 /// Откуда фон берёт картинку. Профиль (исполнитель, человек) важнее трека:
@@ -70,8 +71,11 @@ class AmbientScope {
 
   static String styleOf(Settings s) {
     final v = s.viewOf('ambient.style', 'aura');
-    return v == 'cover' || v == 'prism' ? v : 'aura';
+    return v == 'cover' || v == 'prism' || v == 'topo' ? v : 'aura';
   }
+
+  /// Шкала цвета визуализатора «Рельеф»: 'spectrum' — свой спектр, 'cover' — по обложке
+  static final ValueNotifier<String> topo = ValueNotifier('spectrum');
 
   /// Палитра «Призмы»: 'cobalt', 'amethyst', 'ember' или 'cover' — по обложке
   static final ValueNotifier<String> prism = ValueNotifier('cobalt');
@@ -359,12 +363,25 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   bool _settled = false;
 
+  /// Звук трека для визуализатора «Рельеф»
+  final TopoDrive _topo = TopoDrive();
+
+  /// «Рельеф» — 30 кадров в секунду, остальные фоны — 15
+  void _styleChanged() {
+    final t = _ticker;
+    if (t is CappedTicker) {
+      t.interval = Duration(milliseconds: AmbientScope.style.value == 'topo' ? 33 : 66);
+    }
+  }
+
   void _onTick(Duration elapsed) {
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
     final calm = AmbientScope.mode.value == 'calm';
-    // Тикер сам ограничен 20 кадрами; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
-    if (dt < (calm ? 1 / 9 : 1 / 17)) return;
+    // Визуализатору «Рельеф» нужно 30 кадров, иначе удары дёргаются
+    final topo = AmbientScope.style.value == 'topo';
+    // Тикер сам ограничен 15 (или 30) кадрами; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
+    if (dt < (calm ? 1 / 9 : (topo ? 1 / 34 : 1 / 17))) return;
     _lastTick = elapsed;
     final p = _player;
     if (p == null) return;
@@ -374,6 +391,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final target = (p.playing ? tempo : 0.12) * (calm ? 0.5 : 1.0);
     _speed += (target - _speed) * math.min(1.0, dt * 0.8); // скорость меняется плавно
     _clock.value += math.min(dt, 0.1) * _speed;
+    if (topo) _topo.step(p, math.min(dt, 0.1), _speed);
     // На паузе после плавного замедления фон замирает совсем
     if (!p.playing && (_speed - target).abs() < 0.03 && (_speed < 0.2)) {
       _settled = true;
@@ -418,6 +436,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.prism.value = PrismPalette.idOf(Services.of(context).settings);
+    AmbientScope.topo.value = TopoRamp.idOf(Services.of(context).settings);
+    AmbientScope.style.addListener(_styleChanged);
     AmbientScope.mode.addListener(_updateTicker);
     AmbientScope.suspended.addListener(_updateTicker);
     windowAway.addListener(_updateTicker);
@@ -459,6 +479,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _trackTempo();
     // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
     _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66))..start();
+    _styleChanged();
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -474,6 +495,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
     AmbientScope.mode.removeListener(_updateTicker);
+    AmbientScope.style.removeListener(_styleChanged);
     AmbientScope.suspended.removeListener(_updateTicker);
     windowAway.removeListener(_updateTicker);
     _unlisten?.call();
@@ -658,7 +680,24 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
         // отдельным слоем поверх всего окна на каждый кадр
         ValueListenableBuilder<String>(
           valueListenable: AmbientScope.style,
-          builder: (context, style, cover) => style == 'prism'
+          builder: (context, style, cover) => style == 'topo'
+              ? ValueListenableBuilder<(double, double)>(
+                  valueListenable: AmbientScope.look,
+                  builder: (context, look, _) => ValueListenableBuilder<String>(
+                    valueListenable: AmbientScope.topo,
+                    builder: (context, id, _) => CustomPaint(
+                      painter: TopoPainter(
+                        drive: _topo,
+                        ramp: () => id == 'cover' ? TopoRamp.fromMesh(_auraNow()) : TopoRamp.spectrum,
+                        glow: look.$1,
+                        dpr: MediaQuery.devicePixelRatioOf(context),
+                        repaint: Listenable.merge([_clock, _auraMix]),
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                )
+              : style == 'prism'
               ? ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
                   builder: (context, look, _) => ValueListenableBuilder<String>(
@@ -722,7 +761,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
           listenable: Listenable.merge([AmbientScope.vivid, AmbientScope.style]),
           builder: (context, _) => AnimatedOpacity(
             duration: const Duration(milliseconds: 600),
-            opacity: AmbientScope.vivid.value || AmbientScope.style.value == 'prism' ? 0 : 1,
+            opacity: AmbientScope.vivid.value || AmbientScope.style.value == 'prism' || AmbientScope.style.value == 'topo' ? 0 : 1,
             child: const ColoredBox(color: Color(0x4D000000)),
           ),
         ),
