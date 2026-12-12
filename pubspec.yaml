@@ -35,6 +35,8 @@ dependencies:
   windows_taskbar:
     path: packages/windows_taskbar
   qr_flutter: ^4.1.0
+  flutter_secure_storage: ^10.3.4
+  mobile_scanner: ^6.0.11
 
 dev_dependencies:
   flutter_test:

@@ -1,3 +1,10 @@
+import 'config.dart';
+import 'core/auth.dart';
+import 'core/audio_engine.dart';
+import 'core/cloud/vps_accounts.dart';
+import 'core/cloud/vps_drive.dart';
+import 'core/cloud/vps_media_proxy.dart';
+import 'mobile/mobile_vps.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -74,7 +81,7 @@ Future<void> _main() async {
 class MobileServices {
   final AppStore store;
   final Settings settings;
-  final MobileAccountManager accounts;
+  final AccountManager accounts;
   final DriveApi drive;
   final LibraryController library;
   final CoverService covers;
@@ -98,9 +105,19 @@ class MobileServices {
     final settings = Settings.fromJson(await store.readJson('settings.json'));
     // Mobile avoids two simultaneous decoders while the UI is in the foreground.
     settings.crossfadeSec = 0;
-    final accounts = MobileAccountManager(store, settings);
+    // Свой сервер Cavey вместо Google Диска (как на ПК): файлы шифруются на телефоне
+    if (kCaveyServer.isNotEmpty && settings.vpsServer.isEmpty) {
+      settings
+        ..backend = 'vps'
+        ..vpsServer = kCaveyServer;
+    }
+    final vpsMode = settings.backend == 'vps';
+    final AccountManager accounts = vpsMode
+        ? VpsAccountManager(store, settings, AndroidSecrets(), googleIdToken: mobileGoogleIdToken)
+        : MobileAccountManager(store, settings);
     await accounts.load();
-    final drive = DriveApi(accounts);
+    final DriveApi drive = vpsMode ? VpsDriveApi.forAccounts(accounts as VpsAccountManager) : DriveApi(accounts);
+    final vpsMedia = drive is VpsDriveApi ? VpsMediaProxy(drive) : null;
     final library = LibraryController(store, settings, accounts, drive,
         mobileReadOnlyIndex: true);
     await library.start();
@@ -109,7 +126,15 @@ class MobileServices {
     unawaited(covers.warm(library.allTracks, limit: 300));
     final cache = AudioCache(store.sub('audio'), drive, library, settings);
     await cache.init();
-    final player = PlayerController(library, accounts, settings, cache);
+    final player = PlayerController(library, accounts, settings, cache,
+        remoteMedia: vpsMedia == null
+            ? null
+            : (t) async {
+                final local = cache.fileFor(t.id);
+                if (cache.has(t.id) && local.existsSync()) return EngineMedia(local.path);
+                return EngineMedia((await vpsMedia.urlFor(t.id)).toString());
+              },
+        remotePrefetch: vpsMedia == null ? null : (t) async => cache.has(t.id) ? null : vpsMedia.prefetch(t.id));
     player.restoreSession();
     // Обложки следующих треков очереди качаем заранее, чтобы они уже были, когда дойдёт очередь
     var lastPrefetch = '';

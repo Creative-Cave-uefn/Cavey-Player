@@ -74,7 +74,10 @@ class VpsAccountManager extends AccountManager {
   /// Сервер отозвал вход (сменили пароль, отключили аккаунт)
   bool signedOut = false;
 
-  VpsAccountManager(super.store, super.settings, this.secrets);
+  /// Платформенный вход Google (Android): возвращает ID-токен. На ПК — браузер компьютера
+  final Future<String> Function()? googleIdToken;
+
+  VpsAccountManager(super.store, super.settings, this.secrets, {this.googleIdToken});
 
   bool get ready => session != null && vault != null;
 
@@ -134,6 +137,8 @@ class VpsAccountManager extends AccountManager {
   /// Вход через Google в браузере компьютера: Google подтверждает только почту (openid email),
   /// приложение получает ID-токен и передаёт его серверу Cavey
   Future<void> signInGoogleBrowser(String server, String keyHex) async {
+    final platform = googleIdToken;
+    if (platform != null) return signInGoogle(server, await platform(), keyHex);
     final tok = await browserGrant(scopeList: const ['openid', 'email'], offline: false);
     final id = '${tok['id_token'] ?? ''}';
     if (id.isEmpty) throw AuthException('Google не вернул подтверждение входа');

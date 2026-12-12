@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'still_image.dart';
 import '../config.dart';
+import '../core/cloud/vps_accounts.dart';
 import '../core/covers.dart' show CoverService;
 import '../core/library.dart';
 import '../core/models.dart';
@@ -25,6 +26,7 @@ import 'mobile_social.dart';
 import 'mobile_system.dart';
 import 'mobile_updater.dart';
 import 'mobile_youtube_page.dart';
+import 'mobile_vps_login.dart';
 
 /// Android-версия в том же «стеклянном» стиле, что и Windows: тёмная основа, под всем —
 /// размытая обложка текущего трека, панели — матовое стекло, жёлтый акцент.
@@ -49,7 +51,9 @@ class CaveyAndroid extends StatelessWidget {
         home: AnimatedBuilder(
           animation: Listenable.merge([services.accounts, services.library]),
           builder: (_, __) {
-            if (services.accounts.primary == null) return Login(services: services);
+            final vps = services.accounts is VpsAccountManager;
+            if (vps && !(services.accounts as VpsAccountManager).ready) return VpsLogin(services: services);
+            if (services.accounts.primary == null) return vps ? VpsLogin(services: services) : Login(services: services);
             if (!services.library.hasHub) return JoinLibrary(services: services);
             return MobileShell(services: services);
           },
