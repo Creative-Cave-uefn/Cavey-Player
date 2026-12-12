@@ -188,7 +188,7 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('vps-warm-test');
       addTearDown(() => dir.delete(recursive: true));
       final rnd = Random(11);
-      for (final size in [3 * 1024 * 1024 + 12345, 100, v2ChunkSize * 4, v2ChunkSize * 4 + 1]) {
+      for (final size in [3 * 1024 * 1024 + 12345, 100, v2ChunkSize, v2ChunkSize + 1, v2ChunkSize * 2 + 7]) {
         final audio = Uint8List.fromList(List.generate(size, (_) => rnd.nextInt(256)));
         final up = await drive.uploadNew(hub, File('${dir.path}/w$size.mp3')..writeAsBytesSync(audio));
         final r = await drive.openReader(up.id, warm: true);
