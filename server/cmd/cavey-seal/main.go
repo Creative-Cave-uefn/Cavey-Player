@@ -10,6 +10,7 @@
 // marked replace and the server updates them in place.
 //
 //	cavey-seal verify KEYFILE EXPORT_DIR OUT_DIR
+//	cavey-seal open   KEYFILE FILE_ID CIPHER_FILE OUT_FILE   (decrypt one stored object, e.g. library.json)
 //
 // The key file holds the 256-bit library key in hex. Keep several offline
 // copies: without it nothing on the server can be decrypted.
@@ -92,6 +93,15 @@ func run(args []string) error {
 			return err
 		}
 		return verify(v, args[2], args[3])
+	case "open":
+		if len(args) != 5 {
+			return errors.New("usage: open KEYFILE FILE_ID CIPHER_FILE OUT_FILE")
+		}
+		v, err := loadKey(args[1])
+		if err != nil {
+			return err
+		}
+		return openObject(v, args[2], args[3], args[4])
 	}
 	return fmt.Errorf("unknown command %s", args[0])
 }
@@ -515,4 +525,37 @@ func referencedIn(m *exportManifest, id string) bool {
 		}
 	}
 	return false
+}
+
+// openObject decrypts one stored object (the server's blob) to OUT.
+func openObject(v *vault.Vault, id, src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	raw := make([]byte, cryptoformat.V2HeaderSize)
+	if _, err := in.ReadAt(raw, 0); err != nil {
+		out.Close()
+		return err
+	}
+	h, err := cryptoformat.ParseV2Header(raw, st.Size())
+	if err != nil {
+		out.Close()
+		return err
+	}
+	if err := cryptoformat.DecryptV2Range(out, in, st.Size(), 0, h.PlainSize, v.Root, id); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	return out.Close()
 }

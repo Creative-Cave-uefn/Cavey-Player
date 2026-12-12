@@ -122,6 +122,17 @@ func TestSealVerifyRoundTrip(t *testing.T) {
 		t.Fatal("sealed blob contains plaintext")
 	}
 	// a different key cannot verify
+	// open: a stored object decrypts back to the song; the wrong ID is rejected
+	opened := filepath.Join(tmp, "opened")
+	if err := openObject(v, s.ID, filepath.Join(out, "blobs", s.ID), opened); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(opened); !bytes.Equal(got, song) {
+		t.Fatal("open: content differs")
+	}
+	if err := openObject(v, "1OtherFile000a", filepath.Join(out, "blobs", s.ID), filepath.Join(tmp, "x")); err == nil {
+		t.Fatal("open with a wrong id must fail")
+	}
 	other, _ := vault.New(bytes.Repeat([]byte{1}, 32))
 	if err := verify(other, export, out); err == nil {
 		t.Fatal("verify passed with another key")

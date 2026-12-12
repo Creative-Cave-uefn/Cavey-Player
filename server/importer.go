@@ -38,6 +38,9 @@ type importFile struct {
 	Modified int64  `json:"modified"`
 	Owner    string `json:"owner"` // Drive owner email; mapped to an account when one exists
 	Replace  bool   `json:"replace,omitempty"`
+	// ExpectVersion: replace only if the server copy is still at this version
+	// (library.json merged from a server download must not lose a newer edit).
+	ExpectVersion int64 `json:"expectVersion,omitempty"`
 }
 
 func (s *server) cliImport(ctx context.Context, args []string) error {
@@ -158,6 +161,9 @@ func (s *server) replaceRow(ctx context.Context, f importFile, blob string) erro
 	}
 	if folder != f.Folder {
 		return errors.New("file/folder kind differs from the server")
+	}
+	if f.ExpectVersion != 0 && version != f.ExpectVersion {
+		return fmt.Errorf("changed on the server meanwhile (version %d, merged from %d): download and merge again", version, f.ExpectVersion)
 	}
 	if version > 1 {
 		fmt.Printf("note: %s was changed on the server (version %d) and is replaced by the Drive copy\n", f.ID, version)
