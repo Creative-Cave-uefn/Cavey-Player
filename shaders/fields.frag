@@ -145,6 +145,8 @@ void main() {
   vec2 vd = q - vec2(uVoid.x * aspect, uVoid.y);
   float vr = max(uVoid.z, 0.01) * (0.85 + 0.3 * fbm(q * 2.2 + 11.0));
   float vk = uVoid.w * exp(-dot(vd, vd) / (vr * vr));
+  // Product rule; local void radius is treated as constant for this approximation.
+  grad = grad * (1.0 - vk) + D * vk * 2.0 * vd / (vr * vr);
   D *= 1.0 - vk;
   Dw *= 1.0 - 0.8 * vk;
 

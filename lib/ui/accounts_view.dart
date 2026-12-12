@@ -1534,10 +1534,14 @@ class _LookSectionState extends State<_LookSection> {
       sync();
       save();
     }
-    final preset = _presets.entries.where((entry) {
+    var preset = 'custom';
+    for (final entry in _presets.entries) {
       var i = 0;
-      return _fieldDefaults.keys.every((key) => (value(key) - entry.value[i++]).abs() < .005);
-    }).map((entry) => entry.key).firstOrNull ?? 'custom';
+      if (_fieldDefaults.keys.every((key) => (value(key) - entry.value[i++]).abs() < .005)) {
+        preset = entry.key;
+        break;
+      }
+    }
 
     Widget slider(String label, String key, double v, double min, double max, String hint) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -1611,7 +1615,7 @@ class _LookSectionState extends State<_LookSection> {
         slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость.'),
         ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
           slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Микропреломление и оптическая фаска.'),
-          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'Доля света фона, проходящего через стекло.'),
+          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'Доля света «Живого света», проходящего через панели. Без живого фона используется запасной материал.'),
         ]),
       ]),
       section('Движение и качество', [

@@ -44,14 +44,15 @@ vec3 noiseGrad(vec2 p) {
 // Кадр фона: сэмплер шейдера берёт ближайший пиксель, поэтому билинейная выборка вручную
 vec3 bgAt(vec2 uv) {
   uv = clamp(uv, vec2(0.0), vec2(1.0));
-  vec2 px = uv * uTex - 0.5;
+  vec2 px = clamp(uv * uTex - 0.5, vec2(0.0), uTex - 1.0);
   vec2 i = floor(px);
   vec2 f = px - i;
   vec2 inv = 1.0 / uTex;
   vec3 a = texture(uBg, (i + vec2(0.5, 0.5)) * inv).rgb;
-  vec3 b = texture(uBg, (i + vec2(1.5, 0.5)) * inv).rgb;
-  vec3 c = texture(uBg, (i + vec2(0.5, 1.5)) * inv).rgb;
-  vec3 d = texture(uBg, (i + vec2(1.5, 1.5)) * inv).rgb;
+  vec2 j = min(i + 1.0, uTex - 1.0);
+  vec3 b = texture(uBg, (vec2(j.x, i.y) + 0.5) * inv).rgb;
+  vec3 c = texture(uBg, (vec2(i.x, j.y) + 0.5) * inv).rgb;
+  vec3 d = texture(uBg, (j + 0.5) * inv).rgb;
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 

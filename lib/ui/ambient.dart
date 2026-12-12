@@ -407,7 +407,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   bool get _isFields => AmbientScope.style.value == 'fields';
 
-  /// «Живой свет» — 12–30 кадров в секунду по настройке качества, остальные фоны — 15
+  /// «Живой свет»: собственная частота, независимая от анимации интерфейса.
   void _styleChanged() {
     _fields.quality = FieldQuality.parse(AmbientScope.quality.value);
     final t = _ticker;
@@ -415,11 +415,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 66000);
     }
     _updateTicker();
-    if (_isFields) {
+    if (_isFields && _fields.quality != FieldQuality.off) {
       FieldsEngine.ensureLoaded();
       _kickStill();
-    } else if (_fields.frame.value != null) {
-      // Другой рисунок: кадр полей больше не нужен, стекло переходит в режим без фона
+    } else {
+      _still?.cancel();
+      // Other background or effects disabled: release the shared scene immediately.
       final old = _fields.frame.value;
       _fields.frame.value = null;
       old?.image.dispose();
@@ -429,18 +430,34 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   /// Тикер стоит (пауза, неподвижный фон, «меньше движения»), а трек или экран сменились: досчитываем переход
   /// короткой серией кадров, пока он не уляжется — фон не застывает на прошлой обложке
   Timer? _still;
+  int _stillAge = 0;
+  int _stillQuiet = 0;
+
+  void _visualVisibilityChanged() {
+    _updateTicker();
+    if (_hidden || windowAway.value || AmbientScope.suspended.value) {
+      _still?.cancel();
+    } else {
+      _kickStill();
+    }
+  }
+
   void _kickStill() {
-    if (!_isFields || !mounted || _hidden || windowAway.value || AmbientScope.suspended.value) return;
+    if (!_isFields || _fields.quality == FieldQuality.off || !mounted || _hidden || windowAway.value || AmbientScope.suspended.value) return;
     final t = _ticker;
     if (t is CappedTicker && !t.muted && _fields.frame.value != null) return;
-    _still?.cancel();
-    var n = 0;
+    // Keep an active timer alive when dragging a slider; continuous input must not starve rendering.
+    _stillQuiet = 0;
+    if (_still?.isActive ?? false) return;
+    _stillAge = 0;
     _still = Timer.periodic(const Duration(milliseconds: 80), (timer) {
       if (!mounted || !_isFields || _hidden || windowAway.value || AmbientScope.suspended.value) return timer.cancel();
       _fieldsFrame(0.08);
       final tk = _ticker;
       final running = tk is CappedTicker && !tk.muted;
-      if (running || (++n > 8 && !_fields.settling) || n > 90) timer.cancel();
+      _stillAge++;
+      _stillQuiet++;
+      if (running || (_stillQuiet > 8 && !_fields.settling) || _stillAge > 90) timer.cancel();
     });
   }
 
@@ -539,9 +556,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.quality.value = Services.of(context).settings.viewOf('ambient.quality', 'balanced');
     AmbientScope.style.addListener(_styleChanged);
     AmbientScope.quality.addListener(_styleChanged);
-    AmbientScope.mode.addListener(_updateTicker);
-    AmbientScope.suspended.addListener(_updateTicker);
-    windowAway.addListener(_updateTicker);
+    AmbientScope.mode.addListener(_visualVisibilityChanged);
+    AmbientScope.suspended.addListener(_visualVisibilityChanged);
+    windowAway.addListener(_visualVisibilityChanged);
     final covers = Services.of(context).covers;
     void changed() {
       _sync();
@@ -600,12 +617,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _fields.appearance.removeListener(_kickStill);
     _fields.lab.removeListener(_kickStill);
     SchedulerBinding.instance.removeTimingsCallback(_reportFieldTimings);
-    AmbientScope.mode.removeListener(_updateTicker);
+    AmbientScope.mode.removeListener(_visualVisibilityChanged);
     AmbientScope.style.removeListener(_styleChanged);
     AmbientScope.quality.removeListener(_styleChanged);
     _still?.cancel();
-    AmbientScope.suspended.removeListener(_updateTicker);
-    windowAway.removeListener(_updateTicker);
+    AmbientScope.suspended.removeListener(_visualVisibilityChanged);
+    windowAway.removeListener(_visualVisibilityChanged);
     _unlisten?.call();
     _ticker?.dispose();
     _auraMix.dispose();

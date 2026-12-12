@@ -165,6 +165,12 @@ void main() {
         e.reportRasterMicros(4000);
       }
       expect(e.adaptiveDown, closeTo(1.0, 0.001));
+      for (var i = 0; i < 12; i++) { e.reportRasterMicros(14000); }
+      e.quality = FieldQuality.high;
+      expect(e.adaptiveDown, 1.0);
+      e.quality = FieldQuality.still;
+      for (var i = 0; i < 50; i++) { e.reportRasterMicros(14000); }
+      expect(e.adaptiveDown, 1.0);
     });
 
     test('в статичном режиме движение плавно замирает, звук не действует', () {
