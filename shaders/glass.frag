@@ -82,7 +82,7 @@ void main() {
   vec2 outNormal = max(edge, 0.0);
   if (length(outNormal) < 0.001) outNormal = edge.x > edge.y ? vec2(1.0,0.0) : vec2(0.0,1.0);
   outNormal = sign(center) * normalize(outNormal);
-  float bevel = 1.0 - smoothstep(0.0, min(18.0, max(3.0, radius)), max(-d, 0.0));
+  float bevel = 1.0 - smoothstep(0.0, min(24.0, max(5.0, radius * 0.85)), max(-d, 0.0));
   bevel *= bevel;
 
   vec2 toUv = uSpan / uSize; // логический пиксель → координаты кадра
@@ -91,28 +91,24 @@ void main() {
   float lum = 0.0;
   if (uScatter.w > 0.5) {
     // Микропреломление: выборка смещается по нормали неровности
-    vec2 ruv = uv + (n * uMat.w - outNormal * uMat.w * 3.2 * bevel) * toUv;
+    float macro = min(32.0, uMat.w * 1.75);
+    vec2 ruv = uv + (n * min(2.6, uMat.w * 0.2) - outNormal * macro * bevel) * toUv;
     vec3 base = bgAt(ruv);
     // Неоднородное рассеивание: радиус зависит от шероховатости и меняется по полю неровностей,
     // шесть выборок по спирали, повёрнутой своим углом в каждой точке (рисунок стоит на месте)
     float r = uScatter.x * (0.35 + rough) * (1.0 + uScatter.y * (h - 0.5) * 2.0);
     col = base;
     if (r > 0.05 && rough > 0.01) {
-      float rot = hash12(phys) * 6.2831;
-      vec2 dir = vec2(cos(rot), sin(rot));
-      vec3 acc = vec3(0.0);
-      float count = rough < 0.30 ? 3.0 : 4.0;
-      for (int i = 0; i < 4; i++) {
-        if (float(i) < count) {
-          float rr = r * sqrt((float(i) + 0.5) / count);
-          acc += bgNear(ruv + dir * rr * toUv);
-          dir = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * dir;
-        }
-      }
-      col = mix(base, acc / count, clamp(rough * 1.25, 0.0, 0.9));
+      // Four fixed taps: no per-pixel trigonometry, square roots or loop.
+      vec2 stepUv = r * toUv;
+      vec3 acc = bgNear(ruv + vec2(0.85, 0.31) * stepUv)
+               + bgNear(ruv + vec2(-0.31, 0.85) * stepUv)
+               + bgNear(ruv + vec2(-0.85, -0.31) * stepUv)
+               + bgNear(ruv + vec2(0.31, -0.85) * stepUv);
+      col = mix(base, acc * 0.25, smoothstep(0.0, 0.72, rough));
     }
     if (bevel > 0.12 && uMat.w > 0.01) {
-      vec2 split = outNormal * toUv * uMat.w * 0.28 * bevel;
+      vec2 split = outNormal * toUv * min(2.6, uMat.w * 0.14) * bevel;
       vec3 rSample = bgNear(ruv + split);
       vec3 bSample = bgNear(ruv - split);
       col += vec3(rSample.r - base.r, 0.0, bSample.b - base.b) * bevel * 0.55;
@@ -126,12 +122,12 @@ void main() {
   }
 
   // Микротень неровностей: чуть меняет локальный контраст — матовая, «травлёная» фактура
-  col *= 1.0 + (h - 0.5) * 0.16 * uMat.z * (0.4 + rough);
+  col *= 1.0 + (h - 0.5) * 0.28 * uMat.z * rough;
 
   // Сатиновая поверхность: широкое мягкое отражение сверху и по наклону неровностей; оно подсвечивается
   // светом фона (ярче над яркой материей), а не живёт само по себе
   float top = 1.0 - clamp(local.y / max(uSize.y, 1.0), 0.0, 1.0);
-  float satin = uSurf.x * (0.55 * top * top + 0.45 * clamp(0.5 + n.y * 2.0, 0.0, 1.0)) * (0.25 + 1.3 * lum);
+  float satin = uSurf.x * (0.55 * top * top + 0.45 * clamp(0.5 + n.y * 2.0, 0.0, 1.0)) * (0.25 + 1.3 * lum) * (0.3 + 0.9 * rough);
   col += vec3(satin);
 
   // Тонкая световая кромка внутри края, сверху сильнее

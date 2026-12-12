@@ -48,10 +48,10 @@ class GlassMaterial {
     roughness: 0.3,
     microNormalScale: 1.7,
     microNormalStrength: 0.55,
-    refractionStrength: 1.2,
-    scatteringRadius: 10,
+    refractionStrength: 6.0,
+    scatteringRadius: 13,
     scatteringVariation: 0.5,
-    transmission: 0.6,
+    transmission: 0.70,
     surfaceTint: Color(0xFF0C0D14),
     surfaceReflection: 0.03,
     edgeReflection: 0.09,
@@ -64,14 +64,14 @@ class GlassMaterial {
     roughness: 0.4,
     microNormalScale: 1.35,
     microNormalStrength: 0.95,
-    refractionStrength: 2.4,
-    scatteringRadius: 12,
+    refractionStrength: 11.0,
+    scatteringRadius: 17,
     scatteringVariation: 0.85,
-    transmission: 0.72,
+    transmission: 0.82,
     surfaceTint: Color(0xFF101119),
-    surfaceReflection: 0.045,
-    edgeReflection: 0.14,
-    grainStrength: 0.016,
+    surfaceReflection: 0.065,
+    edgeReflection: 0.18,
+    grainStrength: 0.023,
     contrastProtection: 0.48,
   );
 
@@ -80,7 +80,7 @@ class GlassMaterial {
     roughness: 0.2,
     microNormalScale: 1.15,
     microNormalStrength: 0.45,
-    refractionStrength: 0.8,
+    refractionStrength: 2.5,
     scatteringRadius: 7,
     scatteringVariation: 0.4,
     transmission: 0.78,
@@ -220,12 +220,20 @@ class EtchedGlass extends StatelessWidget {
     final overlay = backdropBlur != null;
     Widget surface = _GlassSurface(material: material, radius: radius, useBackground: !overlay);
     if (overlay) {
-      surface = ClipRRect(
-        borderRadius: r,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: backdropBlur!, sigmaY: backdropBlur!, tileMode: TileMode.mirror),
-          child: surface,
-        ),
+      surface = ListenableBuilder(
+        listenable: FieldsEngine.instance.glassOptics,
+        child: surface,
+        builder: (context, child) {
+          final sigma = (backdropBlur! * FieldsEngine.instance.glassOptics.value.$1).clamp(0.0, 32.0).toDouble();
+          if (sigma < .1) return child!;
+          return ClipRRect(
+            borderRadius: r,
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp),
+              child: child,
+            ),
+          );
+        },
       );
     }
     return DecoratedBox(
@@ -330,6 +338,19 @@ class _GlassPainter extends CustomPainter {
       old.material != material || old.radius != radius || old.useBackground != useBackground || old.dpr != dpr;
 }
 
+/// Transmission multipliers map 0..1.25 to the full useful material range.
+double glassTransmission(double base, double multiplier) {
+  final v = multiplier.clamp(0.0, 1.25).toDouble();
+  return v <= 1 ? base * v : base + (0.96 - base) * ((v - 1) / .25);
+}
+
+/// Preserve the original overlay opacity at the default value, while allowing
+/// the user to go opaque or nearly transparent without changing material type.
+double glassFallbackOpacity(double base, double multiplier) {
+  final v = multiplier.clamp(0.0, 1.25).toDouble();
+  return v <= 1 ? 1 - (1 - base) * v : base * (1 - .85 * ((v - 1) / .25));
+}
+
 /// Рисует стеклянную поверхность [size] в точке окна [origin]. Общая для всех панелей и для снимков в тестах
 void paintGlass(
   Canvas canvas,
@@ -352,7 +373,7 @@ void paintGlass(
   final rough = (m.roughness * optics.$1 * (lab?.glassRoughness ?? 1)).clamp(0.0, 1.0).toDouble();
   final refr = lab != null && !lab.glassRefractionOn ? 0.0 : m.refractionStrength * optics.$2 * (lab?.glassRefraction ?? 1);
   final scatter = lab != null && !lab.glassScatterOn ? 0.0 : m.scatteringRadius * optics.$1 * (lab?.glassScatter ?? 1);
-  final grain = lab != null && !lab.glassGrainOn ? 0.0 : m.grainStrength * 3.0 * grainGain;
+  final grain = lab != null && !lab.glassGrainOn ? 0.0 : m.grainStrength * 5.0 * grainGain;
   var i = 0;
   void f(double v) => s.setFloat(i++, v);
   f(size.width);
@@ -371,13 +392,14 @@ void paintGlass(
   f(refr);
   f(scatter);
   f(m.scatteringVariation);
-  f((m.transmission * optics.$3).clamp(0.0, 0.9).toDouble());
+  f(glassTransmission(m.transmission, optics.$3));
   f(frame != null ? 1 : 0);
-  final tint = frame != null ? m.surfaceTint : m.fallbackTint;
+  final tint = frame != null || m.fallbackOpacity <= .12 ? m.surfaceTint : m.fallbackTint;
   f(tint.r);
   f(tint.g);
   f(tint.b);
-  f(frame != null ? 1 : m.fallbackOpacity);
+  final fallbackBase = m.fallbackOpacity <= .12 ? .24 : m.fallbackOpacity;
+  f(frame != null ? 1 : glassFallbackOpacity(fallbackBase, optics.$3));
   f(m.surfaceReflection);
   f(m.edgeReflection);
   f(grain);

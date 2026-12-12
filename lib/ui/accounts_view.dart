@@ -1631,10 +1631,13 @@ class _LookSectionState extends State<_LookSection> {
             case AppearanceSection.glass:
               return section('Стекло', [
         slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
-        slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость.'),
+        slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость; также меняет размытие всплывающих окон.'),
         ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
-          slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Микропреломление и оптическая фаска.'),
-          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'Доля света «Живого света», проходящего через панели. Без живого фона используется запасной материал.'),
+          if (fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off)
+            slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Преломление живого света в фасках плеера и боковой панели.'),
+          if (!fields || FieldQuality.parse(settings.view['ambient.quality']) == FieldQuality.off)
+            const Text('Преломление доступно только с включённым «Живым светом».', style: TextStyle(color: C.faint, fontSize: 12)),
+          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
         ]),
               ]);
             case AppearanceSection.motion:
