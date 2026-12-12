@@ -185,7 +185,10 @@ class VpsSession {
   /// Запрос к API. GET повторяется при обрыве и 5xx; изменяющие запросы — только при 401 (после обновления токена).
   /// [firstByte] — сколько ждать заголовков ответа. Запрос, попавший в «мёртвое» соединение из пула
   /// (сон, смена сети), иначе висит весь [timeout]: при старте трека mpv сдаётся через 30 с раньше,
-  /// чем мы успели бы повторить. Зависший запрос обрываем — сокет не вернётся в пул — и сразу повторяем
+  /// чем мы успели бы повторить. Зависший запрос обрываем — сокет не вернётся в пул — и сразу повторяем.
+  /// С [firstByte] то же правило и для тела ответа: данные не шли дольше [firstByte] — обрыв и повтор.
+  /// Так ведёт себя «заморозка» зарубежных хостингов у части провайдеров РФ: первые килобайты приходят,
+  /// потом соединение молча замирает. Замирает не каждое — новое соединение обычно проходит
   Future<http.Response> send(String method, String path,
       {Map<String, String>? query,
       Map<String, String>? headers,
@@ -211,10 +214,24 @@ class VpsSession {
           cancel();
           throw TimeoutException('Сервер Cavey не начал отвечать', firstByte ?? timeout);
         });
-        res = await http.Response.fromStream(streamed).timeout(timeout, onTimeout: () {
+        Stream<List<int>> data = streamed.stream;
+        if (firstByte != null) {
+          data = data.timeout(firstByte, onTimeout: (sink) {
+            cancel();
+            sink.addError(TimeoutException('Ответ сервера Cavey замер', firstByte));
+            sink.close();
+          });
+        }
+        final bytes = await http.ByteStream(data).toBytes().timeout(timeout, onTimeout: () {
           cancel();
           throw TimeoutException('Ответ сервера Cavey оборвался', timeout);
         });
+        res = http.Response.bytes(bytes, streamed.statusCode,
+            request: streamed.request,
+            headers: streamed.headers,
+            isRedirect: streamed.isRedirect,
+            persistentConnection: streamed.persistentConnection,
+            reasonPhrase: streamed.reasonPhrase);
       } catch (e) {
         if (reading && _retryable(e) && attempt + 1 < attempts) {
           await Future<void>.delayed(DriveApi.retryDelay(attempt));
