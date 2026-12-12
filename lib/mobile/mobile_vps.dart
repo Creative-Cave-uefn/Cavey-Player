@@ -27,8 +27,9 @@ class AndroidSecrets implements SecretStore {
   Future<void> delete(String name) => _s.delete(key: name);
 }
 
-/// ID-токен Google (aud = Web Client ID). Доступа к Диску не запрашивает
+/// ID-токен Google: браузерный вход Android-клиента (aud = Android Client ID) или Google Play (aud = Web Client ID). Доступа к Диску не запрашивает
 Future<String> mobileGoogleIdToken() async {
+  if (mobileAndroidClientId.isNotEmpty) return mobileBrowserIdToken();
   if (mobileWebClientId.isEmpty) throw AuthException('Не задан GOOGLE_WEB_CLIENT_ID при сборке APK');
   final g = GoogleSignIn.instance;
   await g.initialize(serverClientId: mobileWebClientId);

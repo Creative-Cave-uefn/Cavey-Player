@@ -374,3 +374,53 @@ class MobileAccountManager extends AccountManager {
     }
   }
 }
+
+/// Вход Google в браузере телефона только для подтверждения почты (openid email) — для сервера Cavey.
+/// Возвращает ID-токен (aud = Android Client ID). Доступа к Диску не запрашивает.
+Future<String> mobileBrowserIdToken() async {
+  const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~';
+  final r = Random.secure();
+  String rand(int n) => List.generate(n, (_) => chars[r.nextInt(chars.length)]).join();
+  final verifier = rand(64);
+  final challenge = base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
+  final state = rand(24);
+  final waiting = Completer<String>();
+  const channel = MethodChannel('cavey/auth');
+  channel.setMethodCallHandler((call) async {
+    if (call.method == 'redirect' && !waiting.isCompleted) waiting.complete(call.arguments as String);
+  });
+  try {
+    final url = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
+      'client_id': mobileAndroidClientId,
+      'redirect_uri': _redirectUri,
+      'response_type': 'code',
+      'scope': 'openid email profile',
+      'code_challenge': challenge,
+      'code_challenge_method': 'S256',
+      'prompt': 'select_account',
+      'state': state,
+    });
+    if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      throw AuthException('Не получилось открыть браузер для входа');
+    }
+    final back = Uri.parse(await waiting.future.timeout(const Duration(minutes: 5),
+        onTimeout: () => throw AuthException('Вход не завершён за 5 минут. Попробуйте ещё раз.')));
+    final q = back.queryParameters;
+    if (q['error'] != null) throw AuthException('Google отклонил вход: ${q['error']}');
+    if (q['state'] != state || q['code'] == null) throw AuthException('Ответ от Google не прошёл проверку. Попробуйте ещё раз.');
+    final res = await http.post(Uri.parse('https://oauth2.googleapis.com/token'), body: {
+      'code': q['code']!,
+      'client_id': mobileAndroidClientId,
+      'redirect_uri': _redirectUri,
+      'grant_type': 'authorization_code',
+      'code_verifier': verifier,
+    }).timeout(const Duration(seconds: 30));
+    final body = jsonDecode(res.body);
+    final id = body is Map ? '${body['id_token'] ?? ''}' : '';
+    if (res.statusCode != 200 || id.isEmpty) throw AuthException('Google не вернул подтверждение входа');
+    return id;
+  } finally {
+    channel.setMethodCallHandler(null);
+  }
+}
+
