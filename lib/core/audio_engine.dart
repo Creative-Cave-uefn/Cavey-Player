@@ -71,7 +71,19 @@ class MpvEngine implements AudioEngine {
       }
       if (++logged <= 20) AppLog.info('mpv ${l.level} [${l.prefix}] ${l.text.trim()}');
     });
+    unawaited(_tuneNetwork());
     if (Platform.isAndroid) unawaited(_tuneAndroidAudio());
+  }
+
+  /// media_kit ставит mpv таймаут сети 5 с. Трек с Cavey VPS открывается через локальный прокси, которому
+  /// нужно несколько запросов к серверу (размер, заголовок, первые куски): при пинге ~200 мс и занятой линии
+  /// это больше 5 с, и mpv бросал трек с «Failed to open». 30 с хватает с запасом
+  Future<void> _tuneNetwork() async {
+    try {
+      await (_p.platform as NativePlayer).setProperty('network-timeout', '30');
+    } catch (e) {
+      AppLog.warn('Таймаут сети mpv', e);
+    }
   }
 
   final Player _p = Player(configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn));
