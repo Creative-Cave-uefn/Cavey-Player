@@ -642,6 +642,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   /// Г8: окно свёрнуто или спрятано в трей — фон не рисует кадры
   @override
+  void didHaveMemoryPressure() {
+    _trimBackgroundCache(1);
+    if (mounted) Services.of(context).covers.trimMemory(aggressive: true);
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _hidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     _updateTicker();
@@ -870,13 +876,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
           builder: (context, style, cover) => style == 'fields'
               ? ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
-                  builder: (context, look, _) => CustomPaint(
-                    painter: FieldsPainter(
-                      engine: _fields,
-                      bright: 1.0,
-                      dpr: MediaQuery.devicePixelRatioOf(context),
-                    ),
-                    child: const SizedBox.expand(),
+                  builder: (context, look, _) => FieldsSurface(
+                    engine: _fields,
+                    bright: 1.0,
+                    dpr: MediaQuery.devicePixelRatioOf(context),
                   ),
                 )
               : style == 'prism'

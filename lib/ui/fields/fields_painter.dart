@@ -4,15 +4,54 @@ import 'package:flutter/material.dart';
 
 import 'engine.dart';
 
+/// Own the shader for the lifetime of the mounted surface, rather than a painter
+/// that can be replaced during a settings or cover rebuild.
+class FieldsSurface extends StatefulWidget {
+  final FieldsEngine engine;
+  final double bright, dpr;
+  const FieldsSurface({super.key, required this.engine, required this.bright, required this.dpr});
+  @override
+  State<FieldsSurface> createState() => _FieldsSurfaceState();
+}
+
+class _FieldsSurfaceState extends State<FieldsSurface> {
+  ui.FragmentShader? _shader;
+  ui.FragmentShader _shaderOf(ui.FragmentProgram program) =>
+      _shader ??= program.fragmentShader();
+  void _release() {
+    _shader?.dispose();
+    _shader = null;
+  }
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: FieldsPainter(engine: widget.engine, bright: widget.bright,
+      dpr: widget.dpr, shaderOf: _shaderOf, releaseShader: _release),
+    child: const SizedBox.expand(),
+  );
+}
+
 /// Фон «Живой свет» на экране: кадр поля (считается в тике, в уменьшенном размере) растягивается на окно,
 /// сверху — фотографическое зерно во всё разрешение. Стекло берёт тот же кадр, но без зерна
 class FieldsPainter extends CustomPainter {
   final FieldsEngine engine;
   final double bright;
   final double dpr;
-  FieldsPainter({required this.engine, required this.bright, required this.dpr}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab]));
+  final ui.FragmentShader Function(ui.FragmentProgram)? shaderOf;
+  final VoidCallback? releaseShader;
+  FieldsPainter({required this.engine, required this.bright, required this.dpr,
+    this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab]));
 
   ui.FragmentShader? _grain;
+  void _releaseGrain() {
+    releaseShader?.call();
+    _grain?.dispose();
+    _grain = null;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -20,6 +59,7 @@ class FieldsPainter extends CustomPainter {
     final f = engine.frame.value;
     final rect = Offset.zero & size;
     if (f == null) {
+      _releaseGrain();
       // Фон выключен в настройках качества (или шейдер ещё грузится): спокойный свет основного цвета палитры
       final pal = engine.paletteNow;
       canvas.drawRect(rect, Paint()..color = pal.base.toColor());
@@ -31,7 +71,7 @@ class FieldsPainter extends CustomPainter {
     final program = FieldsEngine.grainProgram;
     final amount = engine.grainAmount;
     if (program != null && amount > 0) {
-      final g = _grain ??= program.fragmentShader();
+      final g = shaderOf?.call(program) ?? (_grain ??= program.fragmentShader());
       g
         ..setFloat(0, size.width)
         ..setFloat(1, size.height)
@@ -43,6 +83,7 @@ class FieldsPainter extends CustomPainter {
         ..setImageSampler(0, f.image);
       canvas.drawRect(rect, Paint()..shader = g);
     } else {
+      _releaseGrain();
       final paint = Paint()..filterQuality = FilterQuality.medium;
       if ((bright - 1).abs() > 0.01) {
         paint.colorFilter = ColorFilter.matrix([bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, 1, 0]);

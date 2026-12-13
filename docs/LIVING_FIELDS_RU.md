@@ -133,3 +133,5 @@ scatteringVariation, transmission, surfaceTint, surfaceReflection, edgeReflectio
 - Glass shader owned by surface state, not successive CustomPainter instances.
 - Beat analysis reads 256 frames per block in worker, cap at 3 hours, 8 MiB cached-map target (one current map may exceed it). Lyrics and karaoke retained entry counts 160/80. VPS explicit image/cover requests share byte-limited 24 MiB LRU keyed by asset ID; embedded art remains track-specific. Manifest parsing unchanged.
 - PerfLog emits process RSS/peak and Flutter image-cache statistics; not GPU memory or FFmpeg child RSS. No build/test execution requested. Runtime regression and memory profiling remain necessary.
+
+Grain shader now belongs to the mounted FieldsSurface and is released on disable/no-frame/unmount. OS memory pressure trims cover and background caches. Diagnostics include cached beat maps; the isolate file reader captures only the path.

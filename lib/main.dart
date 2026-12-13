@@ -14,6 +14,7 @@ import 'ui/smooth_scroll.dart';
 import 'core/autostart.dart';
 import 'core/log.dart';
 import 'core/perf.dart';
+import 'core/beat_map.dart';
 import 'core/visibility.dart';
 import 'core/share_link.dart';
 import 'core/single_instance.dart';
@@ -73,7 +74,8 @@ Future<void> main(List<String> args) async {
     }
     PerfLog.configureImageCache();
     final app = await AppServices.create();
-    PerfLog.memoryDetails = () => 'обложки ${(app.covers.memoryBytes / 1048576).toStringAsFixed(1)} МиБ';
+    PerfLog.memoryDetails = () => 'обложки ${(app.covers.memoryBytes / 1048576).toStringAsFixed(1)} МиБ, '
+        'ритм ${(BeatTracker.of(app.player).memoryBytes / 1048576).toStringAsFixed(1)} МиБ';
     windowAway.addListener(() {
       PerfLog.configureImageCache(lowMemory: windowAway.value);
       if (windowAway.value) app.covers.trimMemory();

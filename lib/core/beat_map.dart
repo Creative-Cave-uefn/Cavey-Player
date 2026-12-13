@@ -173,6 +173,9 @@ class BeatMap {
   }
 }
 
+// Keep the isolate closure outside BeatTracker so it cannot capture the player.
+Future<BeatMap?> _readBandMap(String path) => Isolate.run(() => BeatMap.fromBandFile(path));
+
 /// Карты ударов для треков, которые играют сейчас. Одна на плеер
 class BeatTracker {
   final PlayerController player;
@@ -271,7 +274,7 @@ class BeatTracker {
       try {
         final path = raw.path;
         if (player.current?.id == id) {
-          m = await Isolate.run(() => BeatMap.fromBandFile(path));
+          m = await _readBandMap(path);
         }
       } finally {
         try { await raw.delete(); } catch (_) {}
