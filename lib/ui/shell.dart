@@ -50,6 +50,7 @@ import 'pin_drag.dart';
 import 'queue_panel.dart';
 import 'fields/engine.dart' show FieldsEngine, fieldProfileFor;
 import 'fields/glass.dart';
+import 'sidebar_ink.dart';
 import 'secret_settings.dart';
 import 'wrapped_view.dart' show WrappedLauncherPage, WrappedNavGlow, wrappedEnabled, kWrappedYear;
 
@@ -887,7 +888,7 @@ class _SidebarHostState extends State<_SidebarHost> with SingleTickerProviderSta
                   alignment: Alignment.topLeft,
                   minWidth: 240,
                   maxWidth: 240,
-                  child: _Sidebar(t: _t),
+                  child: SidebarInkLayer(child: _Sidebar(t: _t)),
                 ),
               ),
             ),
@@ -1187,8 +1188,8 @@ class _PlaylistsHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 0, 4, 4),
       child: Row(children: [
         Expanded(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
+          child: SidebarAction(
+            radius: 8,
             onTap: () => nav.go(const Nav('collection')),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
@@ -1401,14 +1402,14 @@ class _SideRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = selected ? C.text : C.muted;
-    final body = InkWell(
+    final body = SidebarAction(
       onTap: onTap,
       onSecondaryTapUp: (d) => _showSideMenu(context, entry, d.globalPosition),
-      borderRadius: BorderRadius.circular(8),
+      radius: 8,
+      background: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : Colors.transparent,
       child: Container(
         height: 46,
         padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 9),
-        decoration: BoxDecoration(color: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : null, borderRadius: BorderRadius.circular(8)),
         child: Row(
           mainAxisAlignment: compact ? MainAxisAlignment.center : MainAxisAlignment.start,
           children: [
@@ -1587,15 +1588,12 @@ class _NavItem extends StatelessWidget {
     final fade = (1 - t * 1.5).clamp(0.0, 1.0);
     // Подсветка выбранного пункта сужается вместе с панелью: 220 → 52
     final width = 220 - (220 - 52) * t;
-    Widget body = InkWell(
+    Widget body = SidebarAction(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
+      radius: 12,
+      background: selected ? Color.alphaBlend(C.accent.withAlpha(40), C.hover) : Colors.transparent,
+      child: SizedBox(
         height: 40,
-        decoration: BoxDecoration(
-          color: selected ? Color.alphaBlend(C.accent.withAlpha(40), C.hover) : null,
-          borderRadius: BorderRadius.circular(12),
-        ),
         // Содержимое всегда выложено на полную ширину, лишнее обрезает край подсветки
         child: ClipRect(
           child: OverflowBox(
