@@ -92,6 +92,11 @@ class _FieldsLabPanelState extends State<FieldsLabPanel> {
             'адаптивное уменьшение ×${engine.adaptiveDown.toStringAsFixed(2)} · звук: бас ${engine.bass.toStringAsFixed(2)}, середина ${engine.mid.toStringAsFixed(2)}, верх ${engine.high.toStringAsFixed(2)}',
             style: const TextStyle(color: C.faint, fontSize: 12.5, height: 1.45),
           ),
+          if (engine.composition case final fingerprint?) ...[
+            const SizedBox(height: 6),
+            Text('Композиция (приближённая оценка): ${(fingerprint.coverage*100).round()}% площади · '
+                '${fingerprint.components} связных областей', style: const TextStyle(color: C.faint, fontSize: 12)),
+          ],
           const SizedBox(height: 12),
           // Палитра: семь ролей
           Row(children: [

@@ -328,7 +328,9 @@ class FieldPalette {
       }
     }
     acc ??= second.withLch(l: math.max(.68, second.l));
-    final sat = (info.chroma / 0.09).clamp(0.6, 1.25);
+    // Black pixels are negative space, not evidence that a salient hue is dull.
+    final accentChroma = (primary.chroma + second.chroma) * 0.5;
+    final sat = (math.max(info.chroma, accentChroma * 0.62) / 0.09).clamp(0.85, 1.25);
     return _build(primary, second, acc, sat);
   }
 

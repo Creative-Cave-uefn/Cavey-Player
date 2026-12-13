@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'oklab.dart';
 import 'palette.dart';
 import 'states.dart';
+import 'composition.dart';
 
 /// Профиль интенсивности: один материал, разная сила под задачу экрана
 enum FieldProfile {
@@ -140,6 +141,10 @@ class FieldsEngine {
   FieldKind? previousKind;
   final List<FieldKind> _history = [];
   int _variant = 0;
+  int _transition = 0;
+  double _compositionAspect = 16 / 9;
+  final List<CompositionFingerprint> _compositions = [];
+  CompositionFingerprint? get composition => _compositions.isEmpty ? null : _compositions.last;
   double _nextMorphIn = 14;
 
   /// Жёсткость пружины геометрии: при смене трека выше (3–7 с), в обычном морфинге ниже (10–25 с)
@@ -256,7 +261,7 @@ class FieldsEngine {
 
   FieldKind _pickFor({bool first = false}) {
     final seed = first ? dna.track ^ dna.album ^ 0x517cc1b7
-        : dna.track ^ (_variant * 104729) ^ DateTime.now().millisecondsSinceEpoch;
+        : dna.track ^ (_variant * 104729) ^ (_transition * 65537);
     final calm = profile == FieldProfile.library || profile == FieldProfile.home || profile == FieldProfile.lyrics;
     return dna.choose(math.Random(seed), recent: _history, calm: calm);
   }
@@ -266,7 +271,18 @@ class FieldsEngine {
     kind = k;
     _history.add(k);
     if (_history.length > 8) _history.removeAt(0);
-    final raw = makeState(k, dna, _variant + lab.seed * 13);
+    final variant = _variant + (lab.enabled ? lab.seed * 13 : 0);
+    final FieldParams raw;
+    final CompositionFingerprint fingerprint;
+    if (lab.enabled && lab.lockKind != null) {
+      raw = makeState(k, dna, variant);
+      fingerprint = CompositionFingerprint.of(raw, aspect: _compositionAspect);
+    } else {
+      (raw, fingerprint) = chooseComposition(k, dna, variant, _compositions, aspect: _compositionAspect);
+    }
+    _compositions.add(fingerprint);
+    if (_compositions.length > 4) _compositions.removeAt(0);
+    _transition++;
     _target = alignTarget(_p, raw);
     placeHidden(_p, _target);
     if (trackChange) _geoBoost = 1;
@@ -274,7 +290,7 @@ class FieldsEngine {
   }
 
   double _morphPeriod() {
-    final r = math.Random(dna.track ^ _history.length);
+    final r = math.Random(dna.track ^ (_transition * 104729) ^ (_variant * 65537));
     return (10 + r.nextDouble() * 15) * _prof[6];
   }
 
@@ -386,16 +402,19 @@ class FieldsEngine {
   FieldParams frameParams() {
     final p = Float64List.fromList(_p);
     final t = time;
+    final motion = p[P.motion].clamp(0.0, 1.0);
+    final drift = .65 + .7 * motion;
+    final fold = 1.35 - .7 * motion;
     // Микродвижение 5–15 с: у каждой массы свои периоды, ничего не движется синхронно
     for (var i = 0; i < 3; i++) {
       final b = P.src(i);
       // Фазы постоянные для каждой массы: от трека они не зависят, иначе смена трека дёрнула бы форму
       final ph = i * 2.1 + 0.9;
-      p[b + P.cx] += 0.028 * math.sin(t * 2 * math.pi / (9.0 + i * 2.7) + ph);
-      p[b + P.cy] += 0.022 * math.sin(t * 2 * math.pi / (12.5 - i * 1.9) + ph * 1.3);
+      p[b + P.cx] += 0.028 * drift * math.sin(t * 2 * math.pi / (9.0 + i * 2.7) + ph);
+      p[b + P.cy] += 0.022 * drift * math.sin(t * 2 * math.pi / (12.5 - i * 1.9) + ph * 1.3);
       p[b + P.ang] += 0.09 * math.sin(t * 2 * math.pi / (14.0 + i * 1.3) + ph * 0.7);
       p[b + P.w] *= 1 + 0.08 * math.sin(t * 2 * math.pi / (6.5 + i * 2.3) + ph * 1.9);
-      p[b + P.bend] += 0.12 * math.sin(t * 2 * math.pi / (11.0 + i * 3.1) + ph * 0.4);
+      p[b + P.bend] += 0.12 * fold * math.sin(t * 2 * math.pi / (11.0 + i * 3.1) + ph * 0.4);
     }
     p[P.voidR] *= 1 + 0.06 * math.sin(t * 2 * math.pi / 13.0);
     // Композиция профиля: в медиатеке массы уходят к краям, центр — спокойный
@@ -465,6 +484,7 @@ class FieldsEngine {
   void render(ui.Size logical, {double dpr = 1.0}) {
     final program = FieldsEngine.program;
     if (program == null || logical.isEmpty) return;
+    _compositionAspect = (logical.width / logical.height).clamp(.45, 3.5).toDouble();
     final sw0 = DateTime.now();
     final down = quality.down * _adaptiveDown;
     // Use physical pixel density but bound the intermediate to ~1.5M pixels.
@@ -545,6 +565,18 @@ class FieldsEngine {
       f(c.a);
       f(c.b);
     }
+    // Appended uniform ABI: 3 vec4 curve controls, then material vec4.
+    for (var k = P.curve(0); k < P.focus; k++) {
+      f(p[k]);
+    }
+    f(p[P.focus]);
+    f(p[P.contrast]);
+    f(p[P.spread]);
+    final a = _role(6), primary = _role(3), secondary = _role(4);
+    final separation = math.min(hueDelta(a.hue, primary.hue).abs(), hueDelta(a.hue, secondary.hue).abs());
+    final third = ((separation - 30) / 30).clamp(0.0, 1.0) *
+        ((a.chroma - .035) / .05).clamp(0.0, 1.0);
+    f(third.toDouble());
   }
 
   /// Сила зерна фона (для отдельного прохода во всё разрешение)

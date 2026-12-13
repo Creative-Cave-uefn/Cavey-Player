@@ -28,7 +28,11 @@ abstract final class P {
   static const exposure = 36, negative = 37, contact = 38;
   static const lightX = 39, lightY = 40;
   static const seedX = 41, seedY = 42;
-  static const count = 43;
+  // Four continuously interpolated curve controls per source:
+  // influence, S-bend, width taper, one-sided spread.
+  static int curve(int i) => 43 + i * 4;
+  static const focus = 55, contrast = 56, spread = 57, motion = 58;
+  static const count = 59;
 
   static bool isAngle(int i) => i < 24 && i % 8 == ang;
 }
@@ -281,6 +285,118 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
       p[P.contact] = 0.4;
       p[P.exposure] = 1.05;
   }
+  // Layout selection is independent of family selection. Each layout remains
+  // possible, with gentle family-specific preferences rather than hard locks.
+  final layoutWeights = switch (kind) {
+    FieldKind.terrain => [3.0, 2.0, 2.6, 1.4, 1.0, 1.0],
+    FieldKind.fold => [1.0, 4.0, 2.0, 1.2, .7, .8],
+    FieldKind.contact => [3.5, 1.2, 1.0, 1.0, 2.0, .8],
+    FieldKind.voidField => [1.1, 1.5, 1.4, 4.0, 1.0, 1.3],
+    FieldKind.islands => [2.3, .9, .8, 1.0, 4.0, .8],
+    FieldKind.diffused => [1.2, 1.0, 1.6, 1.3, .9, 4.0],
+  };
+  var ticket = r.nextDouble() * layoutWeights.fold<double>(0, (a, b) => a + b);
+  var layout = 0;
+  while (layout < layoutWeights.length - 1 && ticket >= layoutWeights[layout]) {
+    ticket -= layoutWeights[layout++];
+  }
+  void curve(int i, double influence, double twist, double taper, double spread) {
+    final b = P.curve(i);
+    p[b] = influence;
+    p[b + 1] = twist;
+    p[b + 2] = taper;
+    p[b + 3] = spread;
+  }
+  p[P.focus] = switch (kind) {
+    FieldKind.fold => .85, FieldKind.contact => .75, FieldKind.diffused => .15, _ => .45,
+  };
+  p[P.contrast] = .45;
+  p[P.spread] = .35;
+  p[P.motion] = r.nextDouble();
+  switch (layout) {
+    case 0:
+      // Preserve the familiar masses as one legitimate outcome.
+      for (var i = 0; i < 3; i++) {
+        curve(i, .08 + r.nextDouble() * .24, j(.15), .12, j(.25));
+      }
+      break;
+    case 1:
+      // Long open curve; independently varying secondary light is optional.
+      final angle = j(1.35);
+      src(0, j(.18), j(.16), .95 + r.nextDouble() * .48, .105 + r.nextDouble() * .10,
+          angle, j(.65), 1.12, r.nextBool() ? 0 : 1);
+      curve(0, .95, j(.95), .45 + r.nextDouble() * .45, j(.65));
+      src(1, j(.18), j(.12), .68, .25, angle + j(.25), j(.25), r.nextDouble() * .24, .65);
+      curve(1, .7, j(.35), .15, j(.5));
+      p[P.src(2) + P.w] *= .12;
+      p[P.voidW] *= .35;
+      p[P.thr] = .23;
+      p[P.soft] = .14;
+      p[P.focus] = .72;
+      p[P.spread] = .72;
+      break;
+    case 2:
+      // Edge-anchored sheet / horizon: not a closed blob.
+      final side = r.nextBool() ? 1.0 : -1.0;
+      final angle = j(.48) + (r.nextBool() ? 0 : 1.15);
+      src(0, j(.16), side * (.25 + j(.07)), 1.45, .16 + r.nextDouble() * .14,
+          angle, j(.25), 1.0, r.nextBool() ? 0 : 1);
+      curve(0, .98, j(.28), .15, side * .8);
+      src(1, j(.28), side * .42, .85, .32, angle, j(.18), .12 + r.nextDouble() * .18, .75);
+      curve(1, .7, j(.2), .1, side * .6);
+      p[P.src(2) + P.w] *= .2;
+      p[P.voidW] *= .25;
+      p[P.thr] = .22;
+      p[P.soft] = .17;
+      p[P.focus] = .56;
+      p[P.spread] = .8;
+      break;
+    case 3:
+      // A soft negative field carves a continuous boundary out of a wide sheet.
+      final angle = j(1.0);
+      src(0, j(.12), j(.14), .85, .4, angle, j(.3), 1.05, 0);
+      curve(0, .5, j(.45), .2, j(.6));
+      src(1, j(.32), j(.26), .52, .26, angle + j(.5), j(.35), .2 + r.nextDouble() * .32, 1);
+      curve(1, .35, j(.3), .2, j(.5));
+      p[P.src(2) + P.w] *= .2;
+      p[P.voidX] = j(.24);
+      p[P.voidY] = j(.19);
+      p[P.voidR] = .28 + r.nextDouble() * .17;
+      p[P.voidW] = .88;
+      p[P.thr] = .27;
+      p[P.focus] = .52;
+      p[P.spread] = .65;
+      break;
+    case 4:
+      // Islands vary in scale, strength, location and aspect, not just rotation.
+      final side = r.nextBool() ? 1.0 : -1.0;
+      src(0, side * (.22 + j(.09)), .16 + j(.2), .43 + j(.10), .15 + r.nextDouble() * .1,
+          j(1.3), j(.45), 1.05, 0);
+      src(1, -side * (.35 + j(.1)), -.23 + j(.15), .16 + r.nextDouble() * .1, .10 + r.nextDouble() * .07,
+          j(1.4), j(.35), .35 + r.nextDouble() * .38, 1);
+      curve(0, .35 + r.nextDouble() * .35, j(.4), .3, j(.5));
+      curve(1, .2, j(.2), .15, j(.3));
+      p[P.src(2) + P.w] *= r.nextDouble() * .75;
+      p[P.voidW] *= .35;
+      p[P.focus] = .42;
+      break;
+    case 5:
+      // A low-energy, very broad atmosphere is also a first-class composition.
+      src(0, j(.3), (r.nextBool() ? 1 : -1) * (.28 + j(.1)), 1.05, .43,
+          j(.8), j(.28), .64, 0);
+      src(1, j(.35), j(.35), .63, .34, j(.8), j(.25), .2 + r.nextDouble() * .3, 1);
+      curve(0, .48, j(.3), .12, j(.65));
+      curve(1, .2, j(.15), .1, j(.4));
+      p[P.src(2) + P.w] *= .2;
+      p[P.voidW] *= .45;
+      p[P.thr] = .22;
+      p[P.soft] = .32;
+      p[P.wide] = .8;
+      p[P.focus] = .14;
+      p[P.contrast] = .18;
+      p[P.spread] = .85;
+      break;
+  }
   return p;
 }
 
@@ -312,7 +428,8 @@ FieldParams alignTarget(FieldParams cur, FieldParams target) {
       final a = P.src(i), b = P.src(perm[i]);
       final wa = cur[a + P.w], wb = target[b + P.w];
       final dx = cur[a + P.cx] - target[b + P.cx], dy = cur[a + P.cy] - target[b + P.cy];
-      cost += (dx * dx + dy * dy) * math.min(wa, wb) + (wa - wb).abs() * 0.05;
+      final shape = (cur[P.curve(i)] - target[P.curve(perm[i])]).abs();
+      cost += ((dx * dx + dy * dy) + .04 * shape) * math.min(wa, wb) + (wa - wb).abs() * 0.05;
     }
     if (cost < bestCost) {
       bestCost = cost;
@@ -324,6 +441,9 @@ FieldParams alignTarget(FieldParams cur, FieldParams target) {
     final a = P.src(i), b = P.src(best[i]);
     for (var k = 0; k < 8; k++) {
       out[a + k] = target[b + k];
+    }
+    for (var k = 0; k < 4; k++) {
+      out[P.curve(i) + k] = target[P.curve(best[i]) + k];
     }
     if (out[a + P.w] < 0.02) {
       // Гаснет на месте

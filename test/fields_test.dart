@@ -4,6 +4,7 @@ import 'package:cave_player/ui/fields/engine.dart';
 import 'package:cave_player/ui/fields/oklab.dart';
 import 'package:cave_player/ui/fields/palette.dart';
 import 'package:cave_player/ui/fields/states.dart';
+import 'package:cave_player/ui/fields/composition.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// «Живой свет»: палитра, ДНК, состояния и непрерывность морфинга (без отрисовки)
@@ -115,6 +116,52 @@ void main() {
       expect(picks.toSet(), FieldKind.values.toSet());
     });
 
+    test('hybrid layouts include continuous curves and asymmetric masses', () {
+      final dna = FieldDna.of(albumKey: 'a', trackKey: 'b');
+      var curves = 0, masses = 0;
+      for (final k in FieldKind.values) {
+        for (var v = 0; v < 50; v++) {
+          final p = makeState(k,dna,v);
+          expect(p.length,P.count);
+          expect(p.every((x) => x.isFinite),isTrue);
+          if (p[P.curve(0)] > .9) curves++;
+          if (p[P.curve(0)] < .4) masses++;
+        }
+      }
+      expect(curves, greaterThan(20));
+      expect(masses, greaterThan(20));
+    });
+
+    test('composition selection is deterministic and metrics are bounded', () {
+      final dna = FieldDna.of(albumKey: 'a', trackKey: 'b');
+      final (a, fa) = chooseComposition(FieldKind.fold,dna,7,[]);
+      final (b, fb) = chooseComposition(FieldKind.fold,dna,7,[]);
+      expect(a,b);
+      expect(fa.distance(fb),closeTo(0,1e-9));
+      expect(fa.coverage,inInclusiveRange(0,1));
+      expect(fa.components,greaterThanOrEqualTo(0));
+      final (_, next) = chooseComposition(FieldKind.terrain,dna,8,[fa]);
+      expect(next.density.every((x) => x.isFinite),isTrue);
+    });
+
+    test('all 30 directed family transitions preserve finite curve parameters', () {
+      final dna = FieldDna.of(albumKey: 'a',trackKey:'b');
+      for (final a in FieldKind.values) {
+        for (final b in FieldKind.values) {
+          if (a == b) continue;
+          final from = makeState(a,dna,3);
+          final to = alignTarget(from,makeState(b,dna,9));
+          for (var step=0;step<=20;step++) {
+            final p=lerpParams(from,to,step/20);
+            expect(p.every((x)=>x.isFinite),isTrue);
+            for (var i=0;i<3;i++) {
+              expect(p[P.curve(i)],inInclusiveRange(0,1));
+            }
+          }
+        }
+      }
+    });
+
     test('шесть состояний заметно отличаются друг от друга', () {
       final dna = FieldDna.of(albumKey: 'x', trackKey: 'y');
       final states = {for (final k in FieldKind.values) k: makeState(k, dna, 0)};
@@ -141,8 +188,13 @@ void main() {
         shuffled[P.src(0) + k] = shuffled[P.src(1) + k];
         shuffled[P.src(1) + k] = t;
       }
+      for (var k = 0; k < 4; k++) {
+        final t = shuffled[P.curve(0) + k];
+        shuffled[P.curve(0) + k] = shuffled[P.curve(1) + k];
+        shuffled[P.curve(1) + k] = t;
+      }
       final aligned = alignTarget(cur, shuffled);
-      for (var i = 0; i < 24; i++) {
+      for (var i = 0; i < P.count; i++) {
         expect(aligned[i], closeTo(cur[i], 1e-9));
       }
     });

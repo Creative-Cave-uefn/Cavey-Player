@@ -35,6 +35,10 @@ uniform vec3 uPrimary;
 uniform vec3 uSecondary;
 uniform vec3 uHighlight;
 uniform vec3 uAccent;
+uniform vec4 uCurve0;
+uniform vec4 uCurve1;
+uniform vec4 uCurve2;
+uniform vec4 uMaterial; // focus, contrast, spread, real third hue strength
 
 out vec4 fragColor;
 
@@ -82,20 +86,37 @@ vec3 oklabToLinear(vec3 c) {
 float aspect;
 
 // Shared density, broad light and analytic local gradient.
-vec4 source(vec2 q, vec4 A, vec4 B, float grow) {
+vec4 source(vec2 q, vec4 A, vec4 B, vec4 C, float grow) {
+  if (B.z <= 0.0001) return vec4(0.0);
   vec2 d = q - vec2(A.x * aspect, A.y);
   float c = cos(B.x), s = sin(B.x);
   mat2 rot = mat2(c, -s, s, c);
   d = rot * d;
   vec2 sz = max(A.zw * grow, vec2(0.002));
-  float bend = B.y / sz.x;
-  vec2 e = vec2(d.x, d.y - bend * d.x * d.x) / sz;
-  float density = max(B.z, 0.0) * exp(-dot(e, e));
-  vec2 broad = d - rot * (uLight.zw * 0.09);
-  vec2 be = vec2(broad.x, broad.y - bend / 2.1 * broad.x * broad.x) / (sz * 2.1);
-  float wide = max(B.z, 0.0) * exp(-dot(be, be));
-  vec2 lg = -2.0 * density * vec2(e.x / sz.x - 2.0 * bend * d.x * e.y / sz.y, e.y / sz.y);
-  return vec4(density, wide, c * lg.x - s * lg.y, s * lg.x + c * lg.y);
+  float x = d.x / sz.x, x2 = x * x;
+  float curve = clamp(C.x, 0.0, 1.0);
+  float twist = C.y;
+  float denominator = 1.0 + x2;
+  float center = sz.x * (B.y * x2 + twist * x * x2 / denominator);
+  float slope = 2.0 * B.y * x + twist * x2 * (3.0 + x2) / (denominator * denominator);
+  float residual = d.y - center;
+  // Approximate normal distance to the continuous centerline. Width varies
+  // along and across it, so the two sides can have different falloff.
+  float normalScale = mix(1.0, inversesqrt(1.0 + slope*slope), curve);
+  float taper = 1.0 + C.z * (-0.55 + 1.15 * x2 / denominator);
+  float side = 1.0 + C.w * 0.65 * residual / (abs(residual) + sz.y);
+  float invWidth = normalScale / max(sz.y * taper * side, 0.002);
+  float cross = residual * invWidth;
+  float longitudinal = mix(x2, x2*x2*0.35, curve);
+  float density = max(B.z, 0.0) * exp(-longitudinal - cross*cross);
+  vec2 localLight = rot * uLight.zw;
+  float wideCross = cross - localLight.y * 0.07 * invWidth;
+  float wide = max(B.z, 0.0) * exp(-longitudinal*0.22 - wideCross*wideCross*0.23);
+  float longGrad = mix(2.0*x, 1.4*x*x2, curve) / sz.x;
+  // First-order gradient: variation of normalScale/width is intentionally
+  // ignored. No extra evaluations of the warped field.
+  vec2 lg = -density * vec2(longGrad - 2.0*cross*slope*invWidth, 2.0*cross*invWidth);
+  return vec4(density, wide, c*lg.x - s*lg.y, s*lg.x + c*lg.y);
 }
 
 float pinch(float a, float b) {
@@ -133,13 +154,14 @@ void main() {
   B1.y *= bendK;
   B2.y *= bendK;
 
-  vec4 a0 = source(q, uA0, B0, grow);
-  vec4 a1 = source(q, uA1, B1, grow);
-  vec4 a2 = source(q, uA2, B2, grow);
+  vec4 a0 = source(q, uA0, B0, uCurve0, grow);
+  vec4 a1 = source(q, uA1, B1, uCurve1, grow);
+  vec4 a2 = source(q, uA2, B2, uCurve2, grow);
   float d0 = a0.x, d1 = a1.x, d2 = a2.x;
   vec4 sumField = a0 + a1 + a2;
   float D = sumField.x, Dw = sumField.y;
   vec2 grad = sumField.zw;
+  float curveAmount = clamp(dot(vec3(d0,d1,d2), vec3(uCurve0.x,uCurve1.x,uCurve2.x)) / max(D,0.0001),0.0,1.0);
 
   // Пустота: отрицательное поле с рваной (по шуму) границей вытесняет материю
   vec2 vd = q - vec2(uVoid.x * aspect, uVoid.y);
@@ -167,8 +189,9 @@ void main() {
   vec2 normal = grad / max(gmag, 0.001);
   float lightFacing = dot(normal, uLight.zw / max(length(uLight.zw), 0.001));
   float focus = smoothstep(0.3, 0.8, n1) * (0.25 + 0.75 * smoothstep(0.25, 1.5, gmag));
-  focus = clamp(focus + 0.45 * con, 0.0, 1.0);
-  float soft = max(0.006, uShape.z * mix(1.0, 0.35, focus) * (0.65 + 1.8 * side));
+  focus = clamp(focus * (0.35 + 0.9*uMaterial.x) + 0.35 * con, 0.0, 1.0);
+  float directional = 0.5 + 0.5 * lightFacing;
+  float soft = max(0.006, uShape.z * mix(1.0, 0.32, focus) * (0.65 + 1.35 * side) * mix(0.70,1.45,directional*uMaterial.z));
   float cG = body(D, thr, soft);
   float spectralMask = focus * smoothstep(0.08, 0.65, abs(lightFacing)) * smoothstep(0.30, 0.75, n2);
   // First-order spatial displacement: no repeat evaluation of the expensive field.
@@ -190,8 +213,11 @@ void main() {
   float colorCoord = mix(mixv, chromaticField, 0.25 + 0.30 * imask);
   float own = smoothstep(0.40, 0.60, colorCoord);
   vec3 hue = mix(uPrimary, uSecondary, own);
+  float third = uMaterial.w * smoothstep(0.62,0.79,n3) * smoothstep(0.17,0.42,D);
+  hue = mix(hue,uAccent,third);
   vec3 deep = vec3(uShadow.x, hue.yz * 0.48);
-  vec3 lab = mix(deep, hue, smoothstep(0.0, 0.55, xs));
+  float localTone = mix(xs, xs*xs*(3.0-2.0*xs), uMaterial.y);
+  vec3 lab = mix(deep, hue, smoothstep(0.0, 0.75, localTone));
   vec3 localHighlight = vec3(uHighlight.x, hue.yz * 0.24);
   lab = mix(lab, localHighlight, illumination * 0.32);
   vec3 bodyLin = oklabToLinear(lab);
@@ -205,10 +231,15 @@ void main() {
   // Свет за кромкой: тело светит наружу и гаснет к черноте (рассеивание, а не обводка)
   // Хвост света берёт цвет окружения палитры: у тёплых оттенков он уведён к красному, поэтому
   // оранжевое не гаснет через коричневое
-  float halo = pow(smoothstep(thr * 0.4, thr, D), 2.0) * (1.0 - cG);
+  float halo = pow(smoothstep(thr * 0.30, thr, D), 2.0) * (1.0 - cG);
+  halo *= mix(1.0,0.20 + 0.80*directional,uMaterial.z);
   col += mix(ambLin * 1.6, hueLin, 0.35) * halo * (0.16 + 0.32 * side) * uOptic.x;
   // Само тело: каналы с разными порогами дают хроматическое разделение там, где включена дисперсия
   vec3 cov = vec3(cR, cG, cB);
+  // A curve emits continuously across its profile instead of a filled flat disk.
+  vec3 energy = max(vec3(D + disp*lightFacing,D,D - disp*lightFacing),vec3(0.0));
+  energy = energy / (vec3(0.55) + energy);
+  cov = mix(cov,energy,curveAmount*0.80);
   col += bodyLin * cov * (0.45 + 0.75 * illumination + 0.35 * xs);
   // Локальные световые максимумы: зона контакта и самые плотные ядра
   vec3 hi = oklabToLinear(localHighlight);
@@ -216,9 +247,10 @@ void main() {
   col += hi * pow(illumination, 3.0) * 0.24 * cG * (1.0 + 0.5 * uAudio.z);
   // Спектральный акцент — только там, где каналы разошлись
   float fringe = abs(cR - cB);
-  float ridge = exp(-abs(D - thr) / max(soft * 0.48, 0.006));
-  col += hi * ridge * focus * illumination * 0.16;
-  col += oklabToLinear(uAccent) * fringe * illumination * 0.32;
+  float ridge = mix(exp(-abs(D-thr)/max(soft*0.48,0.006)), pow(clamp(D/1.2,0.0,1.0),3.0),curveAmount);
+  float edgeLight = smoothstep(0.08,0.78,directional) * illumination;
+  col += hi * ridge * focus * edgeLight * 0.20;
+  col += oklabToLinear(uAccent) * fringe * edgeLight * 0.22;
 
   // Экспозиция: общий уровень звука добавляет света, профиль экрана убавляет
   float expo = uTone.x * (1.0 + 0.12 * uAudio.w) * (1.0 - 0.45 * uTone.z);
