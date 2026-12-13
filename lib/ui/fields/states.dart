@@ -314,13 +314,14 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
   p[P.spread] = .35;
   p[P.motion] = r.nextDouble();
   switch (layout) {
-    case 0:
+    case 0: {
       // Preserve the familiar masses as one legitimate outcome.
       for (var i = 0; i < 3; i++) {
         curve(i, .08 + r.nextDouble() * .24, j(.15), .12, j(.25));
       }
       break;
-    case 1:
+    }
+    case 1: {
       // Long open curve; independently varying secondary light is optional.
       final angle = j(1.35);
       src(0, j(.18), j(.16), .95 + r.nextDouble() * .48, .105 + r.nextDouble() * .10,
@@ -335,7 +336,8 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
       p[P.focus] = .72;
       p[P.spread] = .72;
       break;
-    case 2:
+    }
+    case 2: {
       // Edge-anchored sheet / horizon: not a closed blob.
       final side = r.nextBool() ? 1.0 : -1.0;
       final angle = j(.48) + (r.nextBool() ? 0 : 1.15);
@@ -351,7 +353,8 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
       p[P.focus] = .56;
       p[P.spread] = .8;
       break;
-    case 3:
+    }
+    case 3: {
       // A soft negative field carves a continuous boundary out of a wide sheet.
       final angle = j(1.0);
       src(0, j(.12), j(.14), .85, .4, angle, j(.3), 1.05, 0);
@@ -367,7 +370,8 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
       p[P.focus] = .52;
       p[P.spread] = .65;
       break;
-    case 4:
+    }
+    case 4: {
       // Islands vary in scale, strength, location and aspect, not just rotation.
       final side = r.nextBool() ? 1.0 : -1.0;
       src(0, side * (.22 + j(.09)), .16 + j(.2), .43 + j(.10), .15 + r.nextDouble() * .1,
@@ -380,7 +384,8 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
       p[P.voidW] *= .35;
       p[P.focus] = .42;
       break;
-    case 5:
+    }
+    case 5: {
       // A low-energy, very broad atmosphere is also a first-class composition.
       src(0, j(.3), (r.nextBool() ? 1 : -1) * (.28 + j(.1)), 1.05, .43,
           j(.8), j(.28), .64, 0);
@@ -396,6 +401,7 @@ FieldParams makeState(FieldKind kind, FieldDna dna, int variant) {
       p[P.contrast] = .18;
       p[P.spread] = .85;
       break;
+    }
   }
   return p;
 }

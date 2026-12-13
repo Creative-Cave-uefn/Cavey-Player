@@ -98,7 +98,7 @@ vec4 source(vec2 q, vec4 A, vec4 B, vec4 C, float grow) {
   vec2 sz = max(A.zw * grow, vec2(0.002));
   float x = d.x / sz.x, x2 = x * x;
   float curve = clamp(C.x, 0.0, 1.0);
-  float twist = C.y;
+  float twist = clamp(C.y,-1.2,1.2);
   float denominator = 1.0 + x2;
   float center = sz.x * (B.y * x2 + twist * x * x2 / denominator);
   float slope = 2.0 * B.y * x + twist * x2 * (3.0 + x2) / (denominator * denominator);
@@ -106,19 +106,19 @@ vec4 source(vec2 q, vec4 A, vec4 B, vec4 C, float grow) {
   // Approximate normal distance to the continuous centerline. Width varies
   // along and across it, so the two sides can have different falloff.
   float normalScale = mix(1.0, inversesqrt(1.0 + slope*slope), curve);
-  float taper = 1.0 + C.z * (-0.55 + 1.15 * x2 / denominator);
-  float side = 1.0 + C.w * 0.65 * residual / (abs(residual) + sz.y);
+  float taper = 1.0 + clamp(C.z,0.0,1.0) * (-0.55 + 1.15 * x2 / denominator);
+  float side = 1.0 + clamp(C.w,-1.0,1.0) * 0.65 * residual / (abs(residual) + sz.y);
   float invWidth = normalScale / max(sz.y * taper * side, 0.002);
-  float cross = residual * invWidth;
+  float crossCoord = residual * invWidth;
   float longitudinal = mix(x2, x2*x2*0.35, curve);
-  float density = max(B.z, 0.0) * exp(-longitudinal - cross*cross);
+  float density = max(B.z, 0.0) * exp(-longitudinal - crossCoord*crossCoord);
   vec2 localLight = rot * uLight.zw;
-  float wideCross = cross - localLight.y * 0.07 * invWidth;
+  float wideCross = crossCoord - localLight.y * 0.07 * invWidth;
   float wide = max(B.z, 0.0) * exp(-longitudinal*0.22 - wideCross*wideCross*0.23);
   float longGrad = mix(2.0*x, 1.4*x*x2, curve) / sz.x;
   // First-order gradient: variation of normalScale/width is intentionally
   // ignored. No extra evaluations of the warped field.
-  vec2 lg = -density * vec2(longGrad - 2.0*cross*slope*invWidth, 2.0*cross*invWidth);
+  vec2 lg = -density * vec2(longGrad - 2.0*crossCoord*slope*invWidth, 2.0*crossCoord*invWidth);
   return vec4(density, wide, c*lg.x - s*lg.y, s*lg.x + c*lg.y);
 }
 
@@ -169,7 +169,7 @@ void main() {
   // Пустота: отрицательное поле с рваной (по шуму) границей вытесняет материю
   vec2 vd = q - vec2(uVoid.x * aspect, uVoid.y);
   float vr = max(uVoid.z, 0.01) * (0.85 + 0.3 * fbm(q * 2.2 + 11.0));
-  float vk = uVoid.w * exp(-dot(vd, vd) / (vr * vr));
+  float vk = clamp(uVoid.w,0.0,1.0) * exp(-dot(vd, vd) / (vr * vr));
   // Product rule; local void radius is treated as constant for this approximation.
   grad = grad * (1.0 - vk) + D * vk * 2.0 * vd / (vr * vr);
   D *= 1.0 - vk;
@@ -190,11 +190,12 @@ void main() {
   float side = clamp((Dw - D) * 1.6, 0.0, 1.0);
   float gmag = length(grad);
   vec2 normal = grad / max(gmag, 0.001);
-  float lightFacing = dot(normal, uLight.zw / max(length(uLight.zw), 0.001));
+  float lightFacing = clamp(dot(normal, uLight.zw / max(length(uLight.zw), 0.001)),-1.0,1.0);
   float focus = smoothstep(0.3, 0.8, n1) * (0.25 + 0.75 * smoothstep(0.25, 1.5, gmag));
   focus = clamp(focus * (0.35 + 0.9*uMaterial.x) + 0.35 * con, 0.0, 1.0);
   float directional = 0.5 + 0.5 * lightFacing;
-  float soft = max(0.006, uShape.z * mix(1.0, 0.32, focus) * (0.65 + 1.35 * side) * mix(0.70,1.45,directional*uMaterial.z));
+  float materialSpread = clamp(uMaterial.z,0.0,1.0);
+  float soft = max(0.006, uShape.z * mix(1.0, 0.32, focus) * (0.65 + 1.35 * side) * mix(0.70,1.45,directional*materialSpread));
   float cG = body(D, thr, soft);
   float spectralMask = focus * smoothstep(0.08, 0.65, abs(lightFacing)) * smoothstep(0.30, 0.75, n2);
   // First-order spatial displacement: no repeat evaluation of the expensive field.
@@ -235,7 +236,7 @@ void main() {
   // Хвост света берёт цвет окружения палитры: у тёплых оттенков он уведён к красному, поэтому
   // оранжевое не гаснет через коричневое
   float halo = pow(smoothstep(thr * 0.30, thr, D), 2.0) * (1.0 - cG);
-  halo *= mix(1.0,0.20 + 0.80*directional,uMaterial.z);
+  halo *= mix(1.0,0.20 + 0.80*directional,materialSpread);
   col += mix(ambLin * 1.6, hueLin, 0.35) * halo * (0.16 + 0.32 * side) * uOptic.x;
   // Само тело: каналы с разными порогами дают хроматическое разделение там, где включена дисперсия
   vec3 cov = vec3(cR, cG, cB);
@@ -269,7 +270,7 @@ void main() {
     fragColor = vec4(vec3(clamp(diagnostic,0.0,1.0)),1.0);
     return;
   }
-  col *= expo;
+  col = max(col * max(expo,0.0),vec3(0.0));
   // Мягкое тональное сжатие: светлое уходит в белёсый свет, без жёсткого пересвета
   col = vec3(1.0) - exp(-col);
   // Виньетка — глубина и фокус

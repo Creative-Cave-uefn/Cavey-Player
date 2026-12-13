@@ -45,13 +45,13 @@ class _ProfileVals {
   // 7–11: soft content protection center x/y, half extent x/y, strength.
   // спокойствие, экспозиция, сдвиг масс к краям, доля звука, дисперсия, защита интерфейса, темп смены состояний
   static List<double> of(FieldProfile p) => switch (p) {
-        FieldProfile.library => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .60, .49, .49, .40, .32],
-        FieldProfile.home => [0.3, 0.95, 0.1, 0.6, 1.0, 0.45, 1.1, .59, .50, .47, .40, .16],
-        FieldProfile.album => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .58, .54, .49, .38, .36],
-        FieldProfile.settings => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .43, .47, .34, .43, .50],
-        FieldProfile.nowPlaying => [0.0, 1.1, 0.0, 1.0, 1.2, 0.25, 1.0, .50, .50, .36, .34, .08],
-        FieldProfile.lyrics => [0.55, 0.72, 0.22, 0.35, 0.75, 0.72, 1.4, .52, .48, .43, .45, .52],
-        FieldProfile.wrapped => [0.0, 1.15, -0.04, 1.1, 1.6, 0.2, 0.6, .50, .50, .40, .40, 0],
+        FieldProfile.library => const [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .60, .49, .49, .40, .32],
+        FieldProfile.home => const [0.3, 0.95, 0.1, 0.6, 1.0, 0.45, 1.1, .59, .50, .47, .40, .16],
+        FieldProfile.album => const [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .58, .54, .49, .38, .36],
+        FieldProfile.settings => const [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .43, .47, .34, .43, .50],
+        FieldProfile.nowPlaying => const [0.0, 1.1, 0.0, 1.0, 1.2, 0.25, 1.0, .50, .50, .36, .34, .08],
+        FieldProfile.lyrics => const [0.55, 0.72, 0.22, 0.35, 0.75, 0.72, 1.4, .52, .48, .43, .45, .52],
+        FieldProfile.wrapped => const [0.0, 1.15, -0.04, 1.1, 1.6, 0.2, 0.6, .50, .50, .40, .40, 0],
       };
 }
 
@@ -150,6 +150,8 @@ class FieldsEngine {
   int _variant = 0;
   int _transition = 0;
   (FieldKind, int)? _labLock;
+  (FieldKind, FieldKind, int, FieldDna)? _manualKey;
+  FieldParams? _manualA, _manualB;
   double _compositionAspect = 16 / 9;
   final List<CompositionFingerprint> _compositions = [];
   CompositionFingerprint? get composition => _compositions.isEmpty ? null : _compositions.last;
@@ -346,15 +348,24 @@ class FieldsEngine {
     // Геометрия
     if (lab.enabled && lab.lockKind != null && lab.progress != null) {
       // Ручной прогресс перехода — точное, воспроизводимое состояние
-      final a = makeState(lab.lockKind!, dna, lab.seed * 13);
-      final bb = alignTarget(a, makeState(lab.targetKind ?? lab.lockKind!, dna, lab.seed * 13));
+      final from = lab.lockKind!, to = lab.targetKind ?? lab.lockKind!;
+      final key = (from, to, lab.seed, dna);
+      if (_manualKey != key) {
+        final a = makeState(from, dna, lab.seed * 13);
+        _manualA = a;
+        _manualB = alignTarget(a, makeState(to, dna, lab.seed * 13));
+        _manualKey = key;
+      }
       final t = lab.progress!;
       final e = t * t * (3 - 2 * t);
-      _p.setAll(0, lerpParams(a, bb, e));
+      final a = _manualA!, b = _manualB!;
+      for (var i = 0; i < P.count; i++) { _p[i] = a[i] + (b[i] - a[i]) * e; }
       _v.fillRange(0, P.count, 0);
       kind = lab.lockKind!;
       _labLock = null; // Re-target when leaving manual scrub.
     } else {
+      _manualKey = null;
+      _manualA = _manualB = null;
       if (lab.enabled && lab.lockKind != null) {
         if (_labLock != (lab.lockKind!, lab.seed) || lab.lockKind != kind) _goTo(lab.lockKind!);
       } else {
