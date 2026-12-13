@@ -85,6 +85,29 @@ class ExtraLyrics {
   static bool _same(dynamic a, String b) => a is String && _norm(a) == _norm(b);
   static int? _ms(dynamic n) => n is num && n.isFinite && n >= 0 && n <= 86400000 ? n.round() : null;
 
+  // Provider credits and standalone vocalist headings are not sung words.
+  // Keep the original response in cache; normalize the rendered projection.
+  static final _credit = RegExp(
+    r'^\s*(?:lyrics?\s+by|composed\s+by|written\s+by|music\s+by|lyricist|composer|arranged\s+by|produced\s+by|作词|作曲|编曲|作詞|作曲者)\s*[:：]',
+    caseSensitive: false);
+  static final _speaker = RegExp(r'^\s*([\p{L}\p{N}][\p{L}\p{N} .&’\-]{0,39})\s+[:：]\s*$', unicode: true);
+
+  static List<LyricLine> _normalize(List<LyricLine> lines) {
+    final result = <LyricLine>[];
+    String? speaker;
+    for (final line in lines) {
+      if (_credit.hasMatch(line.text)) continue;
+      final heading = _speaker.firstMatch(line.text);
+      if (heading != null) {
+        speaker = heading.group(1)!.trim();
+        continue;
+      }
+      result.add(LyricLine(line.at, line.text, line.words, line.end,
+          line.background, line.speaker ?? speaker));
+    }
+    return result;
+  }
+
   static int quality(Lyrics l) {
     if (l.instrumental || l.lines.isEmpty) return 0;
     if (!l.synced) return 1;
@@ -96,7 +119,7 @@ class ExtraLyrics {
     if (duration <= Duration.zero || !l.synced) return true;
     final limit = duration + const Duration(seconds: 3);
     return !l.lines.any((line) => line.at! > limit ||
-        (line.words?.any((w) => w.end > limit) ?? false));
+        (line.vocalEnd != null && line.vocalEnd! > limit));
   }
 
   static ExtraLyricsResult? parseLiriqo(Map data, Track t, Duration duration) {
@@ -140,7 +163,10 @@ class ExtraLyrics {
     } else if (provider == 'liriqo' && data['track'] is Map) {
       lyrics = _parseTrack(data['track'] as Map);
     }
-    if (lyrics == null || !_valid(lyrics, duration)) return null;
+    if (lyrics == null) return null;
+    lyrics = Lyrics(_normalize(lyrics.lines), synced: lyrics.synced,
+        origin: lyrics.origin, instrumental: lyrics.instrumental, approx: lyrics.approx);
+    if (!_valid(lyrics, duration)) return null;
     return ExtraLyricsResult(lyrics, Map<String, dynamic>.from(data));
   }
 
@@ -181,12 +207,16 @@ class ExtraLyrics {
       }
       if (pos < rest.length) text.write(rest.substring(pos));
       if (text.toString().trim().isNotEmpty && words.isNotEmpty) {
-        lines.add(LyricLine(Duration(milliseconds: start), text.toString(), words));
+        final duration = int.tryParse(h[2]!);
+        lines.add(LyricLine(Duration(milliseconds: start), text.toString(), words,
+            duration != null && duration > 0 && start + duration <= 86400000
+                ? Duration(milliseconds: start + duration) : null));
       }
     }
     if (lines.isEmpty) return null;
     lines.sort((a, b) => a.at!.compareTo(b.at!));
-    return Lyrics(lines, synced: true, origin: 'qq');
+    final clean = _normalize(lines);
+    return clean.isEmpty ? null : Lyrics(clean, synced: true, origin: 'qq');
   }
 
   static Lyrics? _parseTrack(Map item) {
@@ -218,7 +248,12 @@ class ExtraLyrics {
         }
         // Never invent timing for text missing from the provider's word array.
         if (text.substring(cursor).trim().isNotEmpty) words.clear();
-        lines.add(LyricLine(Duration(milliseconds: start), text, words.isEmpty ? null : words));
+        final end = _ms(row['end']);
+        final background = row['isBackground'] == true || row['isBackgroundVocal'] == true || row['role'] == 'x-bg';
+        final agent = row['agent'] ?? row['speaker'];
+        lines.add(LyricLine(Duration(milliseconds: start), text, words.isEmpty ? null : words,
+            end != null && end > start ? Duration(milliseconds: end) : null,
+            background, agent is String ? agent : null));
       }
     }
     if (lines.isNotEmpty) {

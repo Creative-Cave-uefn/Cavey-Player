@@ -30,6 +30,26 @@ void main() {
     expect(result.lyrics.lines.single.words!.last.start.inMilliseconds, 1600);
     expect(ExtraLyrics.fromCache(result.cache, const Duration(seconds: 10))!.lyrics.origin, result.lyrics.origin);
   });
+  test('cleans credits and vocalist heading but keeps words and concurrent ends', () {
+    final result = ExtraLyrics.fromCache({'provider': 'liriqo', 'track': {
+      'provider': 'qq', 'timed': [
+        {'text': 'Lyrics by : A', 'start': 0, 'end': 100},
+        {'text': 'Joji :', 'start': 100, 'end': 200},
+        {'text': 'Hello', 'start': 1000, 'end': 4000, 'words': [
+          {'text': 'Hello', 'start': 1000, 'end': 4000}]},
+        {'text': 'Echo', 'start': 2000, 'end': 3500, 'isBackground': true},
+        {'text': 'Why?', 'start': 5000}
+      ]
+    }}, const Duration(seconds: 10))!;
+    final ly = result.lyrics;
+    expect(ly.lines.map((l) => l.text), ['Hello', 'Echo', 'Why?']);
+    expect(ly.lines.first.speaker, 'Joji');
+    expect(ly.lines.first.words!.single.end.inMilliseconds, 4000);
+    expect(ly.lines[1].background, isTrue);
+    expect(ly.activeIndicesAt(const Duration(milliseconds: 2500)), {0, 1});
+    expect(ly.activeIndicesAt(const Duration(milliseconds: 3500)), {0});
+    expect(ly.activeIndicesAt(const Duration(milliseconds: 4500)), isEmpty);
+  });
   test('rejects mismatched recording duration', () {
     expect(ExtraLyrics.parseLiriqo({'metadata': {'title': 'Song', 'artist': 'Artist', 'duration': 50}}, track, const Duration(seconds: 10)), isNull);
   });

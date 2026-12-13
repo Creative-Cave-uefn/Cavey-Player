@@ -42,7 +42,20 @@ class LyricLine {
 
   /// Время каждого слова, если оно известно (расширенный LRC с отметками внутри строки)
   final List<KWord>? words;
-  const LyricLine(this.at, this.text, [this.words]);
+  /// Native line end, independent of the next line, plus explicit vocal role.
+  final Duration? end;
+  final bool background;
+  final String? speaker;
+  const LyricLine(this.at, this.text, [this.words, this.end, this.background = false, this.speaker]);
+
+  Duration? get vocalEnd {
+    var value = end;
+    for (final word in words ?? const <KWord>[]) {
+      if (value == null || word.end > value) value = word.end;
+    }
+    return value;
+  }
+
 }
 
 /// Слоги строки для караоке, когда точного времени слов нет: строка делится на слоги
@@ -213,6 +226,27 @@ class Lyrics {
       words.add(KWord((p.$1 - lead).clamp(0, text.length), (p.$2 - lead).clamp(0, text.length), p.$3, end));
     }
     return (text, words.isEmpty ? null : words);
+  }
+
+  /// All concurrently singing lines. For untimed words/line endings, only
+  /// use the next distinct start as a fallback; never truncate native timing.
+  Set<int> activeIndicesAt(Duration pos) {
+    if (!synced) return const <int>{};
+    final last = indexAt(pos);
+    if (last < 0) return const <int>{};
+    final active = <int>{};
+    for (var i = 0; i <= last; i++) {
+      final line = lines[i];
+      final start = line.at!;
+      var end = line.vocalEnd;
+      if (end == null || end <= start) {
+        var next = i + 1;
+        while (next < lines.length && lines[next].at == start) { next++; }
+        end = next < lines.length ? lines[next].at : null;
+      }
+      if (end == null || pos < end) active.add(i);
+    }
+    return active;
   }
 
   /// Индекс строки, которая звучит сейчас

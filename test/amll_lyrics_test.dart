@@ -35,9 +35,12 @@ void main() {
     });
     final result = await AmllLyrics(client).fetch(track, const Duration(seconds: 10));
     expect(result?.lyrics.origin, 'amll');
-    expect(result?.lyrics.lines.single.text, 'One two');
-    expect(result?.lyrics.lines.single.words?.length, 2);
-    expect(result?.lyrics.lines.single.words?.last.start, const Duration(seconds: 2));
+    expect(result?.lyrics.lines.length, 2);
+    expect(result?.lyrics.lines.first.text, 'One two');
+    expect(result?.lyrics.lines.first.words?.length, 2);
+    expect(result?.lyrics.lines.first.words?.last.start, const Duration(seconds: 2));
+    expect(result?.lyrics.lines.last.background, isTrue);
+    expect(result?.lyrics.activeIndicesAt(const Duration(milliseconds: 2500)), {0, 1});
     expect(result?.ttml, ttml);
   });
 

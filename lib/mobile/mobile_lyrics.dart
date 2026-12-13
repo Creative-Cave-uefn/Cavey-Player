@@ -55,6 +55,7 @@ class _LyricsViewState extends State<LyricsView> {
   bool loading = true;
   bool failed = false;
   final ValueNotifier<int> current = ValueNotifier(-1);
+  final ValueNotifier<Set<int>> singing = ValueNotifier(const <int>{});
   final List<GlobalKey> keys = [];
   final ScrollController scroll = ScrollController();
   int gen = 0;
@@ -78,6 +79,7 @@ class _LyricsViewState extends State<LyricsView> {
     widget.services.player.position.removeListener(tick);
     loadTimer?.cancel();
     current.dispose();
+    singing.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -89,6 +91,7 @@ class _LyricsViewState extends State<LyricsView> {
       failed = false;
       lyrics = null;
       current.value = -1;
+      singing.value = const <int>{};
     });
     final p = widget.services.player;
     final t = widget.track;
@@ -116,7 +119,10 @@ class _LyricsViewState extends State<LyricsView> {
   void tick() {
     final ly = lyrics;
     if (ly == null || !ly.synced || ly.lines.isEmpty) return;
-    final i = ly.indexAt(widget.services.player.position.value);
+    final pos = widget.services.player.position.value;
+    final active = ly.activeIndicesAt(pos);
+    if (active.length != singing.value.length || !active.containsAll(singing.value)) singing.value = active;
+    final i = ly.indexAt(pos);
     if (i == current.value) return;
     current.value = i;
     if (i < 0 || i >= keys.length) return;
@@ -174,6 +180,7 @@ class _LyricsViewState extends State<LyricsView> {
                   index: i,
                   synced: ly.synced,
                   current: current,
+                  singing: singing,
                   // Позиция досчитывается по часам между сообщениями движка: слова заливаются плавно, без шагов
                   position: SmoothPosition.of(widget.services.player),
                   onTap: ly.synced && ly.lines[i].at != null ? () => widget.services.player.seek(ly.lines[i].at!) : null,
@@ -202,24 +209,28 @@ class _Note extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.line, required this.index, required this.synced, required this.current, required this.position, this.onTap});
+  const _Line({required this.line, required this.index, required this.synced, required this.current, required this.singing, required this.position, this.onTap});
   final LyricLine line;
   final int index;
   final bool synced;
   final ValueNotifier<int> current;
+  final ValueNotifier<Set<int>> singing;
   final ValueListenable<Duration> position;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     if (line.text.trim().isEmpty) return const SizedBox(height: 18);
-    return ValueListenableBuilder<int>(
-      valueListenable: current,
-      builder: (context, now, __) {
-        final active = synced && now == index;
+    return ListenableBuilder(
+      listenable: Listenable.merge([current, singing]),
+      builder: (context, _) {
+        final now = current.value;
+        final active = synced && singing.value.contains(index);
         final past = synced && now > index;
-        final dist = synced ? (now - index).abs() : 0;
+        final dist = synced && !active ? (now - index).abs() : 0;
         final base = lyricsLineStyle.copyWith(
+          fontSize: line.background ? 24 : lyricsLineStyle.fontSize,
+          fontStyle: line.background ? FontStyle.italic : FontStyle.normal,
           color: !synced || active ? Colors.white : Colors.white.withValues(alpha: past ? 0.32 : (dist <= 2 ? 0.45 : (dist <= 4 ? 0.3 : 0.22))),
         );
         final words = line.words;
@@ -256,7 +267,7 @@ class _Line extends StatelessWidget {
         return InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(10),
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 13), child: text),
+          child: Padding(padding: EdgeInsets.fromLTRB(line.background ? 26 : 8, 13, 8, 13), child: text),
         );
       },
     );
