@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/quiz_clip_player.dart';
 import '../core/uploader_quiz.dart';
+import '../core/visibility.dart';
 import 'theme.dart';
 
 class UploaderQuizEntry extends StatelessWidget {
@@ -54,7 +55,7 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
   bool _complete=false;
   String? _message;
   UploaderRound get _round=>_quiz.rounds[_index];
-  bool _allowed()=>!widget.app.jam.active&&!widget.app.player.playing&&!widget.app.player.buffering&&widget.app.preview.current==null;
+  bool _allowed()=>!windowAway.value&&!widget.app.jam.active&&!widget.app.player.playing&&!widget.app.player.buffering&&widget.app.preview.current==null;
   String _name(String id) {
     final lib=widget.app.lib;
     for(final e in lib.people) {
@@ -73,6 +74,7 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
     widget.app.player.addListener(_audioChanged);
     widget.app.preview.addListener(_audioChanged);
     widget.app.jam.addListener(_audioChanged);
+    windowAway.addListener(_audioChanged);
   }
 
   void _clipChanged() {
@@ -87,19 +89,20 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
     if(!mounted)return;
     if(!_allowed()&&(_clip.status==QuizClipStatus.loading||_clip.status==QuizClipStatus.playing)) {
       unawaited(_clip.stop());
-      setState(()=>_message='Отрывок остановлен: другой проигрыватель или джем активен.');
+      setState(()=>_message='Отрывок остановлен: окно скрыто, другой проигрыватель или джем активен.');
     } else {
       _clip.syncVolume();
     }
   }
 
   Future<void> _listen({bool replay=false}) async {
-    if(_busy||_complete||_selected!=null||widget.app.jam.active)return;
+    if(_busy||_complete||_selected!=null||widget.app.jam.active||windowAway.value)return;
     setState((){_busy=true;_message=null;if(replay)_replayed=true;});
     try {
       // Only a deliberate quiz button pauses music. Never auto-resume after
       // the dialog: the user may have changed tracks or joined a session.
       await widget.app.preview.stop();
+      if(!mounted||widget.app.jam.active||windowAway.value)return;
       if(widget.app.player.playing||widget.app.player.buffering)await widget.app.player.pause();
       if(!mounted)return;
       if(!_allowed()) {
@@ -152,6 +155,7 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
     widget.app.player.removeListener(_audioChanged);
     widget.app.preview.removeListener(_audioChanged);
     widget.app.jam.removeListener(_audioChanged);
+    windowAway.removeListener(_audioChanged);
     _clip.removeListener(_clipChanged);
     _clip.dispose();
     super.dispose();
@@ -159,8 +163,7 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final empty=_quiz.rounds.isEmpty;
-    final round=empty?null:_round;
+    final round=_quiz.rounds.isEmpty?null:_round;
     final playing=_clip.status==QuizClipStatus.playing;
     final loading=_clip.status==QuizClipStatus.loading||_busy;
     final selected=_selected;
@@ -168,7 +171,7 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
       title:Text(_complete?'Результат':'Кто загрузил?'),
       content:SizedBox(width:460,child:SingleChildScrollView(child:Column(
         mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          if(empty)
+          if(round==null)
             const Text('Для игры нужны песни как минимум двух участников с известным автором загрузки.')
           else if(_complete)...[
             Text('$_score из ${_quiz.rounds.length}',style:display(36),textAlign:TextAlign.center),
@@ -199,11 +202,11 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
                 OutlinedButton(onPressed:()=>unawaited(_clip.stop(finished:true)),child:const Text('Остановить отрывок'))
               else if(!loading)
                 OutlinedButton.icon(
-                  onPressed:widget.app.jam.active||(_heard&&_replayed)?null:()=>unawaited(_listen(replay:_heard)),
+                  onPressed:widget.app.jam.active||windowAway.value||(_heard&&_replayed)?null:()=>unawaited(_listen(replay:_heard)),
                   icon:const Icon(Icons.play_arrow_rounded),label:Text(_heard?'Повторить отрывок':_started?'Повторить попытку':'Начать')),
               const SizedBox(height:10),
             ],
-            for(final option in round!.options)
+            for(final option in round.options)
               Padding(padding:const EdgeInsets.only(bottom:7),child:OutlinedButton(
                 onPressed:!_heard||selected!=null||loading?null:()=>_answer(option),
                 child:Row(children:[

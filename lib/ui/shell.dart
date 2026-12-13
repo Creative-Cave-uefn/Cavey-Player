@@ -405,6 +405,10 @@ class _ShellState extends State<Shell> {
     if (shellNav.value == _nav) shellNav.value = null;
     _nav.removeListener(_onNavForScroll);
     _nav.removeListener(_fieldsProfile);
+    final pos = _pagePos;
+    if (pos != null) SmoothScroll.stopFor(pos);
+    SmoothScroll.stopAutoScroll();
+    _pageStorage.clear();
     _scrollTopVisible.dispose();
     _toastTimer?.cancel();
     _hideSide?.cancel();

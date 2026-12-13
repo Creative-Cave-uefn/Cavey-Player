@@ -22,6 +22,8 @@ class QuizClipPlayer extends ChangeNotifier {
   Timer? _timer;
   int _epoch=0;
   bool _closed=false;
+  double? _lastVolume;
+  Future<void> get drained => _tail;
   QuizClipStatus status=QuizClipStatus.idle;
   static const length=Duration(seconds:8);
 
@@ -43,7 +45,8 @@ class QuizClipPlayer extends ChangeNotifier {
     _timer=null;
     final engine=_engine;
     _engine=null;
-    for(final sub in _subs) { await sub.cancel(); }
+    _lastVolume=null;
+    for(final sub in _subs) { try { await sub.cancel(); } catch (_) {} }
     _subs.clear();
     if(engine!=null) {
       try { await engine.stop(); } catch (_) {}
@@ -68,7 +71,10 @@ class QuizClipPlayer extends ChangeNotifier {
         }
         final engine=_createEngine();
         _engine=engine;
-        await engine.setVolume(volume().clamp(0.0,100.0).toDouble());
+        final v=volume().clamp(0.0,100.0).toDouble();
+        _lastVolume=v;
+        await engine.setVolume(v);
+        if(!_valid(token)||!allowed()) {await _release();if(_valid(token))_emit(QuizClipStatus.failed);return;}
         // Never start playback until seek and all cancellation checks finish.
         await engine.open(media,play:false);
         if(!_valid(token)||!allowed()) {await _release();if(_valid(token))_emit(QuizClipStatus.failed);return;}
@@ -119,7 +125,13 @@ class QuizClipPlayer extends ChangeNotifier {
   void syncVolume() {
     final engine=_engine;
     if(engine==null || status!=QuizClipStatus.playing || _closed)return;
-    unawaited(engine.setVolume(volume().clamp(0.0,100.0).toDouble()).catchError((Object _){}));
+    final v=volume().clamp(0.0,100.0).toDouble();
+    if(v==_lastVolume)return;
+    _lastVolume=v;
+    final token=_epoch;
+    unawaited(_enqueue(() async {
+      if(_valid(token)&&identical(_engine,engine))await engine.setVolume(v);
+    }));
   }
 
   @override

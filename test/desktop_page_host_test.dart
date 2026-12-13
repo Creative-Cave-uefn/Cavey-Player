@@ -34,6 +34,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.offset,1200);
     expect(search.text,'search');
+    // Repeat the detail round trip; a retained list has the same scroll position.
+    active.value='album';
+    await tester.pumpAndSettle();
+    active.value='library';
+    await tester.pumpAndSettle();
+    expect(controller.offset,1200);
     active.value='company';
     await tester.pumpAndSettle();
     expect(controller.hasClients,isFalse);
