@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 /// Local desktop settings, independent from lyric parsing and active lines.
@@ -50,9 +51,8 @@ class LyricsSpringCurve extends Curve {
   const LyricsSpringCurve();
   @override
   double transformInternal(double t) {
-    // Smooth critically damped response: approximate e^-6t with a stable
-    // polynomial, then normalize the endpoint.
-    final v = 1 - (1 + 6 * t) / (1 + 6 * t + 18 * t * t + 36 * t * t * t + 54 * t * t * t * t);
-    return (v / (1 - 7 / 115)).clamp(0.0, 1.0).toDouble();
+    // Analytic critically damped spring, normalized at the endpoint.
+    final v = 1 - (1 + 6 * t) * math.exp(-6 * t);
+    return (v / (1 - 7 * math.exp(-6))).clamp(0.0, 1.0).toDouble();
   }
 }

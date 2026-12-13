@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../app.dart';
 import '../core/karaoke.dart';
+import '../core/beat_map.dart';
 import '../core/lyrics.dart';
 import '../core/models.dart';
 import '../core/player.dart';
@@ -316,7 +317,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                     if (v == true) { selected.add(effect.key); } else { selected.remove(effect.key); }
                     set(preset: 'custom', selected: selected);
                   }),
-              const Text('Волна использует BPM трека, если он известен. Тайминги текста не изменяются.',
+              const Text('Волна реагирует на удары и громкость аудио; BPM используется до готовности анализа. Тайминги текста не изменяются.',
                 style: TextStyle(color: C.faint, fontSize: 12)),
             ],
           ))),
@@ -771,7 +772,7 @@ class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStat
       final l = _layout!;
       return CustomPaint(
         size: Size(box.maxWidth, l.height),
-        painter: _KaraokePainter(l, widget.words, _now, _frame, widget.options, () {
+        painter: _KaraokePainter(l, widget.words, _now, _frame, widget.options, () => BeatTracker.of(widget.player).now(), () {
           final track = widget.player.current;
           return track == null ? null : widget.player.tempoOf?.call(track);
         }, () {
@@ -849,10 +850,11 @@ class _KaraokePainter extends CustomPainter {
   final Duration Function() now;
   final VoidCallback onDone;
   final LiveLyricsOptions? options;
+  final (double, double) Function() audio;
   final double? Function() bpm;
   bool has(String effect) => options?.has(effect) ?? false;
   double get strength => options?.intensity ?? 0;
-  _KaraokePainter(this.l, this.words, this.now, Listenable repaint, this.options, this.bpm, this.onDone) : super(repaint: repaint);
+  _KaraokePainter(this.l, this.words, this.now, Listenable repaint, this.options, this.audio, this.bpm, this.onDone) : super(repaint: repaint);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -873,9 +875,9 @@ class _KaraokePainter extends CustomPainter {
     // Leave animated segments blank in the base pass; paint transformed glyphs separately.
     canvas.save();
     if (animated.isNotEmpty) {
-      final mask = Path()..fillType = PathFillType.evenOdd..addRect(Offset.zero & size);
-      for (final k in animated) { for (final r in l.wordBoxes[k]) { mask.addRect(r); } }
-      canvas.clipPath(mask);
+      final animatedArea = Path();
+      for (final k in animated) { for (final r in l.wordBoxes[k]) { animatedArea.addRect(r); } }
+      canvas.clipPath(Path.combine(ui.PathOperation.difference, Path()..addRect(Offset.zero & size), animatedArea));
     }
     l.dim.paint(canvas, Offset.zero);
     canvas.restore();
@@ -929,9 +931,13 @@ class _KaraokePainter extends CustomPainter {
       canvas.restore();
     }
     if (animated.isNotEmpty) {
-      final tempo = has('rhythm') ? bpm() : null;
-      final beat = tempo != null && tempo.isFinite && tempo > 20 && tempo < 350
-          ? t.inMilliseconds * tempo / 60000 * 2 * math.pi : null;
+      final rhythm = has('rhythm');
+      final (hit, level) = rhythm ? audio() : (0.0, 0.0);
+      final actual = hit > 0.001 || level > 0.001;
+      final tempo = rhythm && !actual ? bpm() : null;
+      final beat = actual ? t.inMilliseconds / 95.0 : (tempo != null && tempo.isFinite && tempo > 20 && tempo < 350
+          ? t.inMilliseconds * tempo / 60000 * 2 * math.pi : null);
+      final amplitude = actual ? (0.3 * level + 0.7 * hit).clamp(0.0, 1.0).toDouble() : (beat != null ? 0.35 : 0.0);
       for (final k in animated) {
         final w = words[k];
         final duration = (w.end - w.start).inMilliseconds;
@@ -945,12 +951,12 @@ class _KaraokePainter extends CustomPainter {
           final width = math.min(math.max(left, 0.0), r.width);
           left -= r.width;
           // Slice into small glyph-width regions for a travelling wave. No timing is changed.
-          final slices = beat == null ? 1 : math.max(1, (r.width / (l.fontSize * 0.5)).ceil());
+          final slices = beat == null ? 1 : math.max(1, math.min(48, (r.width / (l.fontSize * 0.5)).ceil()));
           for (var j = 0; j < slices; j++) {
             final x = r.left + r.width * j / slices;
             final right = r.left + r.width * (j + 1) / slices;
             final section = Rect.fromLTRB(x, r.top, right, r.bottom);
-            final wave = beat == null ? 0.0 : math.sin(beat - x / l.fontSize * 0.8) * 2.5 * strength;
+            final wave = beat == null ? 0.0 : math.sin(beat - x / l.fontSize * 0.8) * 4.0 * strength * amplitude;
             canvas.save();
             canvas.translate(r.center.dx, r.center.dy + lift + wave);
             canvas.scale(scale);
