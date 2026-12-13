@@ -274,17 +274,19 @@ class LyricsService extends ChangeNotifier {
   final Directory dir;
   final Map<String, Lyrics?> _mem = {};
   final Map<String, Future<Lyrics?>> _inflight = {};
+  final Map<String, Duration> _inflightDuration = {};
+  final Map<String, DateTime> _upgradeAfter = {};
 
   /// Последний поиск не удался (LRCLIB не ответил) — до повторной попытки
   final Set<String> _failed = {};
 
   /// Не нашли, когда длительность трека была неизвестна: с длительностью стоит поискать ещё раз
   final Set<String> _noDuration = {};
-  final http.Client _http = http.Client();
+  final http.Client _http;
 
   static const _timeout = Duration(seconds: 8);
 
-  LyricsService(this.dir);
+  LyricsService(this.dir, {http.Client? client}) : _http = client ?? http.Client();
 
   late final BetterLyrics betterLyrics = BetterLyrics(_http);
   late final AmllLyrics amllLyrics = AmllLyrics(_http);
@@ -315,6 +317,7 @@ class LyricsService extends ChangeNotifier {
       final key = _mem.keys.first;
       _mem.remove(key);
       _noDuration.remove(key);
+      _upgradeAfter.remove(key);
     }
     while (_failed.length > 160) { _failed.remove(_failed.first); }
   }
@@ -324,21 +327,32 @@ class LyricsService extends ChangeNotifier {
   /// [refresh] — забыть сохранённый ответ и спросить LRCLIB заново
   Future<Lyrics?> forTrack(Track t, Duration duration, {bool refresh = false}) {
     final key = keyFor(t);
-    final running = _inflight[key];
-    if (running != null) return running;
-    // Не нашли без длительности, а теперь она известна — ищем ещё раз
-    if (!refresh && duration > Duration.zero && _mem.containsKey(key) && _mem[key] == null && _noDuration.contains(key)) {
-      refresh = true;
+    if (duration <= Duration.zero && (t.durationMs ?? 0) > 0) {
+      duration = Duration(milliseconds: t.durationMs!);
     }
-    if (refresh) {
-      _mem.remove(key);
-    } else if (_mem.containsKey(key)) {
+    final running = _inflight[key];
+    if (running != null) {
+      if (duration > Duration.zero && _inflightDuration[key] == Duration.zero) {
+        final knownDuration = duration;
+        return running.then((_) => forTrack(t, knownDuration, refresh: refresh),
+            onError: (Object _) => forTrack(t, knownDuration, refresh: refresh));
+      }
+      return running;
+    }
+    final previous = _mem[key];
+    final needsDuration = duration > Duration.zero && _noDuration.contains(key);
+    final retryAt = _upgradeAfter[key];
+    final needsUpgrade = previous != null && !previous.instrumental &&
+        ExtraLyrics.quality(previous) < 3 && retryAt != null && !DateTime.now().isBefore(retryAt);
+    if (!refresh && !needsDuration && !needsUpgrade && _mem.containsKey(key)) {
       return Future.value(_touch(key));
     }
+    // A provisional result stays visible while we look for better timing.
+    if (refresh) _mem.remove(key);
     _failed.remove(key);
     final f = _load(key, t, duration, refresh).then((l) {
       _mem[key] = l;
-      if (l == null && duration <= Duration.zero) {
+      if (duration <= Duration.zero && (l == null || (!l.instrumental && ExtraLyrics.quality(l) < 3))) {
         _noDuration.add(key);
       } else {
         _noDuration.remove(key);
@@ -347,14 +361,22 @@ class LyricsService extends ChangeNotifier {
       return l;
     }, onError: (Object e) {
       // Ошибку сети не запоминаем: в следующий раз попробуем снова
+      if (previous != null) {
+        _mem[key] = previous;
+        _upgradeAfter[key] = DateTime.now().add(const Duration(minutes: 15));
+        _trim();
+        return previous;
+      }
       _failed.add(key);
       _trim();
       throw e;
     }).whenComplete(() {
       _inflight.remove(key);
+      _inflightDuration.remove(key);
       notifyListeners();
     });
     _inflight[key] = f;
+    _inflightDuration[key] = duration;
     notifyListeners();
     return f;
   }
@@ -374,32 +396,54 @@ class LyricsService extends ChangeNotifier {
 
   Future<Lyrics?> _load(String key, Track t, Duration duration, bool refresh) async {
     final f = _file(key);
+    Lyrics? best;
+    Map? bestRaw;
+    void consider(Lyrics? candidate, Map raw, {bool publish = true}) {
+      if (candidate == null) return;
+      if (best != null && ExtraLyrics.quality(candidate) <= ExtraLyrics.quality(best!)) return;
+      best = candidate;
+      bestRaw = raw;
+      if (publish && !candidate.instrumental && ExtraLyrics.quality(candidate) < 3) {
+        _mem[key] = candidate;
+        notifyListeners();
+      }
+    }
+
     if (!refresh) {
       try {
         if (await f.exists()) {
           final j = jsonDecode(await f.readAsString()) as Map;
+          Lyrics? cached;
           if (j['none'] == true) {
             final at = DateTime.tryParse('${j['at']}');
-            if (j['extraChecked'] == true && at != null && DateTime.now().difference(at) < const Duration(days: 7)) return null;
+            if (j['extraChecked'] == true && at != null &&
+                DateTime.now().difference(at) < const Duration(days: 7) &&
+                !(duration > Duration.zero && j['qualityDurationMs'] == 0)) return null;
           } else if (j['extraLyrics'] is Map) {
-            final cached = ExtraLyrics.fromCache(j['extraLyrics'] as Map, duration);
-            if (cached != null) return cached.lyrics;
+            cached = ExtraLyrics.fromCache(j['extraLyrics'] as Map, duration)?.lyrics;
           } else if (j['amllTtml'] is String) {
-            final cached = BetterLyrics.parse(j['amllTtml'] as String, origin: 'amll');
-            if (cached != null) return cached;
+            cached = BetterLyrics.parse(j['amllTtml'] as String, origin: 'amll');
           } else if (j['betterLyrics'] is String) {
-            final cached = BetterLyrics.parse(j['betterLyrics'] as String);
-            if (cached != null) return cached;
+            cached = BetterLyrics.parse(j['betterLyrics'] as String);
           } else if (j['musixmatchLrc'] is String) {
-            return Lyrics.fromLrclib({'syncedLyrics': j['musixmatchLrc']})?.copyWith(origin: 'musixmatch');
+            cached = Lyrics.fromLrclib({'syncedLyrics': j['musixmatchLrc']})?.copyWith(origin: 'musixmatch');
           } else if (j['musixmatch'] != null) {
-            final rich = Musixmatch.parse(j['musixmatch']);
-            if (rich != null) return rich;
+            cached = Musixmatch.parse(j['musixmatch']);
           } else if (j['side'] != null) {
             final own = SourceText.fromJson(j)?.parse();
             if (own != null) return own.copyWith(origin: j['side'] as String);
           } else {
-            return _mark(Lyrics.fromLrclib(j), j, duration);
+            cached = _mark(Lyrics.fromLrclib(j), j, duration);
+          }
+          if (cached != null) {
+            if (cached.instrumental || ExtraLyrics.quality(cached) >= 3) return cached;
+            final next = DateTime.tryParse('${j['qualityRetryAfter']}');
+            final durationWasUnknown = duration > Duration.zero && j['qualityDurationMs'] == 0;
+            if (next != null && DateTime.now().isBefore(next) && !durationWasUnknown) {
+              _upgradeAfter[key] = next;
+              return cached;
+            }
+            consider(cached, j);
           }
         }
       } catch (_) {}
@@ -422,62 +466,80 @@ class LyricsService extends ChangeNotifier {
       }
     }
 
-    // Prefer documented syllable timing, preserving the original TTML in cache.
+    // Only native word/syllable timing can finish the search early.
+    // A line-only result is provisional, even if it is from the preferred provider.
+    var complete = true;
+    Future<Lyrics?> finish() async {
+      final result = best;
+      final raw = bestRaw;
+      final retry = DateTime.now().add(complete
+          ? const Duration(hours: 6) : const Duration(minutes: 15));
+      if (result != null && !result.instrumental && ExtraLyrics.quality(result) < 3) {
+        _upgradeAfter[key] = retry;
+      } else {
+        _upgradeAfter.remove(key);
+      }
+      try {
+        await writeAtomic(f, jsonEncode({
+          ...?raw,
+          if (raw == null) 'none': true,
+          if (raw == null) 'extraChecked': true,
+          if (raw == null) 'at': DateTime.now().toIso8601String(),
+          'qualityRetryAfter': retry.toIso8601String(),
+          'qualityDurationMs': duration.inMilliseconds,
+        }));
+      } catch (_) {}
+      return result;
+    }
+
     try {
       final result = await betterLyrics.fetch(t, duration);
       if (result != null) {
-        try { await writeAtomic(f, jsonEncode({'betterLyrics': result.ttml})); } catch (_) {}
-        return result.lyrics;
+        consider(result.lyrics, {'betterLyrics': result.ttml});
+        if (ExtraLyrics.quality(result.lyrics) >= 3) return finish();
       }
     } catch (e) {
+      complete = false;
       AppLog.warn('Better Lyrics недоступен, пробую AMLL', e);
     }
 
-    // Additional public collection of word-timed TTML.
-    var amllChecked = true;
     try {
       final result = await amllLyrics.fetch(t, duration);
       if (result != null) {
-        try { await writeAtomic(f, jsonEncode({'amllTtml': result.ttml})); } catch (_) {}
-        return result.lyrics;
+        consider(result.lyrics, {'amllTtml': result.ttml});
+        if (ExtraLyrics.quality(result.lyrics) >= 3) return finish();
       }
     } catch (e) {
-      amllChecked = false;
-      AppLog.warn('AMLL недоступен, использую LRCLIB', e);
+      complete = false;
+      AppLog.warn('AMLL недоступен, использую дополнительные источники', e);
     }
 
-    // Independent fallback requests, bounded by provider timeouts. Pick actual
-    // word timing over line timing and line timing over plain text.
-    var complete = amllChecked;
-    Future<ExtraLyricsResult?> check(Future<ExtraLyricsResult?> Function() get) async {
-      try { return await get(); }
-      catch (e) { complete = false; AppLog.warn('Дополнительный источник текстов недоступен', e); return null; }
+    Future<void> check(Future<ExtraLyricsResult?> Function() get) async {
+      try {
+        final result = await get();
+        if (result != null) consider(result.lyrics, {'extraLyrics': result.cache});
+      } catch (e) {
+        complete = false;
+        AppLog.warn('Дополнительный источник текстов недоступен', e);
+      }
     }
-    Map? found;
     Future<void> checkLrc() async {
-      try { found = await _fetch(t, duration); }
-      catch (e) { complete = false; AppLog.warn('LRCLIB недоступен', e); }
+      try {
+        final found = await _fetch(t, duration);
+        if (found != null) consider(_mark(Lyrics.fromLrclib(found), found, duration), found);
+      } catch (e) {
+        complete = false;
+        AppLog.warn('LRCLIB недоступен', e);
+      }
     }
-    final results = await Future.wait<ExtraLyricsResult?>([
+    await Future.wait<void>([
       check(() => extraLyrics.better(t, duration, 'qq')),
       check(() => extraLyrics.liriqo(t, duration)),
       check(() => extraLyrics.better(t, duration, 'kugou')),
-      checkLrc().then<ExtraLyricsResult?>((_) => null),
+      checkLrc(),
     ]);
-    final lr = found == null ? null : _mark(Lyrics.fromLrclib(found!), found!, duration);
-    ExtraLyricsResult? best;
-    for (final result in results.whereType<ExtraLyricsResult>()) {
-      if (best == null || ExtraLyrics.quality(result.lyrics) > ExtraLyrics.quality(best.lyrics)) best = result;
-    }
-    if (best != null && (lr == null || ExtraLyrics.quality(best.lyrics) > ExtraLyrics.quality(lr))) {
-      try { await writeAtomic(f, jsonEncode({'extraLyrics': best.cache})); } catch (_) {}
-      return best.lyrics;
-    }
-    if (found == null && !complete) throw LyricsUnavailable();
-    try {
-      await writeAtomic(f, jsonEncode(found ?? {'none': true, 'extraChecked': true, 'at': DateTime.now().toIso8601String()}));
-    } catch (_) {}
-    return lr;
+    if (best == null && !complete) throw LyricsUnavailable();
+    return finish();
   }
 
   /// Л2: помечаем текст, длительность которого заметно отличается от трека

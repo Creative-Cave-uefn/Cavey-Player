@@ -74,8 +74,7 @@ class ExtraLyrics {
       'title': t.title.trim(), 'artist': t.displayArtist.trim(),
       if (t.album.trim().isNotEmpty) 'album': t.album.trim(),
       if (duration > Duration.zero) 'duration': duration.inSeconds.toString(),
-      'fast': '1',
-    }, headers: {'X-Client-ID': await _clientId}, seconds: 12);
+    }, headers: {'X-Client-ID': await _clientId}, seconds: 18);
     if (data == null) return null;
     if (data['error'] != null) throw StateError('LiriQo returned an error');
     return parseLiriqo(data, t, duration);

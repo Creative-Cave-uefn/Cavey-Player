@@ -161,7 +161,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     final lyrics = _lyrics, p = _player;
     if (lyrics == null || p == null || !mounted) return;
     final t = widget.track;
-    if (!refresh && (lyrics.known(t) || lyrics.loading(t))) return;
+    if (!refresh && lyrics.loading(t)) return;
     final d = await _waitDuration(p, const Duration(seconds: 4));
     if (!mounted) return;
     try {
@@ -170,7 +170,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
       return; // покажем «не отвечает» с кнопкой повтора
     }
     // Искали, не зная длительности, и не нашли — дождёмся её и попробуем ещё раз
-    if (lyrics.cached(t) == null && d == Duration.zero && mounted) {
+    if (d == Duration.zero && mounted) {
       final d2 = await _waitDuration(p, const Duration(seconds: 15));
       if (d2 > Duration.zero && mounted) {
         try {

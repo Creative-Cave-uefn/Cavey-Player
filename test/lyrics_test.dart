@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:cave_player/core/lyrics.dart';
 import 'package:cave_player/core/models.dart';
 
@@ -102,7 +104,9 @@ void main() {
       final service = LyricsService(dir);
       final t = track('Песня', 'Группа');
       File('${dir.path}${Platform.pathSeparator}${LyricsService.keyFor(t)}.json')
-          .writeAsStringSync(jsonEncode({'syncedLyrics': '[00:01.00]Раз'}));
+          .writeAsStringSync(jsonEncode({'syncedLyrics': '[00:01.00]Раз',
+            'qualityRetryAfter': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'qualityDurationMs': 100000}));
       var calls = 0;
       service.addListener(() => calls++);
       expect(service.known(t), isFalse);
@@ -144,6 +148,60 @@ void main() {
       expect(result?.lines.single.text, 'a b');
       expect(result?.lines.single.words?.last.start.inSeconds, 2);
     } finally { await dir.delete(recursive: true); }
+  });
+
+  test('legacy line cache is displayed then upgraded automatically', () async {
+    final dir = await Directory.systemTemp.createTemp('lyrics-upgrade');
+    final t = track('Example', 'Artist', 'Album');
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.betterlyrics.org') {
+        return http.Response(jsonEncode({'ttml':
+          '<tt><body><p begin="1s" end="3s"><span begin="1s" end="3s">New</span></p></body></tt>'}), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    try {
+      final service = LyricsService(dir, client: client);
+      await File('${dir.path}/${LyricsService.keyFor(t)}.json')
+          .writeAsString(jsonEncode({'syncedLyrics': '[00:01.00]Old'}));
+      final seen = <String>[];
+      service.addListener(() {
+        final text = service.cached(t)?.lines.firstOrNull?.text;
+        if (text != null) seen.add(text);
+      });
+      final result = await service.forTrack(t, const Duration(seconds: 10));
+      expect(seen, contains('Old'));
+      expect(result?.lines.single.text, 'New');
+      expect(result?.lines.single.words, isNotEmpty);
+      expect(service.cached(t)?.lines.single.text, 'New');
+    } finally { client.close(); await dir.delete(recursive: true); }
+  });
+
+  test('line-only Better Lyrics does not block higher-quality LiriQo', () async {
+    final dir = await Directory.systemTemp.createTemp('lyrics-provider-upgrade');
+    final t = track('Example', 'Artist', 'Album');
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.betterlyrics.org' && req.url.path == '/getLyrics') {
+        return http.Response(jsonEncode({'ttml':
+          '<tt><body><p begin="1s" end="3s">Old</p></body></tt>'}), 200);
+      }
+      if (req.url.host == 'api.liriqo-alfarrizi.my.id') {
+        expect(req.url.queryParameters.containsKey('fast'), isFalse);
+        return http.Response(jsonEncode({
+          'metadata': {'title': 'Example', 'artist': 'Artist', 'duration': 10},
+          'primary': {'provider': 'qq', 'timed': [
+            {'text': 'New', 'start': 1000, 'end': 3000, 'words': [
+              {'text': 'New', 'start': 1000, 'end': 3000}]}]}
+        }), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    try {
+      final service = LyricsService(dir, client: client);
+      final result = await service.forTrack(t, const Duration(seconds: 10));
+      expect(result?.lines.single.text, 'New');
+      expect(result?.lines.single.words, isNotEmpty);
+    } finally { client.close(); await dir.delete(recursive: true); }
   });
 
 }
