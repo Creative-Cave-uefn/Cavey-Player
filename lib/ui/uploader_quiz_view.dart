@@ -18,7 +18,7 @@ class UploaderQuizEntry extends StatelessWidget {
       border:Border.all(color:C.line),
     ),
     child:Row(children:[
-      const Icon(Icons.headphones_rounded,size:34,color:C.accent),
+      Icon(Icons.headphones_rounded,size:34,color:C.accent),
       const SizedBox(width:16),
       Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('Кто загрузил?',style:display(20)),

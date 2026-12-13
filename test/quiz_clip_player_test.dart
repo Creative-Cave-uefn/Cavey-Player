@@ -20,8 +20,8 @@ class _Streams implements EngineStreams {
   @override Stream<String> get error=>const Stream.empty();
 }
 class _Engine implements AudioEngine {
-  @override final state=_State();
-  @override final stream=_Streams();
+  @override final _State state=_State();
+  @override final _Streams stream=_Streams();
   bool disposed=false;
   bool openedPaused=false;
   int playCalls=0;
