@@ -225,4 +225,24 @@ void main() {
     expect(source.lines.length, 6);
   });
 
+  test('old cached TTML is cleaned on first display, no manual refresh needed', () async {
+    final dir = await Directory.systemTemp.createTemp('lyrics-credits-cache');
+    final t = track('Example', 'Joji', 'Album');
+    final client = MockClient((req) async => throw StateError('cached text must not fetch'));
+    try {
+      final service = LyricsService(dir, client: client);
+      final file = File('${dir.path}/${LyricsService.keyFor(t)}.json');
+      await file.writeAsString(jsonEncode({'betterLyrics':
+        '<tt><body><p begin="0s" end="1s">Composed by: Writer</p>'
+        '<p begin="1s" end="2s">Joji:</p>'
+        '<p begin="2s" end="4s">Joji : <span begin="2s" end="4s">Hello</span></p>'
+        '</body></tt>'}));
+      final result = await service.forTrack(t, const Duration(seconds: 10));
+      expect(result?.lines.single.text, 'Hello');
+      expect(result?.lines.single.words?.single.from, 0);
+      expect(result?.lines.single.words?.single.end.inSeconds, 4);
+      expect(await file.readAsString(), contains('Composed by'));
+    } finally { client.close(); await dir.delete(recursive: true); }
+  });
+
 }

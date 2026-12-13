@@ -330,9 +330,17 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     );
     if (!mounted || value == null) return;
     value.write(app.settings.view);
-    unawaited(app.lib.saveSettings());
+    app.lib.viewChanged();
     setState(() {});
   }
+
+  Widget _fade(Widget child) => !widget.big ? child : ShaderMask(
+    shaderCallback: (r) => const LinearGradient(
+      begin: Alignment.topCenter, end: Alignment.bottomCenter,
+      colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+      stops: [0.0, 0.18, 0.82, 1.0],
+    ).createShader(r), blendMode: BlendMode.dstIn, child: child,
+  );
 
   Widget _again() {
     final app = Services.of(context);
@@ -364,7 +372,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
           if (value == 'settings') unawaited(_configure());
           if (value == 'live') {
             app.settings.view['lyrics.live'] = live ? '0' : '1';
-            unawaited(app.lib.saveSettings());
+            app.lib.viewChanged();
             setState(() {});
           }
         },
@@ -399,15 +407,14 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     if (ly == null) return _Note('Текст этой песни не нашёлся в доступных базах.', onRetry: _retry);
     if (ly.instrumental) return _Note('Это инструментальная композиция, слов нет.', onRetry: _retry);
     if (!ly.synced) {
-      return ListView(padding: const EdgeInsets.fromLTRB(22, 4, 22, 32), children: [
+      return Column(children: [_again(), Expanded(child: _fade(ListView(padding: const EdgeInsets.fromLTRB(22, 4, 22, 32), children: [
         for (final l in ly.lines)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(l.text, style: TextStyle(color: C.muted, fontSize: widget.big ? 24 : 15, height: 1.5, fontWeight: widget.big ? FontWeight.w700 : null)),
           ),
-        _again(),
         _PlainTiming(track: t, lyrics: ly), // Л4
-      ]);
+      ])))]);
     }
     if (_keysTrack != t.id) {
       _keysTrack = t.id;
@@ -445,7 +452,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     ].toSet().toList();
     return Column(children: [
       _again(),
-      Expanded(child: NotificationListener<UserScrollNotification>(
+      Expanded(child: _fade(NotificationListener<UserScrollNotification>(
       onNotification: _onScroll,
       child: LayoutBuilder(builder: (context, box) => ScrollConfiguration(
         // В кинотеатре полоса прокрутки у текста не нужна
@@ -477,7 +484,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
             ),
         ]),
       ))),
-    )),
+    ))),
     ]);
   }
 }

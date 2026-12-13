@@ -113,19 +113,10 @@ class _CinemaPageState extends State<CinemaPage> {
                   final left = NowPanel(width: cover);
                   Widget? lyrics;
                   if (k > 0.001) {
-                    lyrics = ShaderMask(
-                      // Текст растворяется у верхнего и нижнего края, как в Apple Music
-                      shaderCallback: (r) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-                        stops: [0.0, 0.18, 0.82, 1.0],
-                      ).createShader(r),
-                      blendMode: BlendMode.dstIn,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(narrow ? 32 : 24, 0, narrow ? 32 : 96, 0),
-                        child: LyricsBody(key: ValueKey(t.id), track: t, big: true, karaoke: true),
-                      ),
+                    // Fade belongs to the scrolling lyrics, not the settings menu.
+                    lyrics = Padding(
+                      padding: EdgeInsets.fromLTRB(narrow ? 32 : 24, 0, narrow ? 32 : 96, 0),
+                      child: LyricsBody(key: ValueKey(t.id), track: t, big: true, karaoke: true),
                     );
                     lyrics = IgnorePointer(
                       ignoring: k < 0.6,

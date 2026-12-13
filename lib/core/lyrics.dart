@@ -155,7 +155,7 @@ class Lyrics {
   // Match inline names against the recording's known artists (or explicit agents)
   // rather than stripping arbitrary sung phrases that contain a colon.
   Lyrics withoutCredits(Iterable<String> artists) {
-    String key(String s) => s.replaceAll(RegExp(r'[\s\u200b-\u200f\u202a-\u202e\u2060\ufeff]+'), ' ').trim().toLowerCase();
+    String key(String s) => s.replaceAll(RegExp(r'[\u200b-\u200f\u202a-\u202e\u2060\ufeff]'), '').replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
     final known = {for (final a in artists) if (key(a).isNotEmpty) key(a): a.trim()};
     final credit = RegExp(
       r'^\s*[\[\(]?\s*(?:lyrics?\s+by|composed\s+by|written\s+by|music\s+by|words\s+by|lyricist|composer|arranged\s+by|produced\s+by|作词|作曲|编曲|作詞|作曲者)\s*[:：]',
@@ -171,7 +171,7 @@ class Lyrics {
       if (credit.hasMatch(normalized)) { changed = true; continue; }
       final m = prefix.firstMatch(line.text);
       final bracket = heading.firstMatch(normalized);
-      final name = m == null ? (bracket == null ? null : key(bracket[1]!)) : key(m[1]!);
+      final name = m == null ? (bracket == null ? null : key(bracket[1]!)) : key(m[1]!.replaceFirst(RegExp(r'[\]\)]\s*$'), ''));
       final agent = line.speaker;
       final isName = name != null && (known.containsKey(name) || (agent != null && key(agent) == name));
       // Also remove exact known vocalist names even without punctuation.
@@ -410,7 +410,7 @@ class LyricsService extends ChangeNotifier {
     if (refresh) _mem.remove(key);
     _failed.remove(key);
     final f = _load(key, t, duration, refresh).then((l) {
-      l = l?.withoutCredits(t.artists);
+      l = l?.withoutCredits([...t.artists, t.displayArtist]);
       _mem[key] = l;
       if (duration <= Duration.zero && (l == null || (!l.instrumental && ExtraLyrics.quality(l) < 3))) {
         _noDuration.add(key);
@@ -460,7 +460,7 @@ class LyricsService extends ChangeNotifier {
     Map? bestRaw;
     void consider(Lyrics? candidate, Map raw, {bool publish = true}) {
       if (candidate == null) return;
-      candidate = candidate.withoutCredits(t.artists);
+      candidate = candidate.withoutCredits([...t.artists, t.displayArtist]);
       if (candidate.lines.isEmpty && !candidate.instrumental) return;
       if (best != null && ExtraLyrics.quality(candidate) <= ExtraLyrics.quality(best!)) return;
       best = candidate;
@@ -497,7 +497,7 @@ class LyricsService extends ChangeNotifier {
           } else {
             cached = _mark(Lyrics.fromLrclib(j), j, duration);
           }
-          cached = cached?.withoutCredits(t.artists);
+          cached = cached?.withoutCredits([...t.artists, t.displayArtist]);
           if (cached != null && (cached.lines.isNotEmpty || cached.instrumental)) {
             if (cached.instrumental || ExtraLyrics.quality(cached) >= 3) return cached;
             final next = DateTime.tryParse('${j['qualityRetryAfter']}');
