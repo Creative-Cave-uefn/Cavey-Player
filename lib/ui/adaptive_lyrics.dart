@@ -15,7 +15,7 @@ class AdaptiveLyricsTuning {
     'stagger': ('Задержка волны, % слова', 0, 100, 40, 5),
     'staggerMax': ('Макс. задержка буквы, мс', 0, 600, 400, 25),
     'release': ('Затухание после пения, мс', 0, 2000, 450, 50),
-    'edge': ('Мягкость градиента, % шрифта', 5, 80, 35, 5),
+    'edge': ('Мягкость градиента, % шрифта', 5, 100, 50, 5),
     'gap': ('Минимум паузы, сек', 1, 12, 3, 0.5),
     'spring': ('Жёсткость пружины', 2, 12, 6, 0.5),
   };
@@ -83,7 +83,8 @@ class AdaptiveGlyph {
     final spring = tuning.get('spring');
     final response = (1 - (1 + spring * up) * math.exp(-spring * up)) /
         (1 - (1 + spring) * math.exp(-spring));
-    final tail = after <= 0 ? 1.0 : math.pow(1 - after / tuning.release, 2).toDouble();
+    final down = after <= 0 ? 0.0 : (after / tuning.release).clamp(0.0, 1.0).toDouble();
+    final tail = 1 - down * down * (3 - 2 * down);
     return (response * tail).clamp(0.0, 1.0).toDouble();
   }
 }

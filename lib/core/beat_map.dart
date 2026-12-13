@@ -207,6 +207,28 @@ class BeatTracker {
     return (m.pulseAt(ms), m.levelAt(ms));
   }
 
+  /// Nullable for lyrics: silence is a valid zero, not a missing map.
+  /// A weighted window removes the 20 ms frame steps.
+  double? lyricsEnergyAt(Duration position) {
+    final t = player.current;
+    if (t == null) return null;
+    final m = _touch(t.id);
+    if (m == null) {
+      _prepare(t.id);
+      return null;
+    }
+    final ms = position.inMicroseconds / 1000;
+    var total = 0.0;
+    var weights = 0.0;
+    for (var k = -4; k <= 4; k++) {
+      final weight = (5 - k.abs()).toDouble();
+      final at = math.max(0, (ms + k * BeatMap.frameMs).round());
+      total += weight * (0.45 * m.levelAt(at) + 0.55 * m.pulseAt(at));
+      weights += weight;
+    }
+    return (total / weights).clamp(0.0, 1.0).toDouble();
+  }
+
   /// Для визуализатора: удар низов, громкость низов, середины и верхов (0..1). Пока карты нет — нули
   (double, double, double, double) bands() {
     final t = player.current;

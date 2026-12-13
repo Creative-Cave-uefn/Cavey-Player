@@ -14,6 +14,38 @@ void main() {
     expect(read.intensity, 0.4);
     expect(LiveLyricsOptions.read(view, reducedMotion: true).has('scale'), isFalse);
   });
+  test('wave settings persist and smoothing is frame-rate independent', () {
+    final view = <String,String>{};
+    LiveLyricsOptions(true, 'pulse', 1, LiveLyricsOptions.defaults('pulse'),
+      waveAmplitude: 1.5, waveSmoothing: 240).write(view);
+    final read = LiveLyricsOptions.read(view);
+    expect(read.waveAmplitude, 1.5);
+    expect(read.waveSmoothing, 240);
+    var a = 0.0, b = 0.0;
+    for (var i = 0; i < 10; i++) { a = LyricsMotion.approach(a, 1, 10, 180); }
+    for (var i = 0; i < 5; i++) { b = LyricsMotion.approach(b, 1, 20, 180); }
+    expect(a, closeTo(b, 1e-10));
+    expect(a, inInclusiveRange(0.0, 1.0));
+    expect(LyricsMotion.wordGate(0, 700), 0);
+    expect(LyricsMotion.wordGate(700, 700), 0);
+    expect(LyricsMotion.wordGate(1, 700), lessThan(0.001));
+    expect(LyricsMotion.wordGate(699, 700), lessThan(0.001));
+  });
+  test('gradient has smooth native endpoints and never jumps at letter boundaries', () {
+    const width = 90.0, edge = 18.0;
+    for (final x in [0.0, 15.0, 30.0, 60.0, 90.0]) {
+      expect(LyricsMotion.gradientAlpha(x, width, edge, 0), 0);
+      expect(LyricsMotion.gradientAlpha(x, width, edge, 1), 1);
+      expect(LyricsMotion.gradientAlpha(x, width, edge, 0.999), greaterThan(0.99));
+      var previous = 0.0;
+      for (var i = 0; i <= 1000; i++) {
+        final alpha = LyricsMotion.gradientAlpha(x, width, edge, i / 1000);
+        expect(alpha, greaterThanOrEqualTo(previous));
+        expect(alpha - previous, lessThan(0.02));
+        previous = alpha;
+      }
+    }
+  });
   test('spring reaches exact endpoints without reversing', () {
     const curve = LyricsSpringCurve();
     var prior = 0.0;
