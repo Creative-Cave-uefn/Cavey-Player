@@ -190,6 +190,7 @@ class AlbumPage extends StatelessWidget {
           tracks: album.tracks,
           cover: album.coverTrack,
           numbered: true,
+          albumDetail: true,
           compact: compact,
           onEditCover: () => editAlbumDialog(context, album),
           editCoverTooltip: 'Изменить альбом',
@@ -364,6 +365,8 @@ class TracksPage extends StatefulWidget {
   final List<Track> coverGrid;
   final String? playlistId;
   final bool numbered;
+  /// Album detail rows omit redundant artwork and album links.
+  final bool albumDetail;
   final bool compact;
   final List<Widget> actions;
   final Widget empty;
@@ -401,6 +404,7 @@ class TracksPage extends StatefulWidget {
     this.coverGrid = const [],
     this.playlistId,
     this.numbered = false,
+    this.albumDetail = false,
     this.actions = const [],
     this.banner,
     this.onReorder,
@@ -943,14 +947,15 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
     final show = TrackColumns.shows;
     return GestureDetector(
       // ПКМ по шапке — какие столбцы показывать
-      onSecondaryTapUp: (d) => TrackColumns.menu(context, d.globalPosition),
+      onSecondaryTapUp: (d) => TrackColumns.menu(context, d.globalPosition, albumDetail: widget.albumDetail),
       child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.divider))),
       height: 32,
       child: Row(children: [
         const SizedBox(width: 28, child: Text('#', style: TextStyle(fontSize: 12, color: C.faint))),
-        const SizedBox(width: 62),
+        if (!widget.albumDetail) const SizedBox(width: 62)
+        else const SizedBox(width: 8),
         Expanded(
           flex: 5,
           child: Align(alignment: Alignment.centerLeft, child: _titleArtistLabel()),
@@ -960,7 +965,7 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
             const SizedBox(width: 16),
             const SizedBox(width: kTagsColW, child: Text('Теги', style: TextStyle(fontSize: 12, color: C.faint, fontWeight: FontWeight.w500))),
           ],
-          if (show('album')) ...[
+          if (!widget.albumDetail && show('album')) ...[
             const SizedBox(width: 16),
             Expanded(flex: 3, child: Align(alignment: Alignment.centerLeft, child: label('album', 'Альбом'))),
           ],
@@ -1202,6 +1207,7 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
               current: visible[i].id == currentId,
               playing: app.player.playing,
               compact: widget.compact,
+              albumDetail: widget.albumDetail,
               playlistId: widget.playlistId,
               cached: pinned.contains(visible[i].id) && app.cache.has(visible[i].id),
               onPlay: () => app.player.playTracks(visible, i, playlistId: widget.playlistId, inOrder: widget.numbered && widget.playlistId == null),
@@ -1288,6 +1294,7 @@ class TrackRow extends StatelessWidget {
   final bool current;
   final bool playing;
   final bool compact;
+  final bool albumDetail;
   final String? playlistId;
   final VoidCallback onPlay;
   final bool cached;
@@ -1312,6 +1319,7 @@ class TrackRow extends StatelessWidget {
     required this.compact,
     required this.onPlay,
     this.cached = false,
+    this.albumDetail = false,
     this.playlistId,
     this.selecting = false,
     this.selected = false,
@@ -1370,8 +1378,10 @@ class TrackRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          CoverImage(track: track, size: 40, radius: 5),
-          const SizedBox(width: 14),
+          if (!albumDetail) ...[
+            CoverImage(track: track, size: 40, radius: 5),
+            const SizedBox(width: 14),
+          ],
           Expanded(
             flex: 5,
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1393,7 +1403,7 @@ class TrackRow extends StatelessWidget {
               ]),
               const SizedBox(height: 3),
               Links(
-                parts: trackLinks(context, track, album: compact),
+                parts: trackLinks(context, track, album: compact && !albumDetail),
                 style: const TextStyle(color: C.muted, fontSize: 13),
               ),
             ]),
@@ -1403,7 +1413,7 @@ class TrackRow extends StatelessWidget {
               const SizedBox(width: 16),
               TrackTagsCell(track: track, group: selecting && selected ? group : null),
             ],
-            if (TrackColumns.shows('album')) ...[
+            if (!albumDetail && TrackColumns.shows('album')) ...[
               const SizedBox(width: 16),
               Expanded(
                 flex: 3,
@@ -1499,7 +1509,7 @@ class TrackColumns {
   }
 
   /// Меню по ПКМ на шапке: галочки у столбцов; основные столбцы показаны, но выключить их нельзя
-  static Future<void> menu(BuildContext context, Offset at) async {
+  static Future<void> menu(BuildContext context, Offset at, {bool albumDetail = false}) async {
     final app = Services.of(context);
     ensure(app);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
@@ -1509,7 +1519,8 @@ class TrackColumns {
       items: [
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Номер')),
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Название / Исполнитель')),
-        for (final (key, label) in optional) CheckedPopupMenuItem(value: key, checked: shows(key), child: Text(label)),
+        for (final (key, label) in optional)
+          if (!albumDetail || key != 'album') CheckedPopupMenuItem(value: key, checked: shows(key), child: Text(label)),
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Длительность')),
       ],
     );
