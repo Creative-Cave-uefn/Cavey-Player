@@ -232,6 +232,20 @@ void main() {
       expect(worst, lessThan(0.05));
     });
 
+    test('preview engine is detached from the live composition', () {
+      final e = FieldsEngine();
+      e.setTrack(albumKey:'a',trackKey:'preview');
+      e.debugJump();
+      final before = e.frameParams();
+      final preview = e.createPreviewEngine();
+      expect(preview.dna.track,e.dna.track);
+      preview.debugSetState(FieldKind.fold);
+      preview.debugJump();
+      expect(e.frameParams(),before);
+      expect(fieldProfileFor('accounts'),FieldProfile.settings);
+      expect(fieldProfileFor('album'),FieldProfile.album);
+    });
+
     test('смена профиля экрана не сбрасывает форму', () {
       final e = FieldsEngine();
       e.setTrack(albumKey: 'a', trackKey: '1', art: null);

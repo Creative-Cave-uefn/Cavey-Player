@@ -7,6 +7,7 @@ import 'engine.dart';
 import 'glass.dart';
 import 'palette.dart';
 import 'states.dart';
+import 'seed_gallery.dart';
 
 /// Лаборатория «Живого света» (секретные настройки): ручная настройка материала, состояний, морфинга,
 /// палитры и стекла. Пока выключатель «Лаборатория» выключен, ничего из этого не действует
@@ -141,6 +142,23 @@ class _FieldsLabPanelState extends State<FieldsLabPanel> {
               if (lab.progress != null) _slider('Прогресс', lab.progress!, (v) => lab.progress = v, max: 1),
             ],
             _toggle('Автоматический морфинг', lab.autoMorph, (v) => lab.autoMorph = v),
+            _chips<int>('Диагностика', const [(0,'Материал'),(1,'Плотность'),(2,'Фокус'),(3,'Дисперсия'),(4,'Защита UI')], lab.viewMode, (v) => lab.viewMode = v),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.grid_view_rounded),
+              label: const Text('Галерея 16 композиций'),
+              onPressed: () async {
+                final result = await showDialog<(FieldKind,int)>(context: context,
+                  builder: (_) => FieldsSeedGallery(engine: engine, startSeed: lab.seed));
+                if (!mounted || result == null) return;
+                _set(() {
+                  lab.lockKind = result.$1;
+                  lab.seed = result.$2;
+                  lab.progress = null;
+                  lab.targetKind = null;
+                  lab.viewMode = 0;
+                });
+              },
+            ),
             Row(children: [
               const SizedBox(width: 130, child: Text('Seed', style: TextStyle(color: C.muted))),
               IconButton(onPressed: () => _set(() => lab.seed--), icon: const Icon(Icons.remove_rounded)),

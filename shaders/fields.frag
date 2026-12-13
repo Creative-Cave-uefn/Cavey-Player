@@ -39,6 +39,9 @@ uniform vec4 uCurve0;
 uniform vec4 uCurve1;
 uniform vec4 uCurve2;
 uniform vec4 uMaterial; // focus, contrast, spread, real third hue strength
+uniform vec4 uContentRect;
+uniform float uContentStrength;
+uniform float uDebug;
 
 out vec4 fragColor;
 
@@ -257,7 +260,15 @@ void main() {
   // Защита интерфейса: под плеером, у панели слева и под шапкой свет ограничен
   float m = max(max(smoothstep(1.0 - max(uMask.x, 0.001), 1.0, uv.y) * step(0.001, uMask.x), (1.0 - smoothstep(0.0, max(uMask.y, 0.001), uv.x)) * step(0.001, uMask.y)),
                 (1.0 - smoothstep(0.0, max(uMask.z, 0.001), uv.y)) * step(0.001, uMask.z));
-  expo *= 1.0 - uMask.w * m;
+  vec2 contentDistance = abs(uv-uContentRect.xy) / max(uContentRect.zw,vec2(.01));
+  float contentMask = 1.0-smoothstep(.55,1.0,max(contentDistance.x,contentDistance.y));
+  // Reduce local light, not the entire composition; the profile interpolates.
+  expo *= (1.0 - uMask.w * m) * (1.0 - uContentStrength*contentMask);
+  if (uDebug > 0.5) {
+    float diagnostic = uDebug < 1.5 ? D/(D+.5) : uDebug < 2.5 ? focus*cG : uDebug < 3.5 ? min(1.0,fringe*8.0) : max(m*uMask.w,contentMask*uContentStrength);
+    fragColor = vec4(vec3(clamp(diagnostic,0.0,1.0)),1.0);
+    return;
+  }
   col *= expo;
   // Мягкое тональное сжатие: светлое уходит в белёсый свет, без жёсткого пересвета
   col = vec3(1.0) - exp(-col);

@@ -13,6 +13,8 @@ import 'composition.dart';
 enum FieldProfile {
   library('Медиатека'),
   home('Главная'),
+  album('Альбом'),
+  settings('Настройки'),
   nowPlaying('Сейчас играет'),
   lyrics('Текст во весь экран'),
   wrapped('Итоги');
@@ -39,14 +41,17 @@ enum FieldQuality {
 
 /// Скалярные значения профиля: у них своя пружина — смена экрана не сбрасывает ни форму, ни цвет
 class _ProfileVals {
-  static const n = 7;
+  static const n = 12;
+  // 7–11: soft content protection center x/y, half extent x/y, strength.
   // спокойствие, экспозиция, сдвиг масс к краям, доля звука, дисперсия, защита интерфейса, темп смены состояний
   static List<double> of(FieldProfile p) => switch (p) {
-        FieldProfile.library => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4],
-        FieldProfile.home => [0.3, 0.95, 0.1, 0.6, 1.0, 0.45, 1.1],
-        FieldProfile.nowPlaying => [0.0, 1.1, 0.0, 1.0, 1.2, 0.25, 1.0],
-        FieldProfile.lyrics => [0.55, 0.72, 0.22, 0.35, 0.75, 0.72, 1.4],
-        FieldProfile.wrapped => [0.0, 1.15, -0.04, 1.1, 1.6, 0.2, 0.6],
+        FieldProfile.library => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .60, .49, .49, .40, .32],
+        FieldProfile.home => [0.3, 0.95, 0.1, 0.6, 1.0, 0.45, 1.1, .59, .50, .47, .40, .16],
+        FieldProfile.album => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .58, .54, .49, .38, .36],
+        FieldProfile.settings => [0.55, 0.82, 0.22, 0.35, 0.75, 0.6, 1.4, .43, .47, .34, .43, .50],
+        FieldProfile.nowPlaying => [0.0, 1.1, 0.0, 1.0, 1.2, 0.25, 1.0, .50, .50, .36, .34, .08],
+        FieldProfile.lyrics => [0.55, 0.72, 0.22, 0.35, 0.75, 0.72, 1.4, .52, .48, .43, .45, .52],
+        FieldProfile.wrapped => [0.0, 1.15, -0.04, 1.1, 1.6, 0.2, 0.6, .50, .50, .40, .40, 0],
       };
 }
 
@@ -62,6 +67,7 @@ class FieldsLab extends ChangeNotifier {
   double? progress;
   bool autoMorph = true;
   int seed = 0;
+  int viewMode = 0; // 0 material, 1 density, 2 focus, 3 dispersion, 4 contrast mask
 
   /// Тестовая палитра вместо обложки (null — по обложке)
   FieldPalette? testPalette;
@@ -84,6 +90,7 @@ class FieldsLab extends ChangeNotifier {
     progress = null;
     autoMorph = true;
     seed = 0;
+    viewMode = 0;
     testPalette = null;
     testPaletteName = '';
     profile = null;
@@ -142,6 +149,7 @@ class FieldsEngine {
   final List<FieldKind> _history = [];
   int _variant = 0;
   int _transition = 0;
+  (FieldKind, int)? _labLock;
   double _compositionAspect = 16 / 9;
   final List<CompositionFingerprint> _compositions = [];
   CompositionFingerprint? get composition => _compositions.isEmpty ? null : _compositions.last;
@@ -215,7 +223,7 @@ class FieldsEngine {
     // Новый трек: из текущего (уже интерполированного) состояния — к узнаваемому состоянию этого трека.
     // Скорость пружины сохраняется: прерванный переход плавно перенаправляется
     _variant = 0;
-    _goTo(_pickFor(first: true), trackChange: true);
+    _goTo(lab.enabled && lab.lockKind != null ? lab.lockKind! : _pickFor(first: true), trackChange: true);
     // Экспозиция чуть «вздыхает» при смене трека
     _expoV -= 0.6;
   }
@@ -262,7 +270,7 @@ class FieldsEngine {
   FieldKind _pickFor({bool first = false}) {
     final seed = first ? dna.track ^ dna.album ^ 0x517cc1b7
         : dna.track ^ (_variant * 104729) ^ (_transition * 65537);
-    final calm = profile == FieldProfile.library || profile == FieldProfile.home || profile == FieldProfile.lyrics;
+    final calm = profile == FieldProfile.library || profile == FieldProfile.home || profile == FieldProfile.lyrics || profile == FieldProfile.settings || profile == FieldProfile.album;
     return dna.choose(math.Random(seed), recent: _history, calm: calm);
   }
 
@@ -271,14 +279,18 @@ class FieldsEngine {
     kind = k;
     _history.add(k);
     if (_history.length > 8) _history.removeAt(0);
-    final variant = _variant + (lab.enabled ? lab.seed * 13 : 0);
+    final locked = lab.enabled && lab.lockKind != null;
+    final variant = locked ? lab.seed * 13 : _variant + (lab.enabled ? lab.seed * 13 : 0);
     final FieldParams raw;
     final CompositionFingerprint fingerprint;
-    if (lab.enabled && lab.lockKind != null) {
+    if (locked) {
+      _labLock = (k, lab.seed);
       raw = makeState(k, dna, variant);
       fingerprint = CompositionFingerprint.of(raw, aspect: _compositionAspect);
     } else {
-      (raw, fingerprint) = chooseComposition(k, dna, variant, _compositions, aspect: _compositionAspect);
+      final selected = chooseComposition(k, dna, variant, _compositions, aspect: _compositionAspect);
+      raw = selected.$1;
+      fingerprint = selected.$2;
     }
     _compositions.add(fingerprint);
     if (_compositions.length > 4) _compositions.removeAt(0);
@@ -341,9 +353,12 @@ class FieldsEngine {
       _p.setAll(0, lerpParams(a, bb, e));
       _v.fillRange(0, P.count, 0);
       kind = lab.lockKind!;
+      _labLock = null; // Re-target when leaving manual scrub.
     } else {
-      if (lab.enabled && lab.lockKind != null && lab.lockKind != kind) {
-        _goTo(lab.lockKind!);
+      if (lab.enabled && lab.lockKind != null) {
+        if (_labLock != (lab.lockKind!, lab.seed) || lab.lockKind != kind) _goTo(lab.lockKind!);
+      } else {
+        _labLock = null;
       }
       final auto = !(lab.enabled && (!lab.autoMorph || lab.lockKind != null)) && !still;
       if (auto) {
@@ -393,6 +408,8 @@ class FieldsEngine {
     for (var i = 0; i < 21; i++) {
       e += _palV[i].abs() * 10;
     }
+    for (final v in _profV) { e += v.abs(); }
+    e += _expoV.abs();
     return e > 0.004;
   }
 
@@ -507,9 +524,9 @@ class FieldsEngine {
   }
 
   /// Кадр поля размером [w]×[h] (используется и в тестах для снимков)
-  ui.Image renderImage(ui.FragmentProgram program, int w, int h) {
+  ui.Image renderImage(ui.FragmentProgram program, int w, int h, {int? debugMode}) {
     final s = _shader ??= program.fragmentShader();
-    setUniforms(s, w.toDouble(), h.toDouble());
+    setUniforms(s, w.toDouble(), h.toDouble(), debugMode: debugMode);
     final rec = ui.PictureRecorder();
     ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = s);
     final picture = rec.endRecording();
@@ -520,7 +537,7 @@ class FieldsEngine {
     }
   }
 
-  void setUniforms(ui.FragmentShader s, double w, double h) {
+  void setUniforms(ui.FragmentShader s, double w, double h, {int? debugMode}) {
     final p = frameParams();
     var i = 0;
     void f(double v) => s.setFloat(i++, v);
@@ -577,6 +594,26 @@ class FieldsEngine {
     final third = ((separation - 30) / 30).clamp(0.0, 1.0) *
         ((a.chroma - .035) / .05).clamp(0.0, 1.0);
     f(third.toDouble());
+    for (var k = 7; k < _ProfileVals.n; k++) { f(_prof[k]); }
+    f((debugMode ?? (lab.enabled ? lab.viewMode : 0)).toDouble());
+  }
+
+  /// Detached gallery renderer, with no published scene or audio subscription.
+  FieldsEngine createPreviewEngine() {
+    final preview = FieldsEngine();
+    preview.dna = dna;
+    preview.profile = profile;
+    preview._prof.setAll(0, _prof);
+    preview._setPalette(paletteNow, instant: true);
+    preview.appearance.value = appearance.value;
+    preview.time = time;
+    return preview;
+  }
+
+  /// Call only on a detached preview engine.
+  ui.Image renderSeedPreview(ui.FragmentProgram program, FieldKind family, int seed, int w, int h) {
+    _p.setAll(0, makeState(family, dna, seed * 13));
+    return renderImage(program, w, h, debugMode: 0);
   }
 
   /// Сила зерна фона (для отдельного прохода во всё разрешение)
@@ -608,6 +645,8 @@ class FieldsEngine {
 FieldProfile fieldProfileFor(String navKind) => switch (navKind) {
       'cinema' => FieldProfile.lyrics,
       'wrapped' => FieldProfile.wrapped,
+      'accounts' || 'secret' => FieldProfile.settings,
+      'album' => FieldProfile.album,
       'all' || 'wave' || 'new' || 'recent' || 'websection' => FieldProfile.home,
       _ => FieldProfile.library,
     };
