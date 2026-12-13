@@ -16,6 +16,7 @@ import '../core/player.dart';
 import 'shell.dart' show SidePanelSlot;
 import 'capped_ticker.dart';
 import 'live_lyrics_options.dart';
+import 'adaptive_lyrics.dart';
 import 'theme.dart';
 
 /// Панель справа с текстом песни. Синхронный текст подсвечивается по ходу трека,
@@ -83,18 +84,21 @@ class _ActiveLine extends ChangeNotifier {
   int idx = -1;
   int lead = -1;
   Set<int> singing = const {};
+  Set<int> settling = const {};
 
-  void set(int i, int l, Set<int> active) {
-    if (i == idx && l == lead && setEquals(singing, active)) return;
+  void set(int i, int l, Set<int> active, Set<int> tail) {
+    if (i == idx && l == lead && setEquals(singing, active) && setEquals(settling, tail)) return;
     singing = active;
+    settling = tail;
     idx = i;
     lead = l;
     notifyListeners();
   }
 
   /// Без уведомления: во время сборки подписчиков трогать нельзя
-  void reset(int i, int l, Set<int> active) {
+  void reset(int i, int l, Set<int> active, Set<int> tail) {
     singing = active;
+    settling = tail;
     idx = i;
     lead = l;
   }
@@ -239,12 +243,23 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
   }
 
   /// Проверка текущей строки: сообщаем только когда она сменилась, и тогда перестраиваются только строки рядом с ней
+  Set<int> _settling(Lyrics ly, Duration pos, Set<int> active) {
+    if (!_options.has('adaptive') || _options.tuning.release <= 0) return const {};
+    final tail = Duration(milliseconds: _options.tuning.release.round());
+    return {for (var i = 0; i < ly.lines.length; i++)
+      if (!active.contains(i) && ly.lines[i].words?.isNotEmpty == true &&
+          ly.lines[i].vocalEnd != null && pos >= ly.lines[i].vocalEnd! &&
+          pos < ly.lines[i].vocalEnd! + tail) i};
+  }
+
   void _updateIndex() {
     final ly = _synced, p = _player;
     if (ly == null || p == null) return;
     final i = _lineAt(ly);
     final lead = widget.karaoke ? _lineAt(ly, leadMs: 180) : i;
-    _active.set(i, lead, ly.activeIndicesAt(p.now()));
+    final pos = p.now();
+    final active = ly.activeIndicesAt(pos);
+    _active.set(i, lead, active, _settling(ly, pos, active));
     _follow(math.max(i, lead)); // К3: прокрутка начинается за 180 мс до новой строки
   }
 
@@ -268,7 +283,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
         Scrollable.ensureVisible(ctx,
             alignment: widget.big ? 0.5 : 0.35,
             duration: Duration(milliseconds: _options.has('spring') ? (350 + 350 * _options.intensity).round() : 350),
-            curve: _options.has('spring') ? const LyricsSpringCurve() : Curves.easeOutCubic);
+            curve: _options.has('spring') ? LyricsSpringCurve(_options.has('adaptive') ? _options.tuning.get('spring') : 6) : Curves.easeOutCubic);
       }
     });
   }
@@ -284,9 +299,9 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     final value = await showDialog<LiveLyricsOptions>(
       context: context,
       builder: (context) => StatefulBuilder(builder: (context, change) {
-        void set({bool? enabled, String? preset, double? intensity, Set<String>? selected}) {
+        void set({bool? enabled, String? preset, double? intensity, Set<String>? selected, AdaptiveLyricsTuning? tuning}) {
           change(() => draft = LiveLyricsOptions(enabled ?? draft.enabled, preset ?? draft.preset,
-              intensity ?? draft.intensity, selected ?? draft.selected));
+              intensity ?? draft.intensity, selected ?? draft.selected, tuning: tuning ?? draft.tuning));
         }
         return AlertDialog(
           title: const Text('Cavey Live Lyrics'),
@@ -302,6 +317,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                   DropdownMenuItem(value: 'cavey', child: Text('Cavey Live')),
                   DropdownMenuItem(value: 'cinema', child: Text('Cinema')),
                   DropdownMenuItem(value: 'pulse', child: Text('Pulse')),
+                  DropdownMenuItem(value: 'bloom', child: Text('Adaptive Bloom')),
                   DropdownMenuItem(value: 'custom', child: Text('Custom')),
                 ],
                 onChanged: !draft.enabled ? null : (v) {
@@ -317,6 +333,23 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                     if (v == true) { selected.add(effect.key); } else { selected.remove(effect.key); }
                     set(preset: 'custom', selected: selected);
                   }),
+              if (draft.selected.contains('adaptive')) ...[
+                const Divider(),
+                const Text('Параметры адаптивной анимации', style: TextStyle(fontWeight: FontWeight.w600)),
+                for (final entry in AdaptiveLyricsTuning.specs.entries) ...[
+                  Text('${entry.value.$1}: ${draft.tuning.get(entry.key).toStringAsFixed(entry.value.$5 < 1 ? 1 : 0)}'),
+                  Slider(min: entry.value.$2, max: entry.value.$3, value: draft.tuning.get(entry.key),
+                    divisions: ((entry.value.$3 - entry.value.$2) / entry.value.$5).round(),
+                    onChanged: draft.enabled ? (v) => set(tuning: draft.tuning.copyWith(key: entry.key, value: v)) : null),
+                ],
+                CheckboxListTile(contentPadding: EdgeInsets.zero, dense: true, title: const Text('Объединять слоги для акцента'),
+                  value: draft.tuning.mergeSyllables, onChanged: draft.enabled ? (v) => set(tuning: draft.tuning.copyWith(mergeSyllables: v == true)) : null),
+                CheckboxListTile(contentPadding: EdgeInsets.zero, dense: true, title: const Text('Сохранять темп отдельных слогов'),
+                  value: draft.tuning.keepPace, onChanged: draft.enabled ? (v) => set(tuning: draft.tuning.copyWith(keepPace: v == true)) : null),
+                CheckboxListTile(contentPadding: EdgeInsets.zero, dense: true, title: const Text('Анимировать буквы бэк-вокала'),
+                  value: draft.tuning.animateBackground, onChanged: draft.enabled ? (v) => set(tuning: draft.tuning.copyWith(animateBackground: v == true)) : null),
+                TextButton(onPressed: () => set(tuning: const AdaptiveLyricsTuning()), child: const Text('Сбросить параметры Bloom')),
+              ],
               const Text('Волна реагирует на удары и громкость аудио; BPM используется до готовности анализа. Тайминги текста не изменяются.',
                 style: TextStyle(color: C.faint, fontSize: 12)),
             ],
@@ -439,7 +472,9 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
       // Другой текст (или другой трек): строки создаются заново, текущая строка и прокрутка определяются с нуля
       _builtFor = ly;
       _shown = -2;
-      _active.reset(_lineAt(ly), widget.karaoke ? _lineAt(ly, leadMs: 180) : _lineAt(ly), ly.activeIndicesAt(app.player.now()));
+      final pos = app.player.now();
+      final active = ly.activeIndicesAt(pos);
+      _active.reset(_lineAt(ly), widget.karaoke ? _lineAt(ly, leadMs: 180) : _lineAt(ly), active, _settling(ly, pos, active));
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -525,6 +560,7 @@ class _LyricLineState extends State<_LyricLine> {
   late int _bucket;
 
   int _bucketOf() => widget.active.singing.contains(widget.index) ? 0 :
+      widget.active.settling.contains(widget.index) ? 6 :
       (widget.index == widget.active.idx ? -1 : math.max(-5, math.min(5, widget.index - widget.active.idx)));
 
   @override
@@ -560,6 +596,7 @@ class _LyricLineState extends State<_LyricLine> {
   Widget _focus(int offset, Widget child) {
     // Размываются все строки, кроме текущей: дальние — так же, как четвёртая (раньше дальше четвёртой размытие пропадало)
     final d = math.min(offset.abs(), 4).toDouble();
+    if (offset.abs() > 5) return Opacity(opacity: 0.85, child: child);
     return TweenAnimationBuilder<double>(
       tween: Tween(end: d),
       duration: const Duration(milliseconds: 450),
@@ -587,6 +624,7 @@ class _LyricLineState extends State<_LyricLine> {
     final words = line.words ?? const <KWord>[];
     final big = widget.big;
     final now = widget.active.singing.contains(i);
+    final tail = widget.active.settling.contains(i);
     final Widget row = InkWell(
       key: widget.itemKey,
       borderRadius: BorderRadius.circular(8),
@@ -601,10 +639,10 @@ class _LyricLineState extends State<_LyricLine> {
             height: big ? 1.25 : 1.35,
             fontWeight: big ? FontWeight.w700 : FontWeight.w600,
             letterSpacing: big ? -0.4 : null,
-            color: now ? C.text : (off < 0 ? (big ? const Color(0x4DFFFFFF) : C.faint) : (big ? const Color(0x80FFFFFF) : C.muted)),
+            color: now || tail ? C.text : (off < 0 ? (big ? const Color(0x4DFFFFFF) : C.faint) : (big ? const Color(0x80FFFFFF) : C.muted)),
           ),
-          child: widget.karaoke && now && line.text.isNotEmpty && words.isNotEmpty
-              ? KaraokeText(text: line.text, words: words, player: widget.player, options: widget.options, right: widget.right)
+          child: widget.karaoke && (now || tail) && line.text.isNotEmpty && words.isNotEmpty
+              ? KaraokeText(text: line.text, words: words, player: widget.player, options: widget.options, right: widget.right, background: line.background)
               : Text(line.text.isEmpty ? '♪' : line.text, textAlign: widget.right ? TextAlign.right : TextAlign.left),
         ),
       ),
@@ -612,10 +650,10 @@ class _LyricLineState extends State<_LyricLine> {
     final lines = widget.ly.lines;
     return RepaintBoundary(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        widget.options.has('depth') ? _focus(now ? 0 : (off == 0 ? 1 : off), row) : row,
+        widget.options.has('depth') ? _focus(now || tail ? 0 : (off == 0 ? 1 : off), row) : row,
         // К4: долгий проигрыш между строками — три дышащие точки
         if (widget.options.has('breaks') && widget.karaoke && i == widget.active.idx && !line.background && i + 1 < lines.length && lines[i + 1].at != null)
-          _BreakDots(words: words, end: line.vocalEnd, next: lines[i + 1].at!, player: widget.player, intensity: widget.options.intensity),
+          _BreakDots(words: words, end: line.vocalEnd, next: lines[i + 1].at!, player: widget.player, intensity: widget.options.intensity, gapSeconds: widget.options.has('adaptive') ? widget.options.tuning.get('gap') : 4),
       ]),
     );
   }
@@ -629,7 +667,8 @@ class _BreakDots extends StatefulWidget {
   final PlayerController player;
   final Duration? end;
   final double intensity;
-  const _BreakDots({required this.words, required this.end, required this.next, required this.player, required this.intensity});
+  final double gapSeconds;
+  const _BreakDots({required this.words, required this.end, required this.next, required this.player, required this.intensity, required this.gapSeconds});
 
   @override
   State<_BreakDots> createState() => _BreakDotsState();
@@ -672,7 +711,7 @@ class _BreakDotsState extends State<_BreakDots> with CappedTickerProviderStateMi
     final from = widget.end ?? (words.isEmpty ? null : words.last.end);
     if (from == null) return const SizedBox.shrink();
     final next = widget.next;
-    if (next - from < const Duration(seconds: 4)) return const SizedBox.shrink();
+    if (next - from < Duration(milliseconds: (widget.gapSeconds * 1000).round())) return const SizedBox.shrink();
     final p = widget.player.now();
     if (p < from) return const SizedBox.shrink();
     final prog = ((p - from).inMilliseconds / (next - from).inMilliseconds).clamp(0.0, 1.0);
@@ -709,8 +748,8 @@ class KaraokeText extends StatefulWidget {
   final PlayerController player;
   final int shiftMs; // Ж7: поправка времени
   final LiveLyricsOptions? options;
-  final bool right;
-  const KaraokeText({super.key, required this.text, required this.words, required this.player, this.shiftMs = 0, this.options, this.right = false});
+  final bool right, background;
+  const KaraokeText({super.key, required this.text, required this.words, required this.player, this.shiftMs = 0, this.options, this.right = false, this.background = false});
 
   @override
   State<KaraokeText> createState() => _KaraokeTextState();
@@ -768,10 +807,10 @@ class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStat
     final style = DefaultTextStyle.of(context).style;
     return LayoutBuilder(builder: (context, box) {
       final scaler = MediaQuery.textScalerOf(context);
-      final key = '${widget.text}|${box.maxWidth}|${style.fontSize}|${style.fontWeight}|${style.height}|${style.letterSpacing}|${scaler.hashCode}|${widget.options?.signature}|${widget.right}|${style.color}|${style.fontStyle}';
+      final key = '${widget.text}|${box.maxWidth}|${style.fontSize}|${style.fontWeight}|${style.height}|${style.letterSpacing}|${scaler.hashCode}|${widget.options?.signature}|${widget.right}|${widget.background}|${style.color}|${style.fontStyle}';
       if (_layoutKey != key || _layout == null || !identical(_layoutWords, widget.words)) {
         _layout?.dispose();
-        _layout = _Layout.build(widget.text, widget.words, style, box.maxWidth, Directionality.of(context), scaler, widget.right);
+        _layout = _Layout.build(widget.text, widget.words, style, box.maxWidth, Directionality.of(context), scaler, widget.right, widget.options, widget.background);
         _layoutKey = key;
         _layoutWords = widget.words;
         _wake();
@@ -794,6 +833,7 @@ class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStat
 class _Layout {
   final TextPainter dim, bright, glow, edge;
   final List<List<Rect>> wordBoxes;
+  final Map<int, List<(AdaptiveGlyph, List<Rect>)>> glyphs;
   final double height, fontSize;
 
   /// Ширина мягкого края заливки (около полбуквы)
@@ -804,19 +844,20 @@ class _Layout {
 
   /// Готовая картинка полностью спетой строки: когда строка спета целиком, она больше не пересчитывается
   ui.Picture? finished;
-  _Layout(this.dim, this.bright, this.glow, this.edge, this.wordBoxes, this.height, this.fontSize, this.edgeWidth, this.endAll);
+  _Layout(this.dim, this.bright, this.glow, this.edge, this.wordBoxes, this.glyphs, this.height, this.fontSize, this.edgeWidth, this.endAll);
 
-  static _Layout build(String text, List<KWord> words, TextStyle style, double maxWidth, TextDirection dir, TextScaler scaler, bool right) {
+  static _Layout build(String text, List<KWord> words, TextStyle style, double maxWidth, TextDirection dir, TextScaler scaler, bool right, LiveLyricsOptions? options, bool background) {
     TextPainter make(TextStyle st) => TextPainter(text: TextSpan(text: text, style: st), textDirection: dir, textScaler: scaler, textAlign: right ? TextAlign.right : TextAlign.left)
       ..layout(minWidth: maxWidth, maxWidth: maxWidth);
     final fontSize = style.fontSize ?? 20;
-    final edgeWidth = fontSize * 0.35; // К1: мягкий край заливки шириной около полбуквы
+    final tuning = options?.has('adaptive') == true ? options!.tuning : null;
+    final edgeWidth = fontSize * (tuning == null ? 0.35 : tuning.get('edge') / 100); // К1: мягкий край заливки шириной около полбуквы
     final dim = make(style.copyWith(color: style.color?.withValues(alpha: 0.35)));
     final bright = make(style.copyWith(color: Colors.white));
     final glow = make(style.copyWith(
       foreground: Paint()
-        ..color = const Color(0x66FFFFFF)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+        ..color = Colors.white.withValues(alpha: tuning == null ? 0.4 : (tuning.get('glow') / 100 * (options?.intensity ?? 1)).clamp(0.0, 1.0).toDouble())
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, tuning == null ? 7 : math.max(1.0, fontSize * 0.17)),
     ));
     // Мягкий край без saveLayer: яркий текст с градиентной прозрачностью в шейдере. Градиент задан у нуля (от -edgeWidth до 0),
     // а при рисовании холст сдвигается на положение края, так что шейдер едет вместе с ним
@@ -838,7 +879,19 @@ class _Layout {
           Rect.fromLTRB(b.left, b.top - 2, b.right, b.bottom + 2),
       ]);
     }
-    return _Layout(dim, bright, glow, edge, boxes, bright.height, fontSize, edgeWidth, end);
+    final glyphs = <int, List<(AdaptiveGlyph, List<Rect>)>>{};
+    if (tuning != null) {
+      for (final entry in planAdaptiveGlyphs(text, words, tuning, background: background).entries) {
+        final planned = <(AdaptiveGlyph, List<Rect>)>[];
+        for (final g in entry.value) {
+          final rects = bright.getBoxesForSelection(TextSelection(baseOffset: g.from, extentOffset: g.to));
+          if (rects.isEmpty) { planned.clear(); break; }
+          planned.add((g, [for (final b in rects) Rect.fromLTRB(b.left,b.top-2,b.right,b.bottom+2)]));
+        }
+        if (planned.isNotEmpty) glyphs[entry.key] = planned;
+      }
+    }
+    return _Layout(dim, bright, glow, edge, boxes, glyphs, bright.height, fontSize, edgeWidth, end);
   }
 
   void dispose() {
@@ -867,23 +920,36 @@ class _KaraokePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final t = now();
     // Строка спета целиком: рисуем записанную картинку, ничего не пересчитывая
-    if (words.isNotEmpty && t >= l.endAll) {
+    final tuning = has('adaptive') ? options!.tuning : null;
+    final settle = tuning == null || l.glyphs.isEmpty ? Duration.zero : Duration(milliseconds: tuning.release.round());
+    if (words.isNotEmpty && t >= l.endAll + settle) {
       canvas.drawPicture(l.finished ??= _record());
       WidgetsBinding.instance.addPostFrameCallback((_) => onDone());
       return;
     }
     final animated = <int>{};
+    final bloom = <int>{};
+    if (tuning != null && (has('scale') || has('emphasis') || has('glow'))) {
+      for (final e in l.glyphs.entries) {
+        final g = e.value.first.$1;
+        if (t >= g.groupStart && t < g.groupEnd + settle) { bloom.add(e.key); animated.add(e.key); }
+      }
+    }
     if (has('scale') || has('emphasis') || has('rhythm')) {
       for (var k = 0; k < words.length; k++) {
         final w = words[k];
-        if (t >= w.start && t < w.end && (has('rhythm') || (w.end - w.start).inMilliseconds >= 650)) animated.add(k);
+        if (!bloom.contains(k) && t >= w.start && t < w.end && (has('rhythm') || (tuning == null && (w.end - w.start).inMilliseconds >= 650))) animated.add(k);
       }
     }
     // Leave animated segments blank in the base pass; paint transformed glyphs separately.
     canvas.save();
     if (animated.isNotEmpty) {
       final animatedArea = Path();
-      for (final k in animated) { for (final r in l.wordBoxes[k]) { animatedArea.addRect(r); } }
+      for (final k in animated) {
+        if (bloom.contains(k)) {
+          for (final item in l.glyphs[k]!) { for (final r in item.$2) { animatedArea.addRect(r); } }
+        } else { for (final r in l.wordBoxes[k]) { animatedArea.addRect(r); } }
+      }
       canvas.clipPath(Path.combine(ui.PathOperation.difference, Path()..addRect(Offset.zero & size), animatedArea));
     }
     l.dim.paint(canvas, Offset.zero);
@@ -937,7 +1003,52 @@ class _KaraokePainter extends CustomPainter {
       l.edge.paint(canvas, Offset(-r.right, 0));
       canvas.restore();
     }
-    if (animated.isNotEmpty) {
+    if (bloom.isNotEmpty && tuning != null) {
+      for (final k in bloom) {
+        for (final (g, boxes) in l.glyphs[k]!) {
+          final envelope = g.envelopeAt(t, tuning) * strength;
+          final force = tuning.strength(g.groupMs);
+          final scale = has('scale') ? 1 + tuning.get('scale') / 100 * force * envelope : 1.0;
+          final lift = has('emphasis') ? -l.fontSize * tuning.get('lift') / 100 * envelope : 0.0;
+          final fill = g.fillAt(t);
+          for (final r in boxes) {
+            final offset = (g.ordinal - (g.count - 1) / 2) * (scale - 1) * l.fontSize * 0.3;
+            canvas.save();
+            canvas.translate(r.center.dx + offset, r.center.dy + lift);
+            canvas.scale(scale);
+            canvas.translate(-r.center.dx, -r.center.dy);
+            if (has('glow') && fill > 0 && envelope > 0.01) {
+              canvas.save();
+              canvas.clipRect(r.inflate(l.fontSize * 0.12));
+              canvas.saveLayer(r.inflate(l.fontSize * 0.2), Paint()..color = Colors.white.withValues(alpha: envelope.clamp(0.0, 1.0).toDouble()));
+              l.glow.paint(canvas, Offset.zero);
+              canvas.restore();
+              canvas.restore();
+            }
+            canvas.clipRect(r);
+            l.dim.paint(canvas, Offset.zero);
+            if (fill > 0) {
+              canvas.save();
+              final x = r.left + r.width * fill;
+              if (has('fluid') && fill < 1) {
+                final hard = math.max(r.left, x - l.edgeWidth);
+                if (hard > r.left) {
+                  canvas.save(); canvas.clipRect(Rect.fromLTRB(r.left,r.top,hard,r.bottom));
+                  l.bright.paint(canvas, Offset.zero); canvas.restore();
+                }
+                canvas.clipRect(Rect.fromLTRB(hard,r.top,x,r.bottom));
+                canvas.translate(x, 0); l.edge.paint(canvas, Offset(-x,0));
+              } else {
+                canvas.clipRect(Rect.fromLTRB(r.left,r.top,x,r.bottom)); l.bright.paint(canvas, Offset.zero);
+              }
+              canvas.restore();
+            }
+            canvas.restore();
+          }
+        }
+      }
+    }
+    if (animated.any((k) => !bloom.contains(k))) {
       final rhythm = has('rhythm');
       final (hit, level) = rhythm ? audio() : (0.0, 0.0);
       final actual = hit > 0.001 || level > 0.001;
@@ -946,6 +1057,7 @@ class _KaraokePainter extends CustomPainter {
           ? t.inMilliseconds * tempo / 60000 * 2 * math.pi : null);
       final amplitude = actual ? (0.3 * level + 0.7 * hit).clamp(0.0, 1.0).toDouble() : (beat != null ? 0.35 : 0.0);
       for (final k in animated) {
+        if (bloom.contains(k)) continue;
         final w = words[k];
         final duration = (w.end - w.start).inMilliseconds;
         if (duration <= 0) continue;
