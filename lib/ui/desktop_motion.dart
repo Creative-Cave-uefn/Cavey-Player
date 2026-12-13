@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 /// Desktop detail headers move a few logical pixels, with zero initial and
 /// terminal velocity. Never animate a whole scroll viewport.
-const desktopRevealCurve = Curves.easeInOutCubic;
+const desktopRevealCurve = Curves.easeInOut;
 const desktopRevealDuration = Duration(milliseconds: 240);
 const desktopRevealDistance = 8.0;
 const desktopReleaseCurve = Curves.easeOutBack;
