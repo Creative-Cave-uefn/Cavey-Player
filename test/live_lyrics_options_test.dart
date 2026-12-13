@@ -62,4 +62,29 @@ void main() {
     expect(composed[0]!.first.to, 2);
   });
 
+  test('depth saturates symmetrically without distant rows becoming sharp or larger', () {
+    for (final strength in [0.0, 0.65, 1.0]) {
+      var lastBlur = 0.0;
+      var lastScale = 1.0;
+      for (var i = 0; i <= 40; i++) {
+        final d = LyricsDepth.distance(i);
+        final blur = LyricsDepth.sigma(d, strength);
+        final scale = LyricsDepth.scale(d, strength);
+        expect(blur, greaterThanOrEqualTo(lastBlur));
+        expect(scale, lessThanOrEqualTo(lastScale));
+        expect(LyricsDepth.distance(-i), d);
+        if (i >= 4) {
+          expect(blur, LyricsDepth.sigma(4, strength));
+          expect(scale, LyricsDepth.scale(4, strength));
+        }
+        lastBlur = blur;
+        lastScale = scale;
+      }
+    }
+    expect(LyricsDepth.sigma(0, 1), 0);
+    expect(LyricsDepth.scale(0, 1), 1);
+    expect(LyricsDepth.sigma(0.5, 1), closeTo(0.4, 0.0001));
+    expect(LyricsDepth.scale(0.001, 1), closeTo(1, 0.001));
+  });
+
 }

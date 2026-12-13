@@ -561,7 +561,7 @@ class _LyricLineState extends State<_LyricLine> {
 
   int _bucketOf() => widget.active.singing.contains(widget.index) ? 0 :
       widget.active.settling.contains(widget.index) ? 6 :
-      (widget.index == widget.active.idx ? -1 : math.max(-5, math.min(5, widget.index - widget.active.idx)));
+      (widget.index == widget.active.idx ? 7 : math.max(-5, math.min(5, widget.index - widget.active.idx)));
 
   @override
   void initState() {
@@ -594,24 +594,25 @@ class _LyricLineState extends State<_LyricLine> {
 
   /// К2: текущая строка в полный размер, остальные тем меньше, прозрачнее и размытее, чем дальше от неё
   Widget _focus(int offset, Widget child) {
-    // Размываются все строки, кроме текущей: дальние — так же, как четвёртая (раньше дальше четвёртой размытие пропадало)
-    final d = math.min(offset.abs(), 4).toDouble();
-    if (offset.abs() > 5) return Opacity(opacity: 0.85, child: child);
+    // Saturate at distance four. Keep the same widget tree for every distance:
+    // dropping the filter on distant rows caused a visible sharp/large band.
+    final d = LyricsDepth.distance(offset);
     return TweenAnimationBuilder<double>(
       tween: Tween(end: d),
       duration: const Duration(milliseconds: 450),
-      curve: Curves.easeOutBack,
+      curve: Curves.easeInOutCubic,
       child: child,
       builder: (context, v, child) {
-        final k = v.clamp(0.0, 4.0);
         final strength = widget.options.intensity;
-        final scale = 1 - (k <= 0 ? 0.0 : (0.06 + 0.005 * math.min(k, 4)) * strength);
-        final sigma = k < 1 ? 0.0 : math.min(3.0, 0.8 + 0.7 * (k - 1)) * strength;
+        final scale = LyricsDepth.scale(v, strength);
+        final sigma = LyricsDepth.sigma(v, strength);
         Widget w = Transform.scale(scale: scale, alignment: widget.right ? Alignment.centerRight : Alignment.centerLeft, child: child);
-        if (sigma > 0.05) {
-          w = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal), child: w);
-        }
-        return w;
+        // Keep the layer identity stable across the zero-blur boundary.
+        return ImageFiltered(
+          enabled: sigma > 0.01,
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal),
+          child: w,
+        );
       },
     );
   }

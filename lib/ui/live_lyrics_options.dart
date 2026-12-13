@@ -51,6 +51,22 @@ class LiveLyricsOptions {
   }
 }
 
+/// Continuous distance curve: far rows stay at the same maximum blur and
+/// scale, never snap back to a sharp, larger text style.
+class LyricsDepth {
+  static double distance(int offset) => offset.abs().clamp(0, 4).toDouble();
+  static double sigma(double distance, double intensity) {
+    final d = distance.clamp(0.0, 4.0).toDouble();
+    final strength = intensity.clamp(0.0, 1.0).toDouble();
+    return (d <= 1 ? 0.8 * d : 0.8 + 0.7 * (d - 1)) * strength;
+  }
+  static double scale(double distance, double intensity) {
+    final d = distance.clamp(0.0, 4.0).toDouble();
+    final strength = intensity.clamp(0.0, 1.0).toDouble();
+    return 1 - (d <= 1 ? 0.065 * d : 0.065 + 0.005 * (d - 1)) * strength;
+  }
+}
+
 /// Damped spring response, normalized to land exactly at 1 without scrolling
 /// past the target. Duration is supplied by the UI.
 class LyricsSpringCurve extends Curve {
