@@ -58,7 +58,10 @@ class _Glide {
     final dt = _last == Duration.zero ? 1 / 60 : (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
     try {
-      if (!pos.hasPixels) return stop();
+      if (!pos.hasPixels || !pos.hasContentDimensions || !pos.context.storageContext.mounted) return stop();
+      // The viewport can shrink while an expansion tile closes, a window is
+      // resized, or a settings group changes. Never chase an unreachable target.
+      target = target.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
       final left = target - pos.pixels;
       if (left.abs() < 0.5) {
         pos.jumpTo(target);
@@ -205,6 +208,12 @@ class SmoothScroll {
     if (a == null) return;
     _auto = null;
     a.dispose();
+  }
+
+  /// Cancel custom scroll activity when the owning viewport is unmounted.
+  static void stopFor(ScrollPosition position) {
+    _glides[position]?.stop();
+    if (identical(_auto?.pos, position)) _stopAuto();
   }
 
   /// Для тестов и выхода по смене страницы

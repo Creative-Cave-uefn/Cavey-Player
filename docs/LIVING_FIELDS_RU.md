@@ -135,3 +135,7 @@ scatteringVariation, transmission, surfaceTint, surfaceReflection, edgeReflectio
 - PerfLog emits process RSS/peak and Flutter image-cache statistics; not GPU memory or FFmpeg child RSS. No build/test execution requested. Runtime regression and memory profiling remain necessary.
 
 Grain shader now belongs to the mounted FieldsSurface and is released on disable/no-frame/unmount. OS memory pressure trims cover and background caches. Diagnostics include cached beat maps; the isolate file reader captures only the path.
+
+### Appearance viewport recovery (no-build checkpoint)
+
+Reported intermittent blank appearance content while the main settings tabs and animated background remain visible. Exact runtime cause not captured. Removed shared PageStorage offset and whole-page scrolling for appearance. Heading and group selector remain fixed; active group has its own keyed scroll controller with keepScrollOffset=false and bounded viewport. Old scroll activity is cancelled on disposal; smooth-wheel targets are clamped again when content extents change, preventing endless pursuit of an unreachable offset. Defensive dropdown selection handles unknown persisted values. Updated regression test switches from deeply scrolled long groups to short ones, checks visible navigation/content, offset reset and rebuilds. Runtime Windows verification still needed; no build/CI run requested.

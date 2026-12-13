@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// The appearance page has exactly one mounted settings group at a time.
-/// Keeping the old group out of the tree avoids overlapping/sliver-cached
-/// copies and makes control identity stable during scroll and rebuilds.
+import 'smooth_scroll.dart';
+
+/// Only the active settings group is mounted. The navigation is deliberately
+/// outside the scroll viewport so a stale offset cannot hide the entire page.
 enum AppearanceSection {
   background('Фон'),
   glass('Стекло'),
@@ -26,10 +27,6 @@ class _AppearanceSectionSwitcherState extends State<AppearanceSectionSwitcher> {
 
   void _select(AppearanceSection section) {
     if (section == _selected) return;
-    final scroll = Scrollable.maybeOf(context)?.position;
-    if (scroll != null && scroll.hasContentDimensions) {
-      scroll.jumpTo(scroll.minScrollExtent);
-    }
     setState(() => _selected = section);
   }
 
@@ -51,12 +48,48 @@ class _AppearanceSectionSwitcherState extends State<AppearanceSectionSwitcher> {
             ],
           ),
           const SizedBox(height: 14),
-          // Do not use IndexedStack or AnimatedSwitcher: inactive controls
-          // must be unmounted, not cached in an offstage/transition layer.
-          KeyedSubtree(
-            key: ValueKey('appearance-content:${_selected.name}'),
-            child: widget.builder(context, _selected),
+          Expanded(
+            child: _AppearanceBody(
+              key: ValueKey('appearance-content:${_selected.name}'),
+              child: widget.builder(context, _selected),
+            ),
           ),
         ],
+      );
+}
+
+class _AppearanceBody extends StatefulWidget {
+  const _AppearanceBody({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<_AppearanceBody> createState() => _AppearanceBodyState();
+}
+
+class _AppearanceBodyState extends State<_AppearanceBody> {
+  // A new group gets a fresh offset; PageStorage must not restore a position
+  // from a longer section or the old appearance page.
+  final _scroll = ScrollController(keepScrollOffset: false);
+
+  @override
+  void dispose() {
+    for (final position in _scroll.positions.toList()) {
+      SmoothScroll.stopFor(position);
+    }
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+        controller: _scroll,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          primary: false,
+          physics: const ClampingScrollPhysics(),
+          clipBehavior: Clip.hardEdge,
+          padding: const EdgeInsets.only(bottom: 28),
+          child: widget.child,
+        ),
       );
 }

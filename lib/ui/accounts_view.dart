@@ -267,15 +267,11 @@ class _AccountsPageState extends State<AccountsPage> {
               final content = (box.maxWidth * 0.52).clamp(520.0, 960.0);
               final right = (box.maxWidth - 36 - content).clamp(36.0, 100000.0);
               if (tab == 'look') {
-                // A short, non-sliver viewport with one mounted appearance section.
-                // Keep the entire settings paint layer independent of the animated ambient.
-                return RepaintBoundary(
-                  child: SingleChildScrollView(
-                    key: const PageStorageKey('settings:look:v2'),
-                    padding: EdgeInsets.fromLTRB(36, 20, right, 40),
-                    clipBehavior: Clip.hardEdge,
-                    child: page.single,
-                  ),
+                // Fixed heading and section navigation, only the active body scrolls.
+                // Never restore offsets from the old full-page scroll view.
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(36, 20, right, 12),
+                  child: page.single,
                 );
               }
               return ListView(
@@ -1587,7 +1583,8 @@ class _LookSectionState extends State<_LookSection> {
     Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
       Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(color: C.muted)),
-        DropdownButton<String>(key: ValueKey('appearance-dropdown:$title'), isExpanded: true, value: current,
+        DropdownButton<String>(key: ValueKey('appearance-dropdown:$title'), isExpanded: true,
+          value: options.any((item) => item.$1 == current) ? current : (options.isEmpty ? null : options.first.$1),
           items: [for (final (id, label) in options) DropdownMenuItem(value: id, child: Text(label, overflow: TextOverflow.ellipsis))],
           onChanged: (v) { if (v != null) change(v); }),
       ]));
@@ -1599,7 +1596,7 @@ class _LookSectionState extends State<_LookSection> {
       ]),
       const Text('Изменения видны сразу. Настройки сохраняются автоматически.', style: TextStyle(color: C.muted)),
       const SizedBox(height: 14),
-      AppearanceSectionSwitcher(
+      Expanded(child: AppearanceSectionSwitcher(
         builder: (context, group) {
           switch (group) {
             case AppearanceSection.background:
@@ -1669,7 +1666,7 @@ class _LookSectionState extends State<_LookSection> {
               );
           }
         },
-      ),
+      )),
     ]);
   }
 }
