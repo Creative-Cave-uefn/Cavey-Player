@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 import 'lyric_sources.dart';
 import 'musixmatch.dart';
 import 'better_lyrics.dart';
+import 'amll_lyrics.dart';
 
 import '../config.dart';
 import 'log.dart';
@@ -251,6 +252,7 @@ class LyricsService extends ChangeNotifier {
   LyricsService(this.dir);
 
   late final BetterLyrics betterLyrics = BetterLyrics(_http);
+  late final AmllLyrics amllLyrics = AmllLyrics(_http);
 
   /// Л1, Л6: текст из файла рядом с треком или из самого файла (задаёт приложение, у него есть доступ к Диску).
   /// Возвращает сырой текст нужного вида или null, если своих текстов у трека нет
@@ -342,7 +344,10 @@ class LyricsService extends ChangeNotifier {
           final j = jsonDecode(await f.readAsString()) as Map;
           if (j['none'] == true) {
             final at = DateTime.tryParse('${j['at']}');
-            if (at != null && DateTime.now().difference(at) < const Duration(days: 7)) return null;
+            if (j['amllChecked'] == true && at != null && DateTime.now().difference(at) < const Duration(days: 7)) return null;
+          } else if (j['amllTtml'] is String) {
+            final cached = BetterLyrics.parse(j['amllTtml'] as String, origin: 'amll');
+            if (cached != null) return cached;
           } else if (j['betterLyrics'] is String) {
             final cached = BetterLyrics.parse(j['betterLyrics'] as String);
             if (cached != null) return cached;
@@ -386,7 +391,20 @@ class LyricsService extends ChangeNotifier {
         return result.lyrics;
       }
     } catch (e) {
-      AppLog.warn('Better Lyrics недоступен, использую LRCLIB', e);
+      AppLog.warn('Better Lyrics недоступен, пробую AMLL', e);
+    }
+
+    // Additional public collection of word-timed TTML.
+    var amllChecked = true;
+    try {
+      final result = await amllLyrics.fetch(t, duration);
+      if (result != null) {
+        try { await writeAtomic(f, jsonEncode({'amllTtml': result.ttml})); } catch (_) {}
+        return result.lyrics;
+      }
+    } catch (e) {
+      amllChecked = false;
+      AppLog.warn('AMLL недоступен, использую LRCLIB', e);
     }
 
     Map? found;
@@ -396,8 +414,9 @@ class LyricsService extends ChangeNotifier {
       AppLog.warn('LRCLIB не ответил для «${t.title}»', e);
       throw LyricsUnavailable();
     }
+    if (found == null && !amllChecked) throw LyricsUnavailable();
     try {
-      await writeAtomic(f, jsonEncode(found ?? {'none': true, 'at': DateTime.now().toIso8601String()}));
+      await writeAtomic(f, jsonEncode(found ?? {'none': true, 'amllChecked': true, 'at': DateTime.now().toIso8601String()}));
     } catch (_) {}
     return found == null ? null : _mark(Lyrics.fromLrclib(found), found, duration);
   }

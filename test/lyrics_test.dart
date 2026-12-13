@@ -117,6 +117,21 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
+  test('Cached AMLL TTML preserves source and word timing', () async {
+    final dir = await Directory.systemTemp.createTemp('amll-cache');
+    try {
+      final service = LyricsService(dir);
+      final t = track('Example', 'Artist', 'Album');
+      const xml = '<tt><body><p begin="1s" end="3s"><span begin="1s" end="2s">a</span> <span begin="2s" end="3s">b</span></p></body></tt>';
+      final file = File([dir.path, LyricsService.keyFor(t) + '.json'].join(Platform.pathSeparator));
+      await file.writeAsString(jsonEncode({'amllTtml': xml}));
+      final result = await service.forTrack(t, const Duration(seconds: 100));
+      expect(result?.origin, 'amll');
+      expect(result?.lines.single.text, 'a b');
+      expect(result?.lines.single.words?.last.start.inSeconds, 2);
+    } finally { await dir.delete(recursive: true); }
+  });
+
   test('Cached Better Lyrics TTML preserves syllable timing', () async {
     final dir = await Directory.systemTemp.createTemp('better-cache');
     try {

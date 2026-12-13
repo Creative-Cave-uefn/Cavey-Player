@@ -83,7 +83,7 @@ class BetterLyrics {
     return Duration(milliseconds: (seconds * 1000).round());
   }
 
-  static Lyrics? parse(String raw) {
+  static Lyrics? parse(String raw, {String origin = 'betterlyrics'}) {
     if (raw.length > 2 * 1024 * 1024) return null;
     XmlDocument doc;
     try { doc = XmlDocument.parse(raw); } catch (_) { return null; }
@@ -106,6 +106,8 @@ class BetterLyrics {
         if (node is XmlText) { append(node.value, start, end, timed); return; }
         if (node is XmlCDATA) { append(node.value, start, end, timed); return; }
         if (node is! XmlElement) return;
+        if (origin == 'amll' && node.attributes.any((a) =>
+            a.name.local == 'role' && const ['x-bg', 'x-translation', 'x-roman'].contains(a.value))) return;
         if (node.name.local == 'br') { append('\n', null, null, false); return; }
         final a = time(node.getAttribute('begin')) ?? start;
         final b = time(node.getAttribute('end')) ?? end;
@@ -127,6 +129,6 @@ class BetterLyrics {
     if (lines.isEmpty) return null;
     final synced = lines.every((l) => l.at != null);
     if (synced) lines.sort((a, b) => a.at!.compareTo(b.at!));
-    return Lyrics(synced ? lines : [for (final l in lines) LyricLine(null, l.text)], synced: synced, origin: 'betterlyrics');
+    return Lyrics(synced ? lines : [for (final l in lines) LyricLine(null, l.text)], synced: synced, origin: origin);
   }
 }

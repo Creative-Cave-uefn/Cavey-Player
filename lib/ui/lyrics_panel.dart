@@ -277,6 +277,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
             ? 'Версия текста может отличаться: длительность в базе не совпадает с треком'
             : switch (ly.origin) {
                 'betterlyrics' => 'Текст и тайминги: Better Lyrics',
+                'amll' => 'Текст и тайминги: AMLL TTML DB',
                 'musixmatch' => 'Синхронизация слов: Musixmatch',
                 'ultrastar' => 'Слоги из файла UltraStar рядом с треком',
                 'ass' => 'Слоги из файла .ass рядом с треком',
@@ -306,7 +307,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     if (!lyrics.known(t)) {
       _synced = null;
       if (lyrics.failed(t) && !lyrics.loading(t)) {
-        return _Note('База текстов LRCLIB сейчас не отвечает.', onRetry: _retry);
+        return _Note('Сервисы текстов сейчас недоступны.', onRetry: _retry);
       }
       return const Padding(
         padding: EdgeInsets.fromLTRB(22, 12, 22, 0),
@@ -315,7 +316,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     }
     final ly = lyrics.cached(t);
     _synced = (ly != null && ly.synced) ? ly : null;
-    if (ly == null) return _Note('Текст этой песни не нашёлся в базе LRCLIB.', onRetry: _retry);
+    if (ly == null) return _Note('Текст этой песни не нашёлся в доступных базах.', onRetry: _retry);
     if (ly.instrumental) return _Note('Это инструментальная композиция, слов нет.', onRetry: _retry);
     if (!ly.synced) {
       return ListView(padding: const EdgeInsets.fromLTRB(22, 4, 22, 32), children: [
