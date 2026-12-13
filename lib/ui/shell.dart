@@ -19,6 +19,8 @@ import 'accounts_view.dart';
 import 'albums_view.dart';
 import 'cinema_view.dart';
 import 'company_view.dart';
+import 'desktop_motion.dart';
+import 'smooth_scroll.dart';
 import 'download_view.dart';
 import 'foreign_deletions.dart';
 import 'library_views.dart';
@@ -337,8 +339,20 @@ class _ShellState extends State<Shell> {
   final _scrollTopVisible = ValueNotifier(false);
   ScrollPosition? _pagePos;
   Nav? _scrollNav;
+  Nav? _lastLibrary;
+  final _pageHostKey = GlobalKey<DesktopPageHostState>();
+  final _pageStorage = <(String,String?), PageStorageBucket>{};
 
-  bool _onPageScroll(ScrollNotification n) {
+  PageStorageBucket _storageFor(Nav nav) {
+    final key = (nav.kind, nav.id);
+    final bucket = _pageStorage.remove(key) ?? PageStorageBucket();
+    _pageStorage[key] = bucket;
+    while (_pageStorage.length > 32) { _pageStorage.remove(_pageStorage.keys.first); }
+    return bucket;
+  }
+
+  bool _onPageScroll(Nav owner, ScrollNotification n) {
+    if (!owner.same(_nav.value)) return false;
     // Только главная вертикальная прокрутка страницы, не ряды плиток внутри неё
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
     final ctx = n.context;
@@ -350,7 +364,7 @@ class _ShellState extends State<Shell> {
 
   void _scrollToTop() {
     final pos = _pagePos;
-    if (pos == null || !pos.hasPixels) return;
+    if (pos == null || !pos.hasPixels || !pos.context.storageContext.mounted || _scrollNav?.same(_nav.value) != true) return;
     final far = pos.pixels > pos.viewportDimension * 6;
     // Издалека — сначала прыжок поближе, иначе плавная прокрутка тянется секунды
     if (far) pos.jumpTo(pos.viewportDimension * 2);
@@ -362,9 +376,25 @@ class _ShellState extends State<Shell> {
     final app = Services.of(context);
     if (rememberLibraryTab(app.settings, _nav.value)) unawaited(app.lib.saveSettings());
     if (_scrollNav != null && !_nav.value.same(_scrollNav!)) {
+      final old = _pagePos;
+      if (old != null) {
+        SmoothScroll.stopFor(old);
+        if (old.hasPixels && old.context.storageContext.mounted) old.jumpTo(old.pixels);
+      }
       _scrollTopVisible.value = false;
       _pagePos = null;
+      _scrollNav = null;
     }
+    SmoothScroll.stopAutoScroll();
+    // Returning to a retained scrollable need not emit a ScrollNotification.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pos = _pageHostKey.currentState?.activeVerticalPosition;
+      if (pos == null || !pos.hasPixels || !pos.hasContentDimensions) return;
+      _pagePos = pos;
+      _scrollNav = _nav.value;
+      _scrollTopVisible.value = pos.pixels > pos.viewportDimension;
+    });
   }
 
   @override
@@ -464,10 +494,7 @@ class _ShellState extends State<Shell> {
                               child: ClipRect(
                                 child: Material(
                                   type: MaterialType.transparency,
-                                  child: NotificationListener<ScrollNotification>(
-                                    onNotification: _onPageScroll,
-                                    child: _content(nav, compact),
-                                  ),
+                                  child: _navigationContent(nav, compact),
                                 ),
                               ),
                             ),
@@ -643,6 +670,31 @@ class _ShellState extends State<Shell> {
     if (action == null) return KeyEventResult.ignored;
     action();
     return KeyEventResult.handled;
+  }
+
+  Widget _navigationContent(Nav nav, bool compact) {
+    if (isLibraryTab(nav)) {
+      _lastLibrary = nav;
+    } else if (!const {'album','artist','artistTracks','playlist','tag','user','userLikes','userUploads'}.contains(nav.kind)) {
+      _lastLibrary = null;
+    }
+    final retained = _lastLibrary;
+    final activeId = (nav.kind, nav.id);
+    Widget page(Nav n) => PageStorage(
+      bucket: _storageFor(n),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (event) => _onPageScroll(n, event),
+        child: _content(n, compact),
+      ),
+    );
+    return DesktopPageHost(
+      key: _pageHostKey,
+      activeId: activeId,
+      active: page(nav),
+      animate: isLibraryTab(nav) || const {'album','artist','playlist','tag'}.contains(nav.kind),
+      retainedId: retained == null || retained.same(nav) ? null : (retained.kind, retained.id),
+      retained: retained == null || retained.same(nav) ? null : page(retained),
+    );
   }
 
   Widget _content(Nav nav, bool compact) {

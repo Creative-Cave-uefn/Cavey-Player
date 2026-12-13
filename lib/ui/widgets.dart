@@ -13,6 +13,7 @@ import '../core/models.dart';
 import 'shell.dart';
 import 'theme.dart';
 import 'glass_popup.dart';
+import 'desktop_motion.dart';
 import 'tags_ui.dart' show TagSuggest;
 
 String plural(int n, String one, String few, String many) {
@@ -622,9 +623,11 @@ class TileInk extends StatefulWidget {
 
 class _TileInkState extends State<TileInk> {
   bool _hover = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return LayoutBuilder(builder: (context, box) {
       final side = box.maxWidth.isFinite ? box.maxWidth - TileInk.pad * 2 : 0.0;
       const button = 40.0;
@@ -632,9 +635,14 @@ class _TileInkState extends State<TileInk> {
       return MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: Stack(fit: StackFit.passthrough, children: [
+        child: AnimatedScale(
+          scale: !reduce && _pressed ? .97 : 1,
+          duration: reduce ? Duration.zero : Duration(milliseconds: _pressed ? 100 : 260),
+          curve: _pressed ? Curves.easeOut : desktopReleaseCurve,
+          child: Stack(fit: StackFit.passthrough, children: [
           InkWell(
             borderRadius: BorderRadius.circular(widget.radius),
+            onHighlightChanged: (pressed) { if (mounted && _pressed != pressed) setState(() => _pressed = pressed); },
             onTap: widget.onTap,
             onSecondaryTapUp: widget.onSecondaryTapUp,
             child: Padding(padding: const EdgeInsets.all(TileInk.pad), child: widget.child),
@@ -702,6 +710,7 @@ class _TileInkState extends State<TileInk> {
               ),
             ),
         ]),
+        ),
       );
     });
   }
