@@ -6,6 +6,7 @@ import '../app.dart';
 import '../core/notices.dart';
 import '../core/social.dart';
 import 'animated_tiles.dart';
+import 'uploader_quiz_view.dart';
 import 'glass_popup.dart';
 import 'jam_panel.dart';
 import 'share_dialog.dart' show openSharedThing;
@@ -46,6 +47,8 @@ class CompanyPage extends StatelessWidget {
           Text('Компания', style: display(36, weight: FontWeight.w700)),
           const SizedBox(height: 18),
           _People(),
+          const SizedBox(height: 26),
+          UploaderQuizEntry(app: app),
           const SizedBox(height: 40),
           Text('Сейчас слушают', style: display(20)),
           // Подпись про обновление убрана; остаётся только сообщение, если статусы не получилось загрузить
