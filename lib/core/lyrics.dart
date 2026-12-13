@@ -15,6 +15,7 @@ import 'lyric_sources.dart';
 import 'musixmatch.dart';
 import 'better_lyrics.dart';
 import 'amll_lyrics.dart';
+import 'extra_lyrics.dart';
 
 import '../config.dart';
 import 'log.dart';
@@ -253,6 +254,7 @@ class LyricsService extends ChangeNotifier {
 
   late final BetterLyrics betterLyrics = BetterLyrics(_http);
   late final AmllLyrics amllLyrics = AmllLyrics(_http);
+  late final ExtraLyrics extraLyrics = ExtraLyrics(_http, dir);
 
   /// Л1, Л6: текст из файла рядом с треком или из самого файла (задаёт приложение, у него есть доступ к Диску).
   /// Возвращает сырой текст нужного вида или null, если своих текстов у трека нет
@@ -344,7 +346,10 @@ class LyricsService extends ChangeNotifier {
           final j = jsonDecode(await f.readAsString()) as Map;
           if (j['none'] == true) {
             final at = DateTime.tryParse('${j['at']}');
-            if (j['amllChecked'] == true && at != null && DateTime.now().difference(at) < const Duration(days: 7)) return null;
+            if (j['extraChecked'] == true && at != null && DateTime.now().difference(at) < const Duration(days: 7)) return null;
+          } else if (j['extraLyrics'] is Map) {
+            final cached = ExtraLyrics.fromCache(j['extraLyrics'] as Map, duration);
+            if (cached != null) return cached.lyrics;
           } else if (j['amllTtml'] is String) {
             final cached = BetterLyrics.parse(j['amllTtml'] as String, origin: 'amll');
             if (cached != null) return cached;
@@ -407,18 +412,38 @@ class LyricsService extends ChangeNotifier {
       AppLog.warn('AMLL недоступен, использую LRCLIB', e);
     }
 
-    Map? found;
-    try {
-      found = await _fetch(t, duration);
-    } catch (e) {
-      AppLog.warn('LRCLIB не ответил для «${t.title}»', e);
-      throw LyricsUnavailable();
+    // Independent fallback requests, bounded by provider timeouts. Pick actual
+    // word timing over line timing and line timing over plain text.
+    var complete = amllChecked;
+    Future<ExtraLyricsResult?> check(Future<ExtraLyricsResult?> Function() get) async {
+      try { return await get(); }
+      catch (e) { complete = false; AppLog.warn('Дополнительный источник текстов недоступен', e); return null; }
     }
-    if (found == null && !amllChecked) throw LyricsUnavailable();
+    Map? found;
+    Future<void> checkLrc() async {
+      try { found = await _fetch(t, duration); }
+      catch (e) { complete = false; AppLog.warn('LRCLIB недоступен', e); }
+    }
+    final results = await Future.wait<ExtraLyricsResult?>([
+      check(() => extraLyrics.better(t, duration, 'qq')),
+      check(() => extraLyrics.liriqo(t, duration)),
+      check(() => extraLyrics.better(t, duration, 'kugou')),
+      checkLrc().then<ExtraLyricsResult?>((_) => null),
+    ]);
+    final lr = found == null ? null : _mark(Lyrics.fromLrclib(found!), found!, duration);
+    ExtraLyricsResult? best;
+    for (final result in results.whereType<ExtraLyricsResult>()) {
+      if (best == null || ExtraLyrics.quality(result.lyrics) > ExtraLyrics.quality(best.lyrics)) best = result;
+    }
+    if (best != null && (lr == null || ExtraLyrics.quality(best.lyrics) > ExtraLyrics.quality(lr))) {
+      try { await writeAtomic(f, jsonEncode({'extraLyrics': best.cache})); } catch (_) {}
+      return best.lyrics;
+    }
+    if (found == null && !complete) throw LyricsUnavailable();
     try {
-      await writeAtomic(f, jsonEncode(found ?? {'none': true, 'amllChecked': true, 'at': DateTime.now().toIso8601String()}));
+      await writeAtomic(f, jsonEncode(found ?? {'none': true, 'extraChecked': true, 'at': DateTime.now().toIso8601String()}));
     } catch (_) {}
-    return found == null ? null : _mark(Lyrics.fromLrclib(found), found, duration);
+    return lr;
   }
 
   /// Л2: помечаем текст, длительность которого заметно отличается от трека

@@ -278,6 +278,9 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
             : switch (ly.origin) {
                 'betterlyrics' => 'Текст и тайминги: Better Lyrics',
                 'amll' => 'Текст и тайминги: AMLL TTML DB',
+                'qq' => 'Текст и тайминги: QQ Music / Better Lyrics',
+                'kugou' => 'Текст: KuGou / Better Lyrics',
+                final String source when source.startsWith('liriqo:') => 'Текст: LiriQo / ' + source.substring(7),
                 'musixmatch' => 'Синхронизация слов: Musixmatch',
                 'ultrastar' => 'Слоги из файла UltraStar рядом с треком',
                 'ass' => 'Слоги из файла .ass рядом с треком',
