@@ -97,6 +97,8 @@ class BetterLyrics {
         }
         return null;
       }
+      bool nonVocalRole(String? role) => const {'x-translation','x-roman','x-romanization','x-credit','x-credits','x-metadata','x-meta','x-artist','x-title','x-composer','x-lyricist','x-comment','x-annotation'}.contains(role?.toLowerCase());
+      if (nonVocalRole(attr(p,'role'))) continue;
       final backgroundNodes = <XmlElement>[];
       void parseLine(XmlElement root, {bool background = false}) {
       final lineStart = time(root.getAttribute('begin'));
@@ -115,7 +117,7 @@ class BetterLyrics {
         if (node is XmlCDATA) { append(node.value, start, end, timed); return; }
         if (node is! XmlElement) return;
         final role = attr(node, 'role');
-        if (role == 'x-translation' || role == 'x-roman') return;
+        if (nonVocalRole(role)) return;
         if (role == 'x-bg') {
           if (!background) backgroundNodes.add(node);
           return;

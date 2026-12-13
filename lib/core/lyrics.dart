@@ -158,8 +158,11 @@ class Lyrics {
     String key(String s) => s.replaceAll(RegExp(r'[\u200b-\u200f\u202a-\u202e\u2060\ufeff]'), '').replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
     final known = {for (final a in artists) if (key(a).isNotEmpty) key(a): a.trim()};
     final credit = RegExp(
-      r'^\s*[\[\(]?\s*(?:lyrics?\s+by|composed\s+by|written\s+by|music\s+by|words\s+by|lyricist|composer|arranged\s+by|produced\s+by|作词|作曲|编曲|作詞|作曲者)\s*[:：]',
+      r'^\s*[\[\(]?\s*(?:lyrics?(?:\s+by)?|composed\s+by|written\s+by|music(?:\s+by)?|words\s+by|lyricists?|composers?|arrangers?|arranged\s+by|produced\s+by|producers?|performers?|vocals?|artists?|album(?:\s+artist)?|track\s+title|song\s+title|title|credits?|copyright|lyrics?\s+source|source|translated\s+by|translation|romanization|作[词詞曲]|作[词詞]者|作曲者|[编編]曲|制作人|製作人|演唱|歌手|专辑|專輯|歌曲名|[词詞]\s*[/／&＆]\s*曲)\s*[:：]',
       caseSensitive: false);
+    final lrcMetadata = RegExp(r'^\s*\[(?:ar|al|ti|au|by|re|ve|offset|length|id|tool|encoding)\s*:[^\]]*\]\s*$',caseSensitive:false);
+    final creditPhrase = RegExp(r'^\s*[\[\(]?\s*(?:lyrics?\s+by|composed\s+by|written\s+by|music\s+by|words\s+by|arranged\s+by|produced\s+by|translated\s+by)\s+\S+',caseSensitive:false);
+    final section = RegExp(r'^\s*\[(?:intro|outro|verse(?:\s+\d+)?|chorus(?:\s+\d+)?|pre[- ]chorus|post[- ]chorus|bridge|interlude|instrumental|refrain|hook|breakdown)(?:\s*[:：]\s*[^\]]+)?\]\s*$',caseSensitive:false);
     final prefix = RegExp(r'^\s*[\[\(]?\s*([^:\r\n：]{1,60}?)\s*[:：]\s*[\]\)]?\s*');
     final heading = RegExp(r'^\s*[\[\(]([^\]\)\r\n]{1,60})[\]\)]\s*$');
     final result = <LyricLine>[];
@@ -168,7 +171,12 @@ class Lyrics {
     for (final line in lines) {
       final clean = line.text.replaceAll(RegExp(r'[\u200b-\u200f\u202a-\u202e\u2060\ufeff]'), '');
       final normalized = clean.replaceAll('\u00a0', ' ');
-      if (credit.hasMatch(normalized)) { changed = true; continue; }
+      final untimed = line.words?.isEmpty ?? true;
+      final early = line.at == null || line.at! <= const Duration(seconds: 15);
+      if (credit.hasMatch(normalized) || lrcMetadata.hasMatch(normalized) ||
+          section.hasMatch(normalized) || (untimed && early && creditPhrase.hasMatch(normalized))) {
+        changed = true; continue;
+      }
       final m = prefix.firstMatch(line.text);
       final bracket = heading.firstMatch(normalized);
       final name = m == null ? (bracket == null ? null : key(bracket[1]!)) : key(m[1]!.replaceFirst(RegExp(r'[\]\)]\s*$'), ''));

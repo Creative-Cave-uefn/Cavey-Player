@@ -225,6 +225,24 @@ void main() {
     expect(source.lines.length, 6);
   });
 
+  test('technical metadata and section headings are not vocal lines', () {
+    final source=Lyrics([
+      const LyricLine(Duration.zero,'[ar:Joji]'),
+      const LyricLine(Duration.zero,'作詞：Writer'),
+      const LyricLine(Duration.zero,'Artist: Joji'),
+      const LyricLine(Duration.zero,'Lyrics by Writer'),
+      const LyricLine(Duration(seconds:1),'[Verse 1: Joji]'),
+      const LyricLine(Duration(seconds:2),'Listen: I am here',[
+        KWord(0,6,Duration(seconds:2),Duration(seconds:3)),
+      ]),
+      const LyricLine(Duration(seconds:3),'(I am here)'),
+    ],synced:true);
+    final clean=source.withoutCredits(['Joji']);
+    expect(clean.lines.map((l)=>l.text),['Listen: I am here','(I am here)']);
+    expect(clean.lines.first.words!.single.start,const Duration(seconds:2));
+    expect(identical(clean.withoutCredits(['Joji']),clean),isTrue);
+  });
+
   test('old cached TTML is cleaned on first display, no manual refresh needed', () async {
     final dir = await Directory.systemTemp.createTemp('lyrics-credits-cache');
     final t = track('Example', 'Joji', 'Album');
