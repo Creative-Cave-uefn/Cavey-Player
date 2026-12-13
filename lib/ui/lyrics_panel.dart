@@ -17,6 +17,7 @@ import 'shell.dart' show SidePanelSlot;
 import 'capped_ticker.dart';
 import 'live_lyrics_options.dart';
 import 'adaptive_lyrics.dart';
+import 'package:characters/characters.dart';
 import 'theme.dart';
 
 /// Панель справа с текстом песни. Синхронный текст подсвечивается по ходу трека,
@@ -299,9 +300,10 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     final value = await showDialog<LiveLyricsOptions>(
       context: context,
       builder: (context) => StatefulBuilder(builder: (context, change) {
-        void set({bool? enabled, String? preset, double? intensity, Set<String>? selected, AdaptiveLyricsTuning? tuning}) {
+        void set({bool? enabled, String? preset, double? intensity, Set<String>? selected, AdaptiveLyricsTuning? tuning, double? waveAmplitude, double? waveSmoothing}) {
           change(() => draft = LiveLyricsOptions(enabled ?? draft.enabled, preset ?? draft.preset,
-              intensity ?? draft.intensity, selected ?? draft.selected, tuning: tuning ?? draft.tuning));
+              intensity ?? draft.intensity, selected ?? draft.selected, tuning: tuning ?? draft.tuning, waveAmplitude: waveAmplitude ?? draft.waveAmplitude,
+              waveSmoothing: waveSmoothing ?? draft.waveSmoothing));
         }
         return AlertDialog(
           title: const Text('Cavey Live Lyrics'),
@@ -333,6 +335,15 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                     if (v == true) { selected.add(effect.key); } else { selected.remove(effect.key); }
                     set(preset: 'custom', selected: selected);
                   }),
+              if (draft.selected.contains('rhythm')) ...[
+                const Divider(),
+                Text('Амплитуда волны: ${draft.waveAmplitude.toStringAsFixed(1)} px'),
+                Slider(min: 0, max: 5, divisions: 20, value: draft.waveAmplitude,
+                  onChanged: draft.enabled ? (v) => set(waveAmplitude: v) : null),
+                Text('Сглаживание волны: ${draft.waveSmoothing.round()} мс'),
+                Slider(min: 60, max: 400, divisions: 34, value: draft.waveSmoothing,
+                  onChanged: draft.enabled ? (v) => set(waveSmoothing: v) : null),
+              ],
               if (draft.selected.contains('adaptive')) ...[
                 const Divider(),
                 const Text('Параметры адаптивной анимации', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -756,12 +767,16 @@ class KaraokeText extends StatefulWidget {
   State<KaraokeText> createState() => _KaraokeTextState();
 }
 
-class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStateMixin {
+class _KaraokeTextState extends State<KaraokeText> with SingleTickerProviderStateMixin {
   // И5: раскладку текста и прямоугольники слов считаем один раз на текст, стиль и ширину;
   // каждый кадр меняется только степень заливки, а перерисовывается один CustomPaint
   final ValueNotifier<int> _frame = ValueNotifier(0);
   late final Ticker _ticker = createTicker(_onTick);
   Duration _lastFrame = Duration.zero;
+  int _frameSlot = -1;
+  double _waveEnergy = 0;
+  Duration? _wavePosition;
+  String? _waveTrack;
 
   _Layout? _layout;
   String? _layoutKey;
@@ -778,7 +793,8 @@ class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStat
   /// Перемотали назад внутри строки или сняли с паузы — заливка снова должна двигаться
   void _wake() {
     if (_ticker.isActive || !mounted) return;
-    _lastFrame = Duration.zero; // после остановки счёт времени тикера начинается с нуля
+    _lastFrame = Duration.zero;
+    _frameSlot = -1; // reset cadence when the ticker restarts
     _ticker.start();
   }
 
@@ -793,15 +809,39 @@ class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStat
   }
 
   void _onTick(Duration elapsed) {
-    // не чаще 60 кадров в секунду, даже на мониторе 144 Гц
-    if (elapsed - _lastFrame < const Duration(milliseconds: 16)) return;
+    // Vsync for visible singing rows; the old 33ms ticker was capped at 30fps.
+    final slot = elapsed.inMicroseconds * 60 ~/ 1000000;
+    if (slot == _frameSlot) return;
+    final delta = _frameSlot < 0 ? 16.67 : (elapsed - _lastFrame).inMicroseconds / 1000;
+    _frameSlot = slot;
     _lastFrame = elapsed;
+    _updateWave(delta);
     _frame.value++;
     // На паузе после последней перерисовки кадры больше не нужны: нагрузка на процессор падает до нуля
     if (!widget.player.playing) _ticker.stop();
   }
 
   Duration _now() => widget.player.now() + Duration(milliseconds: widget.shiftMs);
+
+  void _updateWave(double deltaMs) {
+    if (widget.options?.has('rhythm') != true) { _waveEnergy = 0; return; }
+    final pos = _now(), track = widget.player.current;
+    if (track == null) { _waveEnergy = 0; return; }
+    final previous = _wavePosition;
+    if (_waveTrack != track.id || (previous != null &&
+        ((pos - previous).inMilliseconds.abs() > 350 || pos < previous - const Duration(milliseconds: 80)))) {
+      _waveEnergy = 0;
+    }
+    _waveTrack = track.id;
+    _wavePosition = pos;
+    if (!widget.player.playing) return;
+    final energy = BeatTracker.of(widget.player).lyricsEnergyAt(pos);
+    final tempo = energy == null ? widget.player.tempoOf?.call(track) : null;
+    final fallback = tempo != null && tempo.isFinite && tempo > 20 && tempo < 350
+        ? 0.12 + 0.18 * (1 + math.cos(pos.inMicroseconds * tempo * 2 * math.pi / 60000000)) / 2 : 0.0;
+    _waveEnergy = LyricsMotion.approach(_waveEnergy, energy ?? fallback,
+        deltaMs.clamp(0.0, 50.0).toDouble(), widget.options!.waveSmoothing);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -819,10 +859,7 @@ class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStat
       final l = _layout!;
       return CustomPaint(
         size: Size(box.maxWidth, l.height),
-        painter: _KaraokePainter(l, widget.words, _now, _frame, widget.options, () => BeatTracker.of(widget.player).now(), () {
-          final track = widget.player.current;
-          return track == null ? null : widget.player.tempoOf?.call(track);
-        }, () {
+        painter: _KaraokePainter(l, widget.words, _now, _frame, widget.options, () => _waveEnergy, () {
           if (_ticker.isActive) _ticker.stop();
         }),
       );
@@ -835,6 +872,7 @@ class _Layout {
   final TextPainter dim, bright, glow, edge;
   final List<List<Rect>> wordBoxes;
   final Map<int, List<(AdaptiveGlyph, List<Rect>)>> glyphs;
+  final List<List<Rect>> waveBoxes;
   final double height, fontSize;
 
   /// Ширина мягкого края заливки (около полбуквы)
@@ -845,14 +883,14 @@ class _Layout {
 
   /// Готовая картинка полностью спетой строки: когда строка спета целиком, она больше не пересчитывается
   ui.Picture? finished;
-  _Layout(this.dim, this.bright, this.glow, this.edge, this.wordBoxes, this.glyphs, this.height, this.fontSize, this.edgeWidth, this.endAll);
+  _Layout(this.dim, this.bright, this.glow, this.edge, this.wordBoxes, this.glyphs, this.waveBoxes, this.height, this.fontSize, this.edgeWidth, this.endAll);
 
   static _Layout build(String text, List<KWord> words, TextStyle style, double maxWidth, TextDirection dir, TextScaler scaler, bool right, LiveLyricsOptions? options, bool background) {
     TextPainter make(TextStyle st) => TextPainter(text: TextSpan(text: text, style: st), textDirection: dir, textScaler: scaler, textAlign: right ? TextAlign.right : TextAlign.left)
       ..layout(minWidth: maxWidth, maxWidth: maxWidth);
     final fontSize = style.fontSize ?? 20;
     final tuning = options?.has('adaptive') == true ? options!.tuning : null;
-    final edgeWidth = fontSize * (tuning == null ? 0.35 : tuning.get('edge') / 100); // К1: мягкий край заливки шириной около полбуквы
+    final edgeWidth = fontSize * (tuning == null ? 0.45 : tuning.get('edge') / 100); // К1: мягкий край заливки шириной около полбуквы
     final dim = make(style.copyWith(color: style.color?.withValues(alpha: 0.35)));
     final bright = make(style.copyWith(color: Colors.white));
     final glow = make(style.copyWith(
@@ -863,7 +901,7 @@ class _Layout {
     // Мягкий край без saveLayer: яркий текст с градиентной прозрачностью в шейдере. Градиент задан у нуля (от -edgeWidth до 0),
     // а при рисовании холст сдвигается на положение края, так что шейдер едет вместе с ним
     final edge = make(style.copyWith(
-      foreground: Paint()..shader = ui.Gradient.linear(Offset(-edgeWidth, 0), Offset.zero, [Colors.white, const Color(0x00FFFFFF)]),
+      foreground: Paint()..shader = ui.Gradient.linear(Offset(-edgeWidth, 0), Offset.zero, [Colors.white, const Color(0xD7FFFFFF), const Color(0x80FFFFFF), const Color(0x28FFFFFF), const Color(0x00FFFFFF)], [0, 0.25, 0.5, 0.75, 1]),
     ));
     final boxes = <List<Rect>>[];
     var end = Duration.zero;
@@ -892,7 +930,32 @@ class _Layout {
         if (planned.isNotEmpty) glyphs[entry.key] = planned;
       }
     }
-    return _Layout(dim, bright, glow, edge, boxes, glyphs, bright.height, fontSize, edgeWidth, end);
+    final waveBoxes = <List<Rect>>[];
+    final waveEnabled = options?.has('rhythm') == true;
+    for (var k = 0; k < words.length; k++) {
+      final w = words[k];
+      final from = w.from.clamp(0, text.length), to = w.to.clamp(from, text.length);
+      final raw = text.substring(from, to);
+      final pieces = <Rect>[];
+      // Never cut a glyph through the middle. RTL and joined scripts use the
+      // complete shaped word instead of individually transforming graphemes.
+      if (waveEnabled && !RegExp(r'[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufeff]').hasMatch(raw)) {
+        var offset = from;
+        for (final g in raw.characters) {
+          final next = offset + g.length;
+          for (final b in bright.getBoxesForSelection(TextSelection(baseOffset: offset, extentOffset: next))) {
+            final rect = Rect.fromLTRB(b.left,b.top-2,b.right,b.bottom+2);
+            if (rect.width > 0) pieces.add(rect);
+          }
+          offset = next;
+        }
+      }
+      final width = pieces.fold<double>(0, (n,r) => n + r.width);
+      final original = boxes[k].fold<double>(0, (n,r) => n + r.width);
+      // A ligature can return the same box for several graphemes.
+      waveBoxes.add(pieces.isEmpty || (width-original).abs() > 0.5 ? boxes[k] : pieces);
+    }
+    return _Layout(dim, bright, glow, edge, boxes, glyphs, waveBoxes, bright.height, fontSize, edgeWidth, end);
   }
 
   void dispose() {
@@ -911,16 +974,44 @@ class _KaraokePainter extends CustomPainter {
   final Duration Function() now;
   final VoidCallback onDone;
   final LiveLyricsOptions? options;
-  final (double, double) Function() audio;
-  final double? Function() bpm;
+  final double Function() waveEnergy;
   bool has(String effect) => options?.has(effect) ?? false;
   double get strength => options?.intensity ?? 0;
-  _KaraokePainter(this.l, this.words, this.now, Listenable repaint, this.options, this.audio, this.bpm, this.onDone) : super(repaint: repaint);
+  _KaraokePainter(this.l, this.words, this.now, Listenable repaint, this.options, this.waveEnergy, this.onDone) : super(repaint: repaint);
+
+  double _progress(KWord word, Duration t) {
+    final us = (word.end - word.start).inMicroseconds;
+    return us <= 0 ? (t >= word.start ? 1.0 : 0.0)
+        : ((t - word.start).inMicroseconds / us).clamp(0.0, 1.0).toDouble();
+  }
+
+  bool get _soft => has('fluid') || options?.enabled != true;
+
+  // A single continuous sweep per native timing segment, projected into
+  // each glyph. It travels past the end rather than snapping to white.
+  void _fill(Canvas canvas, Rect r, double front) {
+    if (front <= r.left) return;
+    final soft = _soft ? l.edgeWidth : 0.0;
+    final hard = math.min(r.right, front - soft);
+    if (hard > r.left) {
+      canvas.save();
+      canvas.clipRect(Rect.fromLTRB(r.left, r.top, hard, r.bottom), doAntiAlias: false);
+      l.bright.paint(canvas, Offset.zero);
+      canvas.restore();
+    }
+    final left = math.max(r.left, hard), right = math.min(r.right, front);
+    if (soft > 0 && right > left) {
+      canvas.save();
+      canvas.clipRect(Rect.fromLTRB(left, r.top, right, r.bottom), doAntiAlias: false);
+      canvas.translate(front, 0);
+      l.edge.paint(canvas, Offset(-front, 0));
+      canvas.restore();
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final t = now();
-    // Строка спета целиком: рисуем записанную картинку, ничего не пересчитывая
     final tuning = has('adaptive') ? options!.tuning : null;
     final settle = tuning == null || l.glyphs.isEmpty ? Duration.zero : Duration(milliseconds: tuning.release.round());
     if (words.isNotEmpty && t >= l.endAll + settle) {
@@ -928,202 +1019,146 @@ class _KaraokePainter extends CustomPainter {
       WidgetsBinding.instance.addPostFrameCallback((_) => onDone());
       return;
     }
-    final animated = <int>{};
+
     final bloom = <int>{};
+    final moving = <int>{};
     if (tuning != null && (has('scale') || has('emphasis') || has('glow'))) {
       for (final e in l.glyphs.entries) {
         final g = e.value.first.$1;
-        if (t >= g.groupStart && t < g.groupEnd + settle) { bloom.add(e.key); animated.add(e.key); }
+        if (t >= g.groupStart && t < g.groupEnd + settle) {
+          bloom.add(e.key);
+          moving.add(e.key);
+        }
       }
     }
-    if (has('scale') || has('emphasis') || has('rhythm')) {
-      for (var k = 0; k < words.length; k++) {
-        final w = words[k];
-        if (!bloom.contains(k) && t >= w.start && t < w.end && (has('rhythm') || (tuning == null && (w.end - w.start).inMilliseconds >= 650))) animated.add(k);
+    for (var k = 0; k < words.length; k++) {
+      if (bloom.contains(k)) continue;
+      final w = words[k];
+      final duration = (w.end - w.start).inMicroseconds / 1000;
+      if (t >= w.start && t < w.end &&
+          (has('rhythm') || (tuning == null && duration >= 650 && (has('scale') || has('emphasis'))))) {
+        moving.add(k);
       }
     }
-    // Leave animated segments blank in the base pass; paint transformed glyphs separately.
+    final audio = has('rhythm') ? waveEnergy() : 0.0;
+    final phase = t.inMicroseconds / 1000000 * 2 * math.pi * 1.2;
+    final edge = _soft ? l.edgeWidth : 0.0;
+
+    // Static dim pass, with holes only for the transformed glyphs/runs.
     canvas.save();
-    if (animated.isNotEmpty) {
-      final animatedArea = Path();
-      for (final k in animated) {
-        if (bloom.contains(k)) {
-          for (final item in l.glyphs[k]!) { for (final r in item.$2) { animatedArea.addRect(r); } }
-        } else { for (final r in l.wordBoxes[k]) { animatedArea.addRect(r); } }
+    if (moving.isNotEmpty) {
+      final area = Path();
+      for (final k in moving) {
+        final boxes = bloom.contains(k)
+            ? l.glyphs[k]!.expand((item) => item.$2)
+            : has('rhythm') ? l.waveBoxes[k] : l.wordBoxes[k];
+        for (final r in boxes) { area.addRect(r); }
       }
-      canvas.clipPath(Path.combine(ui.PathOperation.difference, Path()..addRect(Offset.zero & size), animatedArea));
+      canvas.clipPath(Path.combine(ui.PathOperation.difference, Path()..addRect(Offset.zero & size), area));
     }
     l.dim.paint(canvas, Offset.zero);
     canvas.restore();
-    // Все целиком спетые слова и их твёрдая часть — в один путь: один clipPath и одна отрисовка яркого текста
-    final bright = Path();
-    final glowArea = Path(); // целиком спетое — для свечения
-    final soft = <Rect>[]; // мягкий край у слова, которое поют сейчас
-    var hasBright = false, hasGlow = false;
+
+    // Batch the fully sung static regions; only the moving glyphs and gradient
+    // edge need individual drawing.
+    final complete = Path();
+    var hasComplete = false;
     for (var k = 0; k < words.length; k++) {
-      final w = words[k];
-      final f = w.end <= w.start ? (t >= w.start ? 1.0 : 0.0) : ((t - w.start).inMilliseconds / (w.end - w.start).inMilliseconds).clamp(0.0, 1.0);
-      if (f <= 0 || animated.contains(k)) continue;
-      final boxes = l.wordBoxes[k];
-      var left = boxes.fold<double>(0, (a, b) => a + b.width) * f;
-      for (final r in boxes) {
-        if (left <= 0) break;
-        final bw = math.min(left, r.width);
-        left -= r.width;
-        if (bw >= r.width - 0.5) {
-          bright.addRect(r);
-          glowArea.addRect(r.inflate(2));
-          hasBright = hasGlow = true;
-        } else {
-          final x = r.left + bw;
-          if (!has('fluid') && options?.enabled == true) {
-            bright.addRect(Rect.fromLTRB(r.left, r.top, x, r.bottom));
-            hasBright = true;
-            continue;
-          }
-          final solidTo = x - l.edgeWidth;
-          if (solidTo > r.left) {
-            bright.addRect(Rect.fromLTRB(r.left, r.top, solidTo, r.bottom));
-            hasBright = true;
-          }
-          soft.add(Rect.fromLTRB(math.max(r.left, solidTo), r.top, x, r.bottom));
-        }
-      }
+      if (moving.contains(k) || _progress(words[k], t) < 1) continue;
+      for (final r in l.wordBoxes[k]) { complete.addRect(r); hasComplete = true; }
     }
-    if (hasBright) {
+    if (hasComplete) {
       canvas.save();
-      canvas.clipPath(bright);
+      canvas.clipPath(complete);
+      if (has('glow')) {
+        canvas.saveLayer(null, Paint()..color = const Color(0x3DFFFFFF));
+        l.glow.paint(canvas, Offset.zero);
+        canvas.restore();
+      }
       l.bright.paint(canvas, Offset.zero);
       canvas.restore();
     }
-    for (final r in soft) {
-      if (r.width <= 0) continue;
-      canvas.save();
-      canvas.clipRect(r);
-      canvas.translate(r.right, 0);
-      l.edge.paint(canvas, Offset(-r.right, 0));
-      canvas.restore();
-    }
-    if (bloom.isNotEmpty && tuning != null) {
-      for (final k in bloom) {
-        for (final (g, boxes) in l.glyphs[k]!) {
-          final envelope = g.envelopeAt(t, tuning) * strength;
-          final force = tuning.strength(g.groupMs);
-          final scale = has('scale') ? 1 + tuning.get('scale') / 100 * force * envelope : 1.0;
-          final lift = has('emphasis') ? -l.fontSize * tuning.get('lift') / 100 * envelope : 0.0;
-          final fill = g.fillAt(t);
-          for (final r in boxes) {
-            final offset = (g.ordinal - (g.count - 1) / 2) * (scale - 1) * l.fontSize * 0.3;
-            canvas.save();
-            canvas.translate(r.center.dx + offset, r.center.dy + lift);
-            canvas.scale(scale);
-            canvas.translate(-r.center.dx, -r.center.dy);
-            if (has('glow') && fill > 0 && envelope > 0.01) {
-              canvas.save();
-              canvas.clipRect(r.inflate(l.fontSize * 0.12));
-              canvas.saveLayer(r.inflate(l.fontSize * 0.2), Paint()..color = Colors.white.withValues(alpha: envelope.clamp(0.0, 1.0).toDouble()));
-              l.glow.paint(canvas, Offset.zero);
-              canvas.restore();
-              canvas.restore();
-            }
-            canvas.clipRect(r);
-            l.dim.paint(canvas, Offset.zero);
-            if (fill > 0) {
-              canvas.save();
-              final x = r.left + r.width * fill;
-              if (has('fluid') && fill < 1) {
-                final hard = math.max(r.left, x - l.edgeWidth);
-                if (hard > r.left) {
-                  canvas.save(); canvas.clipRect(Rect.fromLTRB(r.left,r.top,hard,r.bottom));
-                  l.bright.paint(canvas, Offset.zero); canvas.restore();
-                }
-                canvas.clipRect(Rect.fromLTRB(hard,r.top,x,r.bottom));
-                canvas.translate(x, 0); l.edge.paint(canvas, Offset(-x,0));
-              } else {
-                canvas.clipRect(Rect.fromLTRB(r.left,r.top,x,r.bottom)); l.bright.paint(canvas, Offset.zero);
-              }
-              canvas.restore();
-            }
-            canvas.restore();
-          }
+
+    for (var k = 0; k < words.length; k++) {
+      final w = words[k];
+      final progress = _progress(w, t);
+      final isBloom = bloom.contains(k);
+      final isMoving = moving.contains(k);
+      final glyphs = isBloom ? l.glyphs[k]! : null;
+      final rects = glyphs == null
+          ? (isMoving && has('rhythm') ? l.waveBoxes[k] : l.wordBoxes[k])
+          : glyphs.expand((g) => g.$2).toList();
+      if (rects.isEmpty || (!isMoving && (progress <= 0 || progress >= 1))) continue;
+      final total = rects.fold<double>(0, (n,r) => n + r.width);
+      final end = LyricsMotion.gradientEnd(total, edge, progress);
+      var passed = 0.0;
+      final ms = (w.end - w.start).inMicroseconds / 1000;
+      final elapsed = (t - w.start).inMicroseconds / 1000;
+      final gate = LyricsMotion.wordGate(elapsed, ms);
+      final normalPulse = ms >= 650 ? gate * strength : 0.0;
+
+      void draw(Rect r, {AdaptiveGlyph? g}) {
+        final front = r.left + end - passed;
+        passed += r.width;
+        final local = ((front - r.left) / math.max(1.0, r.width + edge)).clamp(0.0, 1.0).toDouble();
+        final envelope = g == null ? normalPulse : g.envelopeAt(t, tuning!) * strength;
+        final force = g == null ? 1.0 : tuning!.strength(g.groupMs);
+        final scale = !isMoving || !has('scale') ? 1.0
+            : 1 + (g == null ? 0.08 : tuning!.get('scale') / 100 * force) * envelope;
+        final lift = !isMoving || !has('emphasis') ? 0.0
+            : -(g == null ? 2.0 : l.fontSize * tuning!.get('lift') / 100) * envelope;
+        final wave = !isMoving || !has('rhythm') ? 0.0
+            : math.sin(phase - r.center.dx / l.fontSize * 0.55) *
+                (options?.waveAmplitude ?? 2) * strength * audio * gate;
+        final offset = g == null ? 0.0
+            : (g.ordinal - (g.count - 1) / 2) * (scale - 1) * l.fontSize * 0.25;
+        canvas.save();
+        if (isMoving) {
+          canvas.translate(r.center.dx + offset, r.center.dy + lift + wave);
+          canvas.scale(scale);
+          canvas.translate(-r.center.dx, -r.center.dy);
         }
-      }
-    }
-    if (animated.any((k) => !bloom.contains(k))) {
-      final rhythm = has('rhythm');
-      final (hit, level) = rhythm ? audio() : (0.0, 0.0);
-      final actual = hit > 0.001 || level > 0.001;
-      final tempo = rhythm && !actual ? bpm() : null;
-      final beat = actual ? t.inMilliseconds / 95.0 : (tempo != null && tempo.isFinite && tempo > 20 && tempo < 350
-          ? t.inMilliseconds * tempo / 60000 * 2 * math.pi : null);
-      final amplitude = actual ? (0.3 * level + 0.7 * hit).clamp(0.0, 1.0).toDouble() : (beat != null ? 0.35 : 0.0);
-      for (final k in animated) {
-        if (bloom.contains(k)) continue;
-        final w = words[k];
-        final duration = (w.end - w.start).inMilliseconds;
-        if (duration <= 0) continue;
-        final phase = ((t - w.start).inMilliseconds / duration).clamp(0.0, 1.0).toDouble();
-        final pulse = duration >= 650 ? math.sin(math.pi * phase) * strength : 0.0;
-        final scale = has('scale') ? 1 + 0.08 * pulse : 1.0;
-        final lift = has('emphasis') ? -3.0 * pulse : 0.0;
-        var left = l.wordBoxes[k].fold<double>(0, (a, r) => a + r.width) * phase;
-        for (final r in l.wordBoxes[k]) {
-          final width = math.min(math.max(left, 0.0), r.width);
-          left -= r.width;
-          // Slice into small glyph-width regions for a travelling wave. No timing is changed.
-          final slices = beat == null ? 1 : math.max(1, math.min(48, (r.width / (l.fontSize * 0.5)).ceil()));
-          for (var j = 0; j < slices; j++) {
-            final x = r.left + r.width * j / slices;
-            final right = r.left + r.width * (j + 1) / slices;
-            final section = Rect.fromLTRB(x, r.top, right, r.bottom);
-            final wave = beat == null ? 0.0 : math.sin(beat - x / l.fontSize * 0.8) * 4.0 * strength * amplitude;
-            canvas.save();
-            canvas.translate(r.center.dx, r.center.dy + lift + wave);
-            canvas.scale(scale);
-            canvas.translate(-r.center.dx, -r.center.dy);
-            canvas.clipRect(section);
-            l.dim.paint(canvas, Offset.zero);
-            if (r.left + width > x) {
-              canvas.clipRect(Rect.fromLTRB(x, r.top, math.min(right, r.left + width), r.bottom));
-              l.bright.paint(canvas, Offset.zero);
-              if (has('glow') || (has('emphasis') && pulse > 0)) l.glow.paint(canvas, Offset.zero);
-            }
-            canvas.restore();
-          }
+        canvas.clipRect(r, doAntiAlias: false);
+        if (isMoving) l.dim.paint(canvas, Offset.zero);
+        // Glow is continuous across the end of the word instead of switching
+        // to full strength when a clip completes.
+        final glow = LyricsMotion.smoothstep(local) * (0.24 + 0.55 * envelope);
+        if (has('glow') && glow > 0.001) {
+          canvas.saveLayer(r, Paint()..color = Colors.white.withValues(alpha: glow.clamp(0.0,1.0).toDouble()));
+          l.glow.paint(canvas, Offset.zero);
+          canvas.restore();
         }
+        _fill(canvas, r, front);
+        canvas.restore();
       }
-    }
-    // К1: спетое слегка светится
-    if (has('glow') && hasGlow) {
-      canvas.save();
-      canvas.clipPath(glowArea);
-      l.glow.paint(canvas, Offset.zero);
-      canvas.restore();
+
+      if (glyphs != null) {
+        for (final (g, boxes) in glyphs) {
+          for (final r in boxes) { draw(r, g: g); }
+        }
+      } else {
+        for (final r in rects) { draw(r); }
+      }
     }
   }
 
-  /// Полностью спетая строка, записанная в картинку: тусклый текст, яркие слова и свечение
   ui.Picture _record() {
     final rec = ui.PictureRecorder();
     final c = Canvas(rec);
     l.dim.paint(c, Offset.zero);
-    final bright = Path(), glowArea = Path();
+    final area = Path();
     for (final boxes in l.wordBoxes) {
-      for (final r in boxes) {
-        bright.addRect(r);
-        glowArea.addRect(r.inflate(2));
-      }
+      for (final r in boxes) { area.addRect(r); }
     }
     c.save();
-    c.clipPath(bright);
-    l.bright.paint(c, Offset.zero);
-    c.restore();
+    c.clipPath(area);
     if (has('glow')) {
-      c.save();
-      c.clipPath(glowArea);
+      c.saveLayer(null, Paint()..color = const Color(0x3DFFFFFF));
       l.glow.paint(c, Offset.zero);
       c.restore();
     }
+    l.bright.paint(c, Offset.zero);
+    c.restore();
     return rec.endRecording();
   }
 
