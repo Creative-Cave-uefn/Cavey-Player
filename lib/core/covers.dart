@@ -89,6 +89,15 @@ class CoverService extends ChangeNotifier {
   static const int _pinnedLimitBytes = 12 * 1024 * 1024;
   int _pinnedBytes = 0;
   int get memoryBytes => _memoryBytes + _pinnedBytes;
+  bool _lowMemory = false;
+  int get _regularBudget => _lowMemory ? 12 * 1024 * 1024 : _memoryLimitBytes;
+  int get _originalBudget => _lowMemory ? 4 * 1024 * 1024 : _pinnedLimitBytes;
+
+  /// Apply the reduced budget to all future insertions, not only existing entries.
+  void setLowMemory(bool enabled) {
+    _lowMemory = enabled;
+    _trimMemory(_regularBudget, _originalBudget);
+  }
 
   // Оригиналы, которые показывали на весь экран: хранятся отдельно от общего кэша, чтобы повторное
   // открытие того же трека не читало и не разбирало файл заново
@@ -219,10 +228,10 @@ class CoverService extends ChangeNotifier {
     final previous = _mem.remove(key);
     _memoryBytes -= previous?.length ?? 0;
     // Large originals are returned to their caller, not retained indefinitely.
-    if ((bytes?.length ?? 0) > _memoryLimitBytes) return;
+    if ((bytes?.length ?? 0) > _regularBudget) return;
     _mem[key] = bytes;
     _memoryBytes += bytes?.length ?? 0;
-    _trimMemory(_memoryLimitBytes, _pinnedLimitBytes);
+    _trimMemory(_regularBudget, _originalBudget);
   }
 
   void _unpin(String key) {
@@ -231,10 +240,10 @@ class CoverService extends ChangeNotifier {
 
   void _pin(String key, Uint8List bytes) {
     _unpin(key);
-    if (bytes.length > _pinnedLimitBytes) return;
+    if (bytes.length > _originalBudget) return;
     _pinned[key] = bytes;
     _pinnedBytes += bytes.length;
-    _trimMemory(_memoryLimitBytes, _pinnedLimitBytes);
+    _trimMemory(_regularBudget, _originalBudget);
   }
 
   void _trimMemory(int regular, int originals) {
@@ -490,6 +499,7 @@ class CoverService extends ChangeNotifier {
         if (orig == null || orig.isEmpty) {
           _store(mk, null);
           _retryAt[key] = DateTime.now().add(const Duration(minutes: 5));
+          _trimRetryBookkeeping();
           Timer(const Duration(minutes: 5), _signal);
           return null;
         }
@@ -497,7 +507,7 @@ class CoverService extends ChangeNotifier {
         final keep = bucket == 0 || isGifBytes(orig);
         if (keep) {
           bytes = orig;
-        } else if (bucket >= 640) {
+        } else if (bucket >= 640 && !thumbnailWorkBusy && !_lowMemory) {
           // Большую копию кодировать долго (доли секунды на каждую): плитка сразу показывает оригинал
           // (Flutter сам уменьшит его под размер ячейки), а копия для следующих раз готовится в фоне
           bytes = orig;
@@ -530,6 +540,7 @@ class CoverService extends ChangeNotifier {
       _failures[key] = n;
       final wait = Duration(seconds: n == 1 ? 5 : (n == 2 ? 15 : 60));
       _retryAt[key] = DateTime.now().add(wait);
+      _trimRetryBookkeeping();
       Timer(wait, _signal);
       return null;
     }
@@ -584,6 +595,15 @@ class CoverService extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  void _trimRetryBookkeeping() {
+    while (_retryAt.length > 1024) {
+      final key = _retryAt.keys.first;
+      _retryAt.remove(key);
+      _failures.remove(key);
+    }
+    while (_failures.length > 1024) { _failures.remove(_failures.keys.first); }
   }
 
   void _store(String mk, Uint8List? bytes) {

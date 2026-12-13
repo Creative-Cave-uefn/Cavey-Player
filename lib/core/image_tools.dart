@@ -13,6 +13,10 @@ import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
 import 'dl/tools.dart';
+import 'image_work_gate.dart';
+
+final _thumbnailWork = ImageWorkGate(2);
+bool get thumbnailWorkBusy => _thumbnailWork.active >= 2 || _thumbnailWork.waiting > 0;
 
 /// GIF по первым байтам («GIF87a», «GIF89a»)
 bool isGifBytes(List<int> b) => b.length > 6 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38;
@@ -119,7 +123,10 @@ Future<(int, int)?> imageSizeNative(Uint8List bytes) async {
 /// Уменьшенная копия для кэша. Картинки, которые и так не больше [side], остаются как есть.
 /// Раскодирует встроенный декодер движка сразу в нужный размер (JPEG уменьшается прямо при чтении),
 /// на Dart остаётся только сжать маленький квадрат в JPEG. Если движок картинку не понял — прежний путь на Dart
-Future<Uint8List> makeThumbnail(Uint8List bytes, int side) async {
+Future<Uint8List> makeThumbnail(Uint8List bytes, int side) =>
+    _thumbnailWork.run(() => _makeThumbnail(bytes, side));
+
+Future<Uint8List> _makeThumbnail(Uint8List bytes, int side) async {
   try {
     final out = await _thumbNative(bytes, side);
     if (out != null) return out;

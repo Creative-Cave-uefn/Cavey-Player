@@ -425,6 +425,18 @@ class FieldsEngine {
   }
 
   ui.FragmentShader? _shader;
+
+  /// Release the published scene and its producer; keep all morph/colour state.
+  void releaseVisualResources() {
+    final old = frame.value;
+    frame.value = null;
+    old?.image.dispose();
+    _shader?.dispose();
+    _shader = null;
+    fps = 0;
+    _frames = 0;
+    _fpsAt = DateTime.now();
+  }
   double _adaptiveDown = 1.0;
   int _slowFrames = 0, _fastFrames = 0;
   double get adaptiveDown => _adaptiveDown;

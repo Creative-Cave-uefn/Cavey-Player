@@ -76,9 +76,10 @@ Future<void> main(List<String> args) async {
     final app = await AppServices.create();
     PerfLog.memoryDetails = () => 'обложки ${(app.covers.memoryBytes / 1048576).toStringAsFixed(1)} МиБ, '
         'ритм ${(BeatTracker.of(app.player).memoryBytes / 1048576).toStringAsFixed(1)} МиБ';
+    app.covers.setLowMemory(windowAway.value);
     windowAway.addListener(() {
       PerfLog.configureImageCache(lowMemory: windowAway.value);
-      if (windowAway.value) app.covers.trimMemory();
+      app.covers.setLowMemory(windowAway.value);
     });
     if (link != null) app.incomingLink.value = link;
     runApp(CavePlayerApp(app: app));
