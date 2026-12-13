@@ -85,7 +85,10 @@ class CoverService extends ChangeNotifier {
 
   final Map<String, Uint8List?> _mem = {};
   int _memoryBytes = 0;
-  static const int _memoryLimitBytes = 64 * 1024 * 1024;
+  static const int _memoryLimitBytes = 24 * 1024 * 1024;
+  static const int _pinnedLimitBytes = 12 * 1024 * 1024;
+  int _pinnedBytes = 0;
+  int get memoryBytes => _memoryBytes + _pinnedBytes;
 
   // Оригиналы, которые показывали на весь экран: хранятся отдельно от общего кэша, чтобы повторное
   // открытие того же трека не читало и не разбирало файл заново
@@ -195,11 +198,17 @@ class CoverService extends ChangeNotifier {
   }
 
   /// Нужной величины или больше. Копию меньше нужной не отдаём: она растянется и будет мыльной.
+  Uint8List? _touchPinned(String key) {
+    final bytes = _pinned.remove(key);
+    if (bytes != null) _pinned[key] = bytes;
+    return bytes;
+  }
+
   Uint8List? _peekKey(String key, int px) {
     final b = bucketFor(px);
     final exact = _touch(_mk(key, b));
     if (exact != null) return exact;
-    final pinned = _pinned[key];
+    final pinned = _touchPinned(key);
     if (pinned != null) return pinned;
     if (b == 160) return _touch(_mk(key, 640)) ?? _touch(key);
     if (b == 640) return _touch(key);
@@ -209,21 +218,38 @@ class CoverService extends ChangeNotifier {
   void _remember(String key, Uint8List? bytes) {
     final previous = _mem.remove(key);
     _memoryBytes -= previous?.length ?? 0;
+    // Large originals are returned to their caller, not retained indefinitely.
+    if ((bytes?.length ?? 0) > _memoryLimitBytes) return;
     _mem[key] = bytes;
     _memoryBytes += bytes?.length ?? 0;
-    while ((_memoryBytes > _memoryLimitBytes || _mem.length > 700) && _mem.length > 1) {
-      final oldest = _mem.keys.first;
-      final removed = _mem.remove(oldest);
-      _memoryBytes -= removed?.length ?? 0;
-    }
+    _trimMemory(_memoryLimitBytes, _pinnedLimitBytes);
+  }
+
+  void _unpin(String key) {
+    _pinnedBytes -= _pinned.remove(key)?.length ?? 0;
   }
 
   void _pin(String key, Uint8List bytes) {
-    _pinned.remove(key);
+    _unpin(key);
+    if (bytes.length > _pinnedLimitBytes) return;
     _pinned[key] = bytes;
-    while (_pinned.length > _pinnedLimit) {
-      _pinned.remove(_pinned.keys.first);
+    _pinnedBytes += bytes.length;
+    _trimMemory(_memoryLimitBytes, _pinnedLimitBytes);
+  }
+
+  void _trimMemory(int regular, int originals) {
+    while ((_memoryBytes > regular || _mem.length > 700) && _mem.isNotEmpty) {
+      _memoryBytes -= _mem.remove(_mem.keys.first)?.length ?? 0;
     }
+    while ((_pinnedBytes > originals || _pinned.length > _pinnedLimit) && _pinned.isNotEmpty) {
+      _unpin(_pinned.keys.first);
+    }
+  }
+
+  /// Drop retained copies only; visible widgets and disk files are untouched.
+  void trimMemory({bool aggressive = false}) {
+    _trimMemory(aggressive ? 0 : 12 * 1024 * 1024, aggressive ? 0 : 4 * 1024 * 1024);
+    if (aggressive) _mem.clear();
   }
 
   /// У трека нет своей картинки (ни в файле, ни рядом), а у соседа по альбому есть — берём её:
@@ -412,7 +438,7 @@ class CoverService extends ChangeNotifier {
       _deezerGate.prioritize(key);
     }
     if (bucket == 0) {
-      final pinned = _pinned[key];
+      final pinned = _touchPinned(key);
       if (pinned != null) return Future.value(pinned);
     }
     // Null — временная неудача, а не вечное «картинки нет»
@@ -570,7 +596,7 @@ class CoverService extends ChangeNotifier {
   /// session, so a source file that is itself broken cannot cause a reload loop.
   void discard(String? key) {
     if (key == null || !_discarded.add(key)) return;
-    _pinned.remove(key);
+    _unpin(key);
     for (final mk in [_mk(key, 160), _mk(key, 640), key]) {
       final old = _mem.remove(mk);
       _memoryBytes -= old?.length ?? 0;

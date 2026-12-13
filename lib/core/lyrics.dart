@@ -265,7 +265,21 @@ class LyricsService extends ChangeNotifier {
 
   /// Текст уже известен (в том числе «не нашёлся» — тогда [cached] вернёт null)
   bool known(Track t) => _mem.containsKey(keyFor(t));
-  Lyrics? cached(Track t) => _mem[keyFor(t)];
+  Lyrics? cached(Track t) => _touch(keyFor(t));
+  Lyrics? _touch(String key) {
+    if (!_mem.containsKey(key)) return null;
+    final value = _mem.remove(key);
+    _mem[key] = value;
+    return value;
+  }
+  void _trim() {
+    while (_mem.length > 160) {
+      final key = _mem.keys.first;
+      _mem.remove(key);
+      _noDuration.remove(key);
+    }
+    while (_failed.length > 160) { _failed.remove(_failed.first); }
+  }
   bool loading(Track t) => _inflight.containsKey(keyFor(t));
   bool failed(Track t) => _failed.contains(keyFor(t));
 
@@ -281,7 +295,7 @@ class LyricsService extends ChangeNotifier {
     if (refresh) {
       _mem.remove(key);
     } else if (_mem.containsKey(key)) {
-      return Future.value(_mem[key]);
+      return Future.value(_touch(key));
     }
     _failed.remove(key);
     final f = _load(key, t, duration, refresh).then((l) {
@@ -291,10 +305,12 @@ class LyricsService extends ChangeNotifier {
       } else {
         _noDuration.remove(key);
       }
+      _trim();
       return l;
     }, onError: (Object e) {
       // Ошибку сети не запоминаем: в следующий раз попробуем снова
       _failed.add(key);
+      _trim();
       throw e;
     }).whenComplete(() {
       _inflight.remove(key);

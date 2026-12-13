@@ -123,3 +123,13 @@ scatteringVariation, transmission, surfaceTint, surfaceReflection, edgeReflectio
 ### Glass controls follow-up
 
 Усилены базовое макропреломление и зерно главных панелей. Разделены пределы микросмещения и фаски, диапазон пропускания доведён до 0–96%, параметры прозрачности применяются и к fallback. Матовость регулирует существующее размытие всплывающих панелей. При отсутствии буфера «Живого света» настройка истинного преломления скрывается. Рассеивание использует четыре фиксированные выборки вместо тригонометрии на каждом пикселе; качество и FPS необходимо проверить на Windows. Добавлен тест диапазонов параметров.
+
+
+### Memory pass (no-build checkpoint)
+
+- CoverService: 24 MiB encoded cache + 12 MiB originals, byte/count limits and LRU; oversized originals returned but not retained. Hidden window trims retained copies to 12+4 MiB. Disk cache unaffected.
+- Flutter desktop ImageCache: 48 MiB/350 entries, hidden 24 MiB/180 entries in standard desktop shell. Live images and native/GPU allocations are outside this budget.
+- Living Fields uses original small decoded art solely for metadata, avoiding the two blurred textures. Background cache is per-widget LRU (12 entries, 3 while hidden). Animated outgoing cover widgets clone image handles and release them at disposal; intermediate Pictures explicitly disposed.
+- Glass shader owned by surface state, not successive CustomPainter instances.
+- Beat analysis reads 256 frames per block in worker, cap at 3 hours, 8 MiB cached-map target (one current map may exceed it). Lyrics and karaoke retained entry counts 160/80. VPS explicit image/cover requests share byte-limited 24 MiB LRU keyed by asset ID; embedded art remains track-specific. Manifest parsing unchanged.
+- PerfLog emits process RSS/peak and Flutter image-cache statistics; not GPU memory or FFmpeg child RSS. No build/test execution requested. Runtime regression and memory profiling remain necessary.

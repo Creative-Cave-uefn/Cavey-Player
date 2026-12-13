@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'dart:typed_data' show Uint8List;
 import 'package:google_fonts/google_fonts.dart';
 import 'core/tags.dart';
+import 'core/perf.dart';
 import 'core/lyrics.dart';
 import 'core/vps/vps_assets.dart';
 import 'core/vps/vps_statistics.dart';
@@ -33,6 +34,7 @@ import 'core/vps/windows_vault.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PerfLog.configureImageCache();
   if(!Platform.isWindows){
     runApp(const MaterialApp(home:Scaffold(body:Center(child:Text('VPS desktop preview requires Windows.')))));
     return;

@@ -3,6 +3,8 @@
 // Сравните цифры с живым фоном и с режимом «Неподвижный» в настройках.
 
 import 'dart:async';
+import 'dart:io';
+import 'package:flutter/painting.dart';
 import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/scheduler.dart';
@@ -11,6 +13,22 @@ import 'log.dart';
 
 class PerfLog {
   static bool _started = false;
+  static String Function()? memoryDetails;
+
+  static void configureImageCache({bool lowMemory = false}) {
+    final cache = PaintingBinding.instance.imageCache;
+    cache.maximumSizeBytes = (lowMemory ? 24 : 48) * 1024 * 1024;
+    cache.maximumSize = lowMemory ? 180 : 350;
+  }
+
+  static void reportMemory() {
+    final cache = PaintingBinding.instance.imageCache;
+    String mib(int n) => (n / 1048576).toStringAsFixed(1);
+    AppLog.info('Память: RSS ${mib(ProcessInfo.currentRss)} МиБ, пик ${mib(ProcessInfo.maxRss)} МиБ; '
+        'ImageCache ${mib(cache.currentSizeBytes)} МиБ / ${cache.currentSize} записей, '
+        'live=${cache.liveImageCount}, pending=${cache.pendingImageCount}'
+        '${memoryDetails == null ? "" : "; ${memoryDetails!()}"}');
+  }
   static int _frames = 0;
   static int _buildUs = 0, _rasterUs = 0, _maxUs = 0, _slow = 0;
 
@@ -33,6 +51,7 @@ class PerfLog {
   }
 
   static void _report() {
+    reportMemory();
     if (_frames == 0) {
       AppLog.info('Нагрузка: за минуту кадров не рисовалось (окно скрыто или фон неподвижен)');
       return;

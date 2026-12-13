@@ -265,12 +265,19 @@ class _GlassSurface extends StatefulWidget {
 }
 
 class _GlassSurfaceState extends State<_GlassSurface> {
+  ui.FragmentShader? _shader;
+  @override
+  void dispose() {
+    _shader?.dispose();
+    super.dispose();
+  }
   @override
   Widget build(BuildContext context) {
     final engine = FieldsEngine.instance;
     return RepaintBoundary(
       child: CustomPaint(
         painter: _GlassPainter(
+          shaderOf: (program) => _shader ??= program.fragmentShader(),
           material: widget.material,
           radius: widget.radius,
           useBackground: widget.useBackground,
@@ -293,8 +300,10 @@ class _GlassPainter extends CustomPainter {
   final bool useBackground;
   final double dpr;
   final Offset Function() origin;
+  final ui.FragmentShader Function(ui.FragmentProgram) shaderOf;
 
   _GlassPainter({
+    required this.shaderOf,
     required this.material,
     required this.radius,
     required this.useBackground,
@@ -302,8 +311,6 @@ class _GlassPainter extends CustomPainter {
     required this.origin,
     required Listenable repaint,
   }) : super(repaint: repaint);
-
-  ui.FragmentShader? _shader;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -320,7 +327,7 @@ class _GlassPainter extends CustomPainter {
     paintGlass(
       canvas,
       size,
-      shader: _shader ??= program.fragmentShader(),
+      shader: shaderOf(program),
       blank: blank,
       material: lab.enabled && lab.smoothGlass ? material.smooth : material,
       frame: frame,

@@ -28,6 +28,8 @@ class BeatMap {
       : mid = mid ?? Float32List(0),
         high = high ?? Float32List(0);
 
+  int get memoryBytes => onset.lengthInBytes + level.lengthInBytes + mid.lengthInBytes + high.lengthInBytes;
+
   /// Три полосы из ffmpeg: f32le, по три канала (квадраты сигнала низов, середины и верхов), [rate] Гц.
   /// Квадраты усредняем по 20 мс — получается энергия, из неё громкость в дБ
   static BeatMap? fromBands(Uint8List raw, {int rate = 2000}) {
@@ -51,6 +53,45 @@ class BeatMap {
     }
     final low = fromEnergyDb(db[0]);
     return BeatMap(low.onset, low.level, mid: levelsOf(db[1]), high: levelsOf(db[2]));
+  }
+
+  /// Same 20 ms integration as fromBands, but reads bounded blocks inside the worker.
+  static BeatMap? fromBandFile(String path, {int rate = 2000}) {
+    final frame = rate * frameMs ~/ 1000;
+    if (frame <= 0) return null;
+    final file = File(path).openSync();
+    try {
+      final frames = file.lengthSync() ~/ (frame * 12);
+      if (frames < 50 || frames > 50 * 60 * 180) return null;
+      final db = List.generate(3, (_) => Float32List(frames));
+      const blockFrames = 256;
+      final buf = Uint8List(blockFrames * frame * 12);
+      final data = ByteData.sublistView(buf);
+      for (var start = 0; start < frames; start += blockFrames) {
+        final count = math.min(blockFrames, frames - start);
+        final bytes = count * frame * 12;
+        var read = 0;
+        while (read < bytes) {
+          final got = file.readIntoSync(buf, read, bytes);
+          if (got == 0) return null;
+          read += got;
+        }
+        for (var f = 0; f < count; f++) {
+          for (var ch = 0; ch < 3; ch++) {
+            var sum = 0.0;
+            for (var k = f * frame; k < (f + 1) * frame; k++) {
+              sum += data.getFloat32((k * 3 + ch) * 4, Endian.little).abs();
+            }
+            final rms = math.sqrt(sum / frame);
+            db[ch][start + f] = rms <= 1e-6 ? -60.0 : math.max(-60.0, 20 * math.log(rms) / math.ln10);
+          }
+        }
+      }
+      final low = fromEnergyDb(db[0]);
+      return BeatMap(low.onset, low.level, mid: levelsOf(db[1]), high: levelsOf(db[2]));
+    } finally {
+      file.closeSync();
+    }
   }
 
   /// Громкость 0..1: от «на 30 дБ тише самого громкого» до самого громкого места
@@ -99,7 +140,7 @@ class BeatMap {
       flux[i] = math.max(0, db[i] - avg).toDouble();
     }
     // Нормируем по 97-му перцентилю: самые сильные удары — около 1
-    final sorted = List<double>.of(flux)..sort();
+    final sorted = Float32List.fromList(flux)..sort();
     final ref = math.max(1.0, sorted[(sorted.length * 0.97).floor().clamp(0, sorted.length - 1).toInt()]);
     final onset = Float32List(n);
     for (var i = 0; i < n; i++) {
@@ -136,6 +177,13 @@ class BeatMap {
 class BeatTracker {
   final PlayerController player;
   final Map<String, BeatMap> _maps = {};
+  static const _budget = 8 * 1024 * 1024;
+  int get memoryBytes => _maps.values.fold<int>(0, (n, m) => n + m.memoryBytes);
+  BeatMap? _touch(String id) {
+    final m = _maps.remove(id);
+    if (m != null) _maps[id] = m;
+    return m;
+  }
   final Set<String> _busy = {};
   final Set<String> _failed = {};
   BeatTracker(this.player);
@@ -147,7 +195,7 @@ class BeatTracker {
   (double, double) now() {
     final t = player.current;
     if (t == null || !player.playing) return (0, 0);
-    final m = _maps[t.id];
+    final m = _touch(t.id);
     if (m == null) {
       _prepare(t.id);
       return (0, 0);
@@ -160,7 +208,7 @@ class BeatTracker {
   (double, double, double, double) bands() {
     final t = player.current;
     if (t == null || !player.playing) return (0, 0, 0, 0);
-    final m = _maps[t.id];
+    final m = _touch(t.id);
     if (m == null) {
       _prepare(t.id);
       return (0, 0, 0, 0);
@@ -219,15 +267,24 @@ class BeatTracker {
         _failed.add(id);
         return;
       }
-      final bytes = await raw.readAsBytes();
-      await raw.delete();
-      final m = await Isolate.run(() => BeatMap.fromBands(bytes));
+      BeatMap? m;
+      try {
+        final path = raw.path;
+        if (player.current?.id == id) {
+          m = await Isolate.run(() => BeatMap.fromBandFile(path));
+        }
+      } finally {
+        try { await raw.delete(); } catch (_) {}
+      }
+      if (player.current?.id != id) return;
       if (m == null) {
         _failed.add(id);
         return;
       }
       _maps[id] = m;
-      if (_maps.length > 40) _maps.remove(_maps.keys.first);
+      while ((_maps.length > 40 || memoryBytes > _budget) && _maps.length > 1) {
+        _maps.remove(_maps.keys.first);
+      }
     } catch (e) {
       _failed.add(id);
       AppLog.warn('Ритм трека', e);

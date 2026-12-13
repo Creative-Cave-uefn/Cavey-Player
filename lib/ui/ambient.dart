@@ -370,7 +370,23 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _auraMix.forward(from: 0);
   }
 
-  static final Map<String, ui.Image> _cache = {};
+  final Map<String, ui.Image> _cache = {};
+  bool? _sourceFieldsOnly;
+
+  void _releaseImage(ui.Image image) {
+    final blob = _blob[image];
+    _blob[image] = null;
+    blob?.dispose();
+    image.dispose();
+  }
+
+  void _trimBackgroundCache([int limit = 12]) {
+    while (_cache.length > limit) {
+      final keys = _cache.keys.where((k) => !identical(_cache[k], _image));
+      if (keys.isEmpty) break;
+      _releaseImage(_cache.remove(keys.first)!);
+    }
+  }
 
   /// Мягкое «пятно» той же картинки с прозрачными краями — для плавающих слоёв
   static final Expando<ui.Image> _blob = Expando();
@@ -417,6 +433,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 66000);
     }
     _updateTicker();
+    if (_sourceFieldsOnly != null && _sourceFieldsOnly != _isFields) {
+      unawaited(_sync());
+    }
     if (_isFields) {
       _auraMix.stop();
     } else {
@@ -444,6 +463,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _updateTicker();
     if (_hidden || windowAway.value || AmbientScope.suspended.value) {
       _still?.cancel();
+      _trimBackgroundCache(3);
     } else {
       _kickStill();
     }
@@ -532,8 +552,6 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     });
   }
 
-  static final List<String> _order = [];
-
   String? _key;
   ui.Image? _image;
   Color? _color;
@@ -598,6 +616,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       final gap = showingFallback ? const Duration(milliseconds: 1500) : const Duration(seconds: 8);
       if (last != null && DateTime.now().difference(last) < gap) return;
       _retried[k] = DateTime.now();
+      while (_retried.length > 128) { _retried.remove(_retried.keys.first); }
       _key = null;
       _sync();
     }
@@ -647,6 +666,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _ticker?.dispose();
     _auraMix.dispose();
     _clock.dispose();
+    for (final image in _cache.values) { _releaseImage(image); }
+    _cache.clear();
+    _image = null;
     super.dispose();
   }
 
@@ -667,13 +689,17 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   Future<void> _syncSource() async {
     final src = AmbientScope.override.value ?? _trackSource();
-    if (src?.key == _key) return;
+    final fieldsOnly = _isFields;
+    if (src?.key == _key && fieldsOnly == _sourceFieldsOnly) return;
+    _sourceFieldsOnly = fieldsOnly;
     _key = src?.key;
     final seq = ++_seq;
     final primary = src;
     var s = src;
     while (s != null) {
-      final hit = _cache[s.key];
+      final cacheKey = '${fieldsOnly ? "fields" : "cover"}:${s.key}';
+      final hit = _cache.remove(cacheKey);
+      if (hit != null) _cache[cacheKey] = hit;
       if (hit != null) {
         setState(() {
           _image = hit;
@@ -688,24 +714,24 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
         final u = s.url;
         if (b != null) {
           final bytes = await b();
-          if (bytes != null) img = await _blurred(await _decode(bytes));
+          if (bytes != null) img = await _blurred(await _decode(bytes), fieldsOnly: fieldsOnly);
         } else if (u != null) {
           final link = await u();
-          if (link != null && link.isNotEmpty) img = await _blurred(await _fromUrl(link));
+          if (link != null && link.isNotEmpty) img = await _blurred(await _fromUrl(link), fieldsOnly: fieldsOnly);
         }
       } catch (_) {}
-      // Готовую картинку запоминаем, даже если трек уже сменился: вернёмся к нему — фон появится сразу
-      if (img != null && !_cache.containsKey(s.key)) {
-        _cache[s.key] = img;
-        _order.add(s.key);
-        if (_order.length > 24) _cache.remove(_order.removeAt(0));
+      // Stale asynchronous results have no owner. Do not retain them.
+      if (!mounted || seq != _seq) {
+        if (img != null) _releaseImage(img);
+        return;
       }
-      if (!mounted || seq != _seq) return;
       if (img != null) {
+        _cache[cacheKey] = img;
         setState(() {
           _image = img;
           _color = null;
         });
+        _trimBackgroundCache(windowAway.value ? 3 : 12);
         _markFallback(primary, !identical(s, primary));
         return;
       }
@@ -781,8 +807,15 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     return done.future.timeout(const Duration(seconds: 15), onTimeout: () => null);
   }
 
-  static Future<ui.Image?> _blurred(ui.Image? src) async {
+  static Future<ui.Image?> _blurred(ui.Image? src, {required bool fieldsOnly}) async {
     if (src == null) return null;
+    if (fieldsOnly) {
+      // Living Fields only consumes ArtworkInfo, not two 288px textures.
+      final art = await ArtworkInfo.of(src);
+      if (art != null) _artOf[src] = art;
+      return src;
+    }
+    ui.Image? ownedBase;
     try {
       const size = 288.0; // крупнее — меньше ступенек при растягивании на всё окно
       final rec = ui.PictureRecorder();
@@ -793,7 +826,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       // Чуть шире холста, чтобы края размытия не темнели
       canvas.drawImageRect(src, Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
           const Rect.fromLTWH(-44, -44, size + 88, size + 88), paint);
-      final base = await rec.endRecording().toImage(size.toInt(), size.toInt());
+      final picture = rec.endRecording();
+      final ui.Image base;
+      try { base = await picture.toImage(size.toInt(), size.toInt()); }
+      finally { picture.dispose(); }
+      ownedBase = base;
       _meshOf[base] = await meshColorsOf(src);
       final art = await ArtworkInfo.of(src);
       if (art != null) _artOf[base] = art;
@@ -808,9 +845,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
           ..blendMode = BlendMode.dstIn
           ..shader = RadialGradient(colors: smoothFadeColors(Colors.white), stops: smoothFadeStops()).createShader(r),
       );
-      _blob[base] = await rec2.endRecording().toImage(size.toInt(), size.toInt());
+      final picture2 = rec2.endRecording();
+      try { _blob[base] = await picture2.toImage(size.toInt(), size.toInt()); }
+      finally { picture2.dispose(); }
       return base;
     } catch (_) {
+      ownedBase?.dispose();
       return null;
     } finally {
       src.dispose();
@@ -885,10 +925,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                       colorFilter: filter,
                       child: _color != null ? _ColorGlow(color: _color!) : const _BrandGlow(),
                     )
-                  : CustomPaint(
+                  : _LivingImage(
                       key: ValueKey(img),
-                      painter: _LivingPainter(img, _blob[img] ?? img, _clock, filter),
-                      child: const SizedBox.expand(),
+                      base: img, blob: _blob[img] ?? img, clock: _clock, filter: filter,
                     ),
             );
           },
@@ -1065,6 +1104,39 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
 
 /// «Живой» фон, как в Apple Music: размытая обложка в несколько слоёв — большой слой медленно вращается,
 /// два пятна плывут по восьмёркам навстречу друг другу. Узор не повторяется ровно: у слоёв разные периоды
+// AnimatedSwitcher retains outgoing widgets. Each owns independent image
+// handles, so evicting a cache entry cannot invalidate a fading frame.
+class _LivingImage extends StatefulWidget {
+  final ui.Image base, blob;
+  final ValueListenable<double> clock;
+  final ColorFilter filter;
+  const _LivingImage({super.key, required this.base, required this.blob, required this.clock, required this.filter});
+  @override
+  State<_LivingImage> createState() => _LivingImageState();
+}
+class _LivingImageState extends State<_LivingImage> {
+  late final ui.Image base = widget.base.clone();
+  late final ui.Image blob = widget.blob.clone();
+  @override
+  void initState() {
+    super.initState();
+    // Clone before a later source update can evict the cache entry.
+    base;
+    blob;
+  }
+  @override
+  void dispose() {
+    base.dispose();
+    blob.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _LivingPainter(base, blob, widget.clock, widget.filter),
+    child: const SizedBox.expand(),
+  );
+}
+
 class _LivingPainter extends CustomPainter {
   final ui.Image base;
   final ui.Image blob;

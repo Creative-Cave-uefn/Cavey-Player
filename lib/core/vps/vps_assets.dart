@@ -16,7 +16,29 @@ class VpsAssets {
   final WindowsCipherCache disk;
   VpsAssets(this.library,this.disk);
   Future<Map<String,Map<String,dynamic>>>? _manifest;
-  final _covers=<String,Future<Uint8List?>>{};
+  final _pending=<String,Future<Uint8List?>>{};
+  final _imageCache=<String,Uint8List>{};
+  int _imageBytes=0;
+  int _generation=0;
+  static const _imageBudget=24*1024*1024;
+  Future<Uint8List?> _cachedImage(String key,Future<Uint8List?> Function() load) {
+    final old=_imageCache.remove(key);
+    if(old!=null){_imageCache[key]=old;return Future.value(old);}
+    final pending=_pending[key];if(pending!=null)return pending;
+    final generation=_generation;
+    late final Future<Uint8List?> f;
+    f=Future<Uint8List?>.sync(load).then((b){
+      if(generation==_generation&&b!=null&&b.length<=_imageBudget){
+        _imageBytes-=_imageCache.remove(key)?.length??0;
+        _imageCache[key]=b;_imageBytes+=b.length;
+        while(_imageBytes>_imageBudget||_imageCache.length>48){
+          _imageBytes-=_imageCache.remove(_imageCache.keys.first)!.length;
+        }
+      }
+      return b;
+    }).whenComplete((){if(identical(_pending[key],f))_pending.remove(key);});
+    _pending[key]=f;return f;
+  }
   final _lyrics=<String,Future<Lyrics?>>{};
   Future<V2Reader> reader(String id)async=>await disk.open(id)??await library.reader(id);
   Future<Uint8List> range(String id,int start,int end)async{
@@ -40,42 +62,24 @@ class VpsAssets {
     _manifest=next;
     try{return await next;}catch(_){if(identical(_manifest,next))_manifest=null;rethrow;}
   }
-  final _images=<String,Future<Uint8List?>>{};
   Future<Uint8List?> image(String? id){
     if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')return Future.value(null);
-    final cached=_images.remove(id);
-    if(cached!=null){_images[id]=cached;return cached;}
-    final f=()async{
+    return _cachedImage('asset:$id',()async{
       final bytes=await (await reader(id)).all(maxBytes:8*1024*1024);
       return CoverService.looksLikeImage(bytes)?bytes:null;
-    }();
-    _images[id]=f;
-    while(_images.length>12){_images.remove(_images.keys.first);}
-    unawaitedFailure(f,(){if(identical(_images[id],f))_images.remove(id);});
-    return f;
+    });
   }
-  Future<Uint8List?> cover(Track track,{String? albumCover}){
-    final key='${track.id}|${track.customCover}|${track.cover}|${track.modified}|$albumCover';
-    final found=_covers.remove(key);
-    if(found!=null){_covers[key]=found;return found;}
-    final f=()async{
-      for(final id in [track.customCover,albumCover,track.cover]){
-        if(id==null||id.isEmpty||library.pinFor(id)?.kind!='image')continue;
-        final b=await (await reader(id)).all(maxBytes:8*1024*1024);
-        if(CoverService.looksLikeImage(b))return b;
-      }
-      final pic=track.pic;
-      if(pic!=null&&pic.length>0&&pic.length<=8*1024*1024){
-        final b=await range(track.id,pic.offset,pic.offset+pic.length);
-        if(CoverService.looksLikeImage(b))return b;
-      }
-      return null;
-    }();
-    _covers[key]=f;
-    while(_covers.length>12){_covers.remove(_covers.keys.first);}
-    // Failed network loads can be retried on a later visit.
-    unawaitedFailure(f,()=>_covers.remove(key));
-    return f;
+  Future<Uint8List?> cover(Track track,{String? albumCover})async{
+    for(final id in [track.customCover,albumCover,track.cover]){
+      final b=await image(id);
+      if(b!=null)return b;
+    }
+    final pic=track.pic;
+    if(pic==null||pic.length<=0||pic.length>8*1024*1024)return null;
+    return _cachedImage('embedded:${track.id}|${track.modified}|${pic.offset}|${pic.length}',()async{
+      final b=await range(track.id,pic.offset,pic.offset+pic.length);
+      return CoverService.looksLikeImage(b)?b:null;
+    });
   }
   Future<Lyrics?> lyrics(Track t){
     final key='${t.id}|${t.modified}';
@@ -107,7 +111,7 @@ class VpsAssets {
     _lyrics[key]=f;while(_lyrics.length>16){_lyrics.remove(_lyrics.keys.first);}
     unawaitedFailure(f,()=>_lyrics.remove(key));return f;
   }
-  void clear(){_images.clear();_covers.clear();_lyrics.clear();_manifest=null;}
+  void clear(){_generation++;_pending.clear();_imageCache.clear();_imageBytes=0;_lyrics.clear();_manifest=null;}
 }
 void unawaitedFailure<T>(Future<T> f,void Function() onFailure){
   f.then<void>((_){},onError:(Object _,StackTrace __){onFailure();});
