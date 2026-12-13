@@ -19,6 +19,31 @@ void main() {
     }
   }, skip: _skip);
 
+  test('blue and pink across diverse geometry seeds', () async {
+    await loadPrograms();
+    final engine=engineFor('синий+розовый',FieldKind.contact);
+    final preview=engine.createPreviewEngine();
+    final tiles=<ui.Image>[];
+    ui.Image? sheet;
+    try {
+      for(final family in FieldKind.values) {
+        for(var seed=0;seed<4;seed++) {
+          tiles.add(preview.renderSeedPreview(FieldsEngine.program!,family,seed,480,270));
+        }
+      }
+      sheet=await grid(tiles,4,480,270);
+      await save(sheet,'build/fields/blue_pink_seeds.png');
+    } finally {
+      sheet?.dispose();
+      for(final image in tiles) {image.dispose();}
+      preview.releaseVisualResources();
+      preview.frame.dispose();
+      preview.appearance.dispose();
+      preview.musicReaction.dispose();
+      preview.glassOptics.dispose();
+    }
+  }, skip: _skip);
+
   test('transitions', () async {
     await loadPrograms();
     final lab = FieldsLab.instance;

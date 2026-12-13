@@ -86,6 +86,13 @@ vec3 oklabToLinear(vec3 c) {
     -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s), vec3(0.0));
 }
 
+// One exposure shoulder for all three channels. Unlike per-channel
+// compression, this preserves linear RGB ratios at high light intensity.
+vec3 colorShoulder(vec3 c) {
+  float peak = max(c.r, max(c.g, c.b));
+  return c * ((1.0 - exp(-peak)) / max(peak, 0.00001));
+}
+
 float aspect;
 
 // Shared density, broad light and analytic local gradient.
@@ -214,23 +221,37 @@ void main() {
   // области чередуют цвета палитры — цвет появляется, уходит и возвращается внутри одной формы
   // Preserve actual cover hues in spatial regions. Only a narrow
   // continuous transition mixes them, avoiding a screen-wide third hue.
-  float colorCoord = mix(mixv, chromaticField, 0.25 + 0.30 * imask);
-  float own = smoothstep(0.40, 0.60, colorCoord);
+  // A continuous curve may have only one strong density source. Its
+  // internal color field can still reveal the second observed cover hue.
+  float colorFieldWeight = mix(0.22 + 0.27*imask, 0.62 + 0.24*imask, curveAmount);
+  float colorCoord = mix(mixv, chromaticField, colorFieldWeight);
+  float own = smoothstep(0.43, 0.57, colorCoord);
   vec3 hue = mix(uPrimary, uSecondary, own);
-  float third = uMaterial.w * smoothstep(0.62,0.79,n3) * smoothstep(0.17,0.42,D);
+  float third = uMaterial.w * smoothstep(0.76,0.90,n3) * smoothstep(0.17,0.42,D);
   hue = mix(hue,uAccent,third);
-  vec3 deep = vec3(uShadow.x, hue.yz * 0.48);
   float localTone = mix(xs, xs*xs*(3.0-2.0*xs), uMaterial.y);
-  vec3 lab = mix(deep, hue, smoothstep(0.0, 0.75, localTone));
-  vec3 localHighlight = vec3(uHighlight.x, hue.yz * 0.24);
-  lab = mix(lab, localHighlight, illumination * 0.32);
-  vec3 bodyLin = oklabToLinear(lab);
-  vec3 hueLin = oklabToLinear(vec3(min(hue.x, 0.62), hue.yz));
+  // Light intensity is independent of material chromaticity.
+  vec3 hueLin = oklabToLinear(hue);
+  float huePeak = max(hueLin.r, max(hueLin.g,hueLin.b));
+  float vivid = smoothstep(0.025,0.12,max(length(uPrimary.yz),length(uSecondary.yz)));
+  float shadowScale = clamp(uShadow.x / max(hue.x,0.05),0.0,1.0);
+  shadowScale = shadowScale*shadowScale*shadowScale;
+  float tone = smoothstep(0.0,0.75,localTone);
+  vec3 colorBody = hueLin * mix(shadowScale, 1.0, tone) * (0.65+0.65*illumination);
+  // Keep the gentle neutral highlight behaviour for monochrome artwork.
+  vec3 neutralHighlight = vec3(uHighlight.x, hue.yz*0.24);
+  vec3 neutralBody = mix(vec3(uShadow.x,hue.yz*0.48),hue,tone);
+  neutralBody = mix(neutralBody,neutralHighlight,illumination*0.32);
+  vec3 bodyLin = mix(oklabToLinear(neutralBody),colorBody,vivid);
+  vec3 colorHi = hueLin * (0.68 / max(huePeak,0.001));
+  vec3 hi = mix(oklabToLinear(neutralHighlight),colorHi,vivid);
 
   vec3 col = oklabToLinear(uBase);
   // Атмосфера: свет вокруг масс, быстро растворяется в негативном пространстве
   float atmos = pow(clamp(Dw, 0.0, 2.0), 2.2) * uOptic.x * (0.35 + 0.8 * n2) * smoothstep(uTone.y + 0.1, uTone.y + 0.7, Dw);
-  vec3 ambLin = oklabToLinear(vec3(uAmbient.x, hue.yz * 0.65));
+  float ambientScale = clamp(uAmbient.x / max(hue.x,0.05),0.0,1.0);
+  vec3 ambLin = mix(oklabToLinear(vec3(uAmbient.x,hue.yz*0.65)),
+      hueLin*ambientScale*ambientScale*ambientScale,vivid);
   col += ambLin * atmos * 0.22;
   // Свет за кромкой: тело светит наружу и гаснет к черноте (рассеивание, а не обводка)
   // Хвост света берёт цвет окружения палитры: у тёплых оттенков он уведён к красному, поэтому
@@ -246,15 +267,19 @@ void main() {
   cov = mix(cov,energy,curveAmount*0.80);
   col += bodyLin * cov * (0.45 + 0.75 * illumination + 0.35 * xs);
   // Локальные световые максимумы: зона контакта и самые плотные ядра
-  vec3 hi = oklabToLinear(localHighlight);
-  col += hi * pow(clamp(con, 0.0, 1.2), 2.2) * uTone.w * 0.32 * cG * (0.6 + 0.8 * n1);
-  col += hi * pow(illumination, 3.0) * 0.24 * cG * (1.0 + 0.5 * uAudio.z);
+  float contactEnergy = pow(clamp(con,0.0,1.2),2.2)*uTone.w*0.32*(0.6+0.8*n1);
+  contactEnergy = mix(contactEnergy,min(contactEnergy,0.34),vivid);
+  col += hi * contactEnergy * cG;
+  col += hi * pow(illumination,3.0) * mix(0.24,0.13,vivid) * cG * (1.0+0.5*uAudio.z);
   // Спектральный акцент — только там, где каналы разошлись
   float fringe = abs(cR - cB);
   float ridge = mix(exp(-abs(D-thr)/max(soft*0.48,0.006)), pow(clamp(D/1.2,0.0,1.0),3.0),curveAmount);
   float edgeLight = smoothstep(0.08,0.78,directional) * illumination;
   col += hi * ridge * focus * edgeLight * 0.20;
-  col += oklabToLinear(uAccent) * fringe * edgeLight * 0.22;
+  vec3 fringeColor = mix(hi,oklabToLinear(uAccent),mix(1.0,0.16+0.55*uMaterial.w,vivid));
+  col += fringeColor * fringe * edgeLight * 0.22;
+  // Neutral specular glints are exceptional, local details, not a light wash.
+  col += vec3(0.55) * vivid * pow(clamp(focus*edgeLight,0.0,1.0),5.0) * ridge * 0.035;
 
   // Экспозиция: общий уровень звука добавляет света, профиль экрана убавляет
   float expo = uTone.x * (1.0 + 0.12 * uAudio.w) * (1.0 - 0.45 * uTone.z);
@@ -271,8 +296,8 @@ void main() {
     return;
   }
   col = max(col * max(expo,0.0),vec3(0.0));
-  // Мягкое тональное сжатие: светлое уходит в белёсый свет, без жёсткого пересвета
-  col = vec3(1.0) - exp(-col);
+  // Compress intensity without independently driving every channel to white.
+  col = colorShoulder(col);
   // Виньетка — глубина и фокус
   vec2 vp = p / vec2(aspect, 1.0);
   col *= 1.0 - 0.38 * smoothstep(0.32, 0.78, length(vp * vec2(1.0, 1.15)));

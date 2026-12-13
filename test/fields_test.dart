@@ -43,6 +43,21 @@ void main() {
       }
     });
 
+    test('deep vivid blue and pink retain observed hue and chroma', () {
+      final info = ArtworkInfo.samples['Синий и розовый на чёрном']!;
+      final palette = FieldPalette.fromArtwork(info);
+      expect(info.accents.length, greaterThanOrEqualTo(2));
+      for (final swatch in info.accents.take(2)) {
+        final anchors = [palette.primary,palette.secondary];
+        anchors.sort((a,b) => hueDelta(a.hue,swatch.hue).abs()
+          .compareTo(hueDelta(b.hue,swatch.hue).abs()));
+        final anchor=anchors.first;
+        expect(hueDelta(anchor.hue,swatch.hue).abs(),lessThan(12));
+        expect(anchor.chroma,greaterThanOrEqualTo(swatch.chroma*.85));
+      }
+      expect(palette.highlight.l,lessThan(.85));
+    });
+
     test('monochrome covers do not invent complementary chromatic accents', () {
       final p = FieldPalette.fromArtwork(ArtworkInfo.samples['Зелёная моно']);
       expect(hueDelta(p.primary.hue, p.secondary.hue).abs(), lessThan(12));

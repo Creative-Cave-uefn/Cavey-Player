@@ -12,6 +12,7 @@ final covers = <String, ArtworkInfo?>{
   'нет обложки': null,
   'оранжевый+бирюза': ArtworkInfo.samples['Оранжевый и бирюза'],
   'розово-фиолетовый': ArtworkInfo.samples['Розово-фиолетовая'],
+  'синий+розовый': ArtworkInfo.samples['Синий и розовый на чёрном'],
   'чёрно-белая': ArtworkInfo.samples['Чёрно-белая'],
   'зелёная моно': ArtworkInfo.samples['Зелёная моно'],
   'красно-жёлтая': ArtworkInfo.samples['Красно-жёлтая'],

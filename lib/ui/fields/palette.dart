@@ -107,6 +107,11 @@ class ArtworkInfo {
     'Без обложки': null,
     'Оранжевый и бирюза': synthetic([(Lab.lch(0.7, 0.17, 55), 0.5), (Lab.lch(0.6, 0.12, 200), 0.35), (Lab.lch(0.2, 0.02, 250), 0.15)]),
     'Розово-фиолетовая': synthetic([(Lab.lch(0.55, 0.18, 330), 0.45), (Lab.lch(0.45, 0.16, 290), 0.4), (Lab.lch(0.85, 0.05, 330), 0.15)]),
+    'Синий и розовый на чёрном': synthetic([
+      (Lab.fromLinear(srgbToLinear(.08), srgbToLinear(.20), srgbToLinear(.93)), .19),
+      (Lab.fromLinear(srgbToLinear(.94), srgbToLinear(.10), srgbToLinear(.54)), .23),
+      (const Lab(.09, 0, 0), .58),
+    ], noise: .005),
     'Чёрно-белая': synthetic([(Lab.lch(0.1, 0.0, 0), 0.5), (Lab.lch(0.9, 0.005, 90), 0.3), (Lab.lch(0.5, 0.0, 0), 0.2)]),
     'Почти чёрная': synthetic([(Lab.lch(0.06, 0.01, 260), 0.85), (Lab.lch(0.2, 0.03, 250), 0.15)], noise: 0.005),
     'Почти белая': synthetic([(Lab.lch(0.96, 0.008, 90), 0.85), (Lab.lch(0.8, 0.02, 60), 0.15)], noise: 0.005),
@@ -342,15 +347,38 @@ class FieldPalette {
     final warm = h > 35 && h < 110;
     final shadowHue = warm ? h - 35 : h;
     final c = primary.chroma;
-    final p = primary.withLch(l: primary.l.clamp(0.52, 0.72), c: math.min(0.2, math.max(c * sat, c)));
-    final s2 = second.withLch(l: second.l.clamp(0.5, 0.78), c: math.min(0.2, second.chroma * sat));
+    // Saturated blue/red covers often sit at a much lower lightness than
+    // pastel colors. Raising all anchors to the same L sacrifices chroma
+    // during gamut mapping. Prefer observed cover L for chromatic anchors.
+    Lab material(Lab source, {required bool secondary}) {
+      if (neutral) {
+        return source.withLch(
+          l: source.l.clamp(secondary ? .50 : .52, secondary ? .78 : .72),
+          c: secondary ? source.chroma * sat : source.chroma,
+        ).inGamut();
+      }
+      final chroma = source.chroma;
+      final vivid = ((chroma - .045) / .12).clamp(0.0, 1.0);
+      final minL = (secondary ? .50 : .52) - .16 * vivid;
+      final maxL = (secondary ? .78 : .72) - .025 * vivid;
+      final targetL = source.l.clamp(minL, maxL);
+      final targetC = math.min(.28, chroma * math.max(1.0, math.min(1.15, sat)));
+      final mapped = Lab.lch(targetL, targetC, source.hue).inGamut();
+      if (mapped.chroma < chroma * .88 && chroma > .08) {
+        final observed = Lab.lch(source.l.clamp(.27, .85), targetC, source.hue).inGamut();
+        if (observed.chroma > mapped.chroma) return observed;
+      }
+      return mapped;
+    }
+    final p = material(primary, secondary: false);
+    final s2 = material(second, secondary: true);
     return FieldPalette(
       Lab.lch(0.035, math.min(0.012, c * 0.15), shadowHue).inGamut(),
       Lab.lch(0.17, math.min(0.075, c * 0.6), shadowHue).inGamut(),
       Lab.lch(0.36, math.min(0.13, c * 0.85), warm ? h - 40 : h).inGamut(),
       p.inGamut(),
       s2.inGamut(),
-      Lab.lch(0.93, math.min(0.05, c * 0.35), h).inGamut(),
+      Lab.lch(neutral ? .93 : .79, neutral ? math.min(.05, c * .35) : math.min(.17, c * .8), h).inGamut(),
       // У нейтральной палитры акцент тоже почти бесцветный — чёрно-белая обложка не становится радугой
       accent.withLch(l: accent.l.clamp(0.62, 0.84), c: neutral ? math.min(0.04, accent.chroma) : math.min(0.19, math.max(0.09, accent.chroma))).inGamut(),
     );
