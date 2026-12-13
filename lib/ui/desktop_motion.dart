@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 
-/// Adapted from the mobile KitPress release and ZoomPageRoute easing.
-/// Desktop pages use a short transform, not an expensive full-screen cover flight.
-const desktopRevealCurve = Cubic(.32,.72,0,1);
+/// Desktop detail headers move a few logical pixels, with zero initial and
+/// terminal velocity. Never animate a whole scroll viewport.
+const desktopRevealCurve = Curves.easeInOutCubic;
+const desktopRevealDuration = Duration(milliseconds: 240);
+const desktopRevealDistance = 8.0;
 const desktopReleaseCurve = Curves.easeOutBack;
 
 /// Keeps exactly the current page and, while looking at a collection, at most
 /// one library page. Identity is stable across both slots. No outgoing snapshots.
 class DesktopPageHost extends StatefulWidget {
   const DesktopPageHost({super.key, required this.activeId, required this.active,
-    required this.animate, this.retainedId, this.retained});
+    this.retainedId, this.retained});
   final Object activeId;
   final Widget active;
-  final bool animate;
   final Object? retainedId;
   final Widget? retained;
   @override
@@ -48,7 +49,7 @@ class DesktopPageHostState extends State<DesktopPageHost> {
     final keys = {widget.activeId, if (widget.retainedId != null) widget.retainedId!};
     _activeContexts.removeWhere((key, _) => !keys.contains(key));
     Widget slot(Object id, Widget child, bool active) => _PageSlot(
-      key: ValueKey(id), active: active, animate: widget.animate,
+      key: ValueKey(id), active: active,
       child: KeyedSubtree(key: _activeContexts.putIfAbsent(id, () => GlobalKey()), child: child),
     );
     return Stack(fit: StackFit.expand, children: [
@@ -59,57 +60,37 @@ class DesktopPageHostState extends State<DesktopPageHost> {
   }
 }
 
-class _PageSlot extends StatefulWidget {
-  const _PageSlot({super.key,required this.active,required this.animate,required this.child});
-  final bool active, animate;
+class _PageSlot extends StatelessWidget {
+  const _PageSlot({super.key, required this.active, required this.child});
+  final bool active;
   final Widget child;
-  @override
-  State<_PageSlot> createState() => _PageSlotState();
-}
-
-class _PageSlotState extends State<_PageSlot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync:this,duration:const Duration(milliseconds:280),value:1);
-  late final Animation<double> _scale = Tween<double>(begin:.985,end:1).animate(CurveTween(curve:desktopRevealCurve).animate(_c));
-  late final Animation<Offset> _slide = Tween<Offset>(begin:const Offset(0,.012),end:Offset.zero).animate(CurveTween(curve:desktopRevealCurve).animate(_c));
-  bool _reduce=false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduce=MediaQuery.maybeDisableAnimationsOf(context)??false;
-    if (_reduce != reduce) {
-      _reduce=reduce;
-      if(reduce) { _c.stop(); _c.value=1; }
-    }
-  }
-
-  @override
-  void didUpdateWidget(_PageSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.active) { _c.stop(); _c.value=1; }
-    else if (!oldWidget.active && widget.animate && !_reduce) { _c.forward(from:0); }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if(mounted && widget.active && widget.animate && !_reduce) _c.forward(from:0);
-    });
-  }
-
-  @override
-  void dispose() { _c.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) => Offstage(
-    offstage:!widget.active,
-    child:TickerMode(enabled:widget.active,
-      child:ExcludeFocus(excluding:!widget.active,
-        child:SlideTransition(position:_slide,
-          child:ScaleTransition(scale:_scale, child:widget.child),
-        ),
-      ),
+    offstage: !active,
+    child: TickerMode(
+      enabled: active,
+      child: ExcludeFocus(excluding: !active, child: child),
     ),
+  );
+}
+
+/// The controller belongs to the detail page, not the lazily built sliver.
+/// Scrolling a header out of view and back must not restart its entrance.
+class DesktopDetailHeader extends StatelessWidget {
+  const DesktopDetailHeader({super.key, required this.progress, required this.child});
+  final Animation<double> progress;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: progress,
+    child: child,
+    builder: (context, child) {
+      final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      final distance = reduce ? 0.0 :
+          desktopRevealDistance * (1 - desktopRevealCurve.transform(progress.value));
+      return Transform.translate(offset: Offset(0, distance), child: child);
+    },
   );
 }

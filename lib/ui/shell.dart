@@ -695,7 +695,6 @@ class _ShellState extends State<Shell> {
       key: _pageHostKey,
       activeId: activeId,
       active: page(nav),
-      animate: isLibraryTab(nav) || const {'album','artist','playlist','tag'}.contains(nav.kind),
       retainedId: retained == null || retained.same(nav) ? null : (retained.kind, retained.id),
       retained: retained == null || retained.same(nav) ? null : page(retained),
     );
