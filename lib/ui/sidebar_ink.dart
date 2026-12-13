@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show GestureTapUpCallback;
 import 'package:flutter/material.dart';
 
 import 'theme.dart';

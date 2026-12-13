@@ -23,6 +23,7 @@ void main() {
           color: Colors.black,
           child: SidebarInkLayer(child: SizedBox(width: width, child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SidebarAction(key: normalKey, statesController: states,
                 onTap: () => taps++, child: const SizedBox(height: 40)),
@@ -36,10 +37,10 @@ void main() {
       final normalInk = find.descendant(of: find.byKey(normalKey), matching: find.byType(InkWell));
       final selectedInk = find.descendant(of: find.byKey(selectedKey), matching: find.byType(InkWell));
       expect(tester.widget<InkWell>(normalInk).hoverColor, C.hover);
-      final normalMaterial = find.ancestor(of: normalInk, matching: find.byType(Material)).first;
-      final selectedMaterial = find.ancestor(of: selectedInk, matching: find.byType(Material)).first;
-      expect(tester.widget<Material>(normalMaterial).color, Colors.transparent);
-      expect(tester.widget<Material>(selectedMaterial).color, background);
+      final normalMaterial = tester.element(normalInk).findAncestorWidgetOfExactType<Material>();
+      final selectedMaterial = tester.element(selectedInk).findAncestorWidgetOfExactType<Material>();
+      expect(normalMaterial?.color, Colors.transparent);
+      expect(selectedMaterial?.color, background);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(400, 200));
       await mouse.moveTo(tester.getCenter(normalInk));
