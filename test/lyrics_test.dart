@@ -204,4 +204,25 @@ void main() {
     } finally { client.close(); await dir.delete(recursive: true); }
   });
 
+  test('Joji credits, compact headings and inline names are removed without shifting timing', () {
+    final source = Lyrics([
+      const LyricLine(Duration.zero, 'Lyrics by: Author'),
+      const LyricLine(Duration(milliseconds: 100), 'Joji:'),
+      const LyricLine(Duration(seconds: 1), 'Joji : Hello', [
+        KWord(0, 4, Duration(seconds: 1), Duration(milliseconds: 1200)),
+        KWord(7, 12, Duration(milliseconds: 1200), Duration(seconds: 2)),
+      ]),
+      const LyricLine(Duration(seconds: 3), 'Listen: I am here'),
+      const LyricLine(Duration(seconds: 4), '[Joji]'),
+      const LyricLine(Duration(seconds: 5), 'Next'),
+    ], synced: true, origin: 'betterlyrics');
+    final cleaned = source.withoutCredits(['Joji']);
+    expect(cleaned.lines.map((l) => l.text), ['Hello', 'Listen: I am here', 'Next']);
+    expect(cleaned.lines.first.speaker, 'Joji');
+    expect(cleaned.lines.first.words!.single.from, 0);
+    expect(cleaned.lines.first.words!.single.to, 5);
+    expect(cleaned.lines.first.words!.single.start, const Duration(milliseconds: 1200));
+    expect(source.lines.length, 6);
+  });
+
 }
