@@ -32,7 +32,7 @@ class KaraokeLayout {
     final text=make(style.copyWith(color:Colors.white));
     final glow=options?.has('glow')==true?make(style.copyWith(
       foreground:Paint()
-        ..color=Colors.white.withValues(alpha:tuning==null?.35:
+        ..color=Colors.white.withValues(alpha:tuning == null ? 0.35 :
           (tuning.get('glow')/100).clamp(0.0,1.0).toDouble())
         ..maskFilter=MaskFilter.blur(BlurStyle.normal,math.max(1.0,fontSize*.13)),
     )):null;
@@ -53,7 +53,7 @@ class KaraokeLayout {
     }
     final settle=plan.isEmpty||tuning==null?Duration.zero:Duration(milliseconds:tuning.release.round());
     return KaraokeLayout._(text,glow,boxes,plan,width,text.height,fontSize,
-      fontSize*(tuning==null?.45:tuning.get('edge')/100),
+      fontSize*(tuning == null ? 0.45 :tuning.get('edge')/100),
       ink??Rect.fromLTWH(0,0,width,text.height),end+settle,right);
   }
 
