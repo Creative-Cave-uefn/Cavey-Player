@@ -29,21 +29,13 @@ class _CinemaPageState extends State<CinemaPage> {
 
   /// Есть ли у текущего трека текст, который можно показать. Колонка текста появляется только
   /// когда текст найден; пока он ищется, остаётся прежнее решение (при входе — «нет»), а «не нашёлся»,
-  /// «инструментал» и «база не отвечает» никогда не рисуют окно поиска справа — об этом говорит подсказка у кнопки
+  /// «инструментал» и «база не отвечает» не показывают плашку — повторный поиск доступен по кнопке текста
   bool _found = false;
-  String? _foundFor;
   String? _asked;
-
-  /// Подсказка «Текст не найден» над кнопкой
-  bool _hint = false;
 
   /// 'found' | 'loading' | 'none' | 'failed'
   String _state(Track t) {
     final lyr = Services.of(context).lyrics;
-    if (_foundFor != t.id) {
-      _foundFor = t.id;
-      _hint = false;
-    }
     if (lyr.known(t)) {
       final l = lyr.cached(t);
       _found = l != null && !l.instrumental && l.lines.isNotEmpty;
@@ -161,31 +153,6 @@ class _CinemaPageState extends State<CinemaPage> {
                 },
               );
             }),
-          // Подсказка, если у трека нет текста
-          if (t != null && none && _hint)
-            Positioned(
-              right: 23,
-              bottom: 80,
-              child: Material(
-                color: C.glassLight,
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(state == 'failed' ? 'База текстов не отвечает' : 'Текст не найден', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
-                    TextButton.icon(
-                      onPressed: () {
-                        setState(() => _hint = false);
-                        _ask(t, refresh: true);
-                      },
-                      icon: const Icon(Icons.search_rounded, size: 18),
-                      label: const Text('Найти текст'),
-                    ),
-                  ]),
-                ),
-              ),
-            ),
           // Выход — там же, где в плеере кнопка входа; левее него — кнопка текста. Обе приглушены, чтобы не бросались в глаза
           Positioned(
             right: 23,
@@ -201,9 +168,9 @@ class _CinemaPageState extends State<CinemaPage> {
             bottom: 24,
             child: IconButton(
               tooltip: none
-                  ? 'Текст не найден'
+                  ? 'Искать текст заново'
                   : (state == 'loading' && !_found ? 'Ищем текст…' : (_lyrics ? 'Скрыть текст' : 'Показать текст')),
-              onPressed: none ? () => setState(() => _hint = !_hint) : () => setState(() => _lyrics = !_lyrics),
+              onPressed: none && t != null ? () => _ask(t, refresh: true) : () => setState(() => _lyrics = !_lyrics),
               icon: Icon(Icons.lyrics_outlined, color: showLyrics ? C.text.withValues(alpha: 0.55) : C.text.withValues(alpha: 0.28)),
             ),
           ),
