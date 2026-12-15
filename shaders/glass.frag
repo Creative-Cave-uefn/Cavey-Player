@@ -21,6 +21,7 @@ uniform vec4 uMat;       // шероховатость, размер микро�
 uniform vec4 uScatter;   // радиус рассеивания (лог. пикс.), его разброс, пропускание, есть ли фон (0/1)
 uniform vec4 uTint;      // оттенок поверхности rgb, непрозрачность панели
 uniform vec4 uSurf;      // сатиновое отражение, кромка, зерно стекла, защита контраста
+uniform float uFast; // reduced optical sampling for balanced/low quality
 uniform sampler2D uBg;
 
 out vec4 fragColor;
@@ -70,14 +71,18 @@ void main() {
   vec2 phys = floor(local * uDpr);
   float rough = uMat.x;
 
-  // Поле микронеровностей → нормаль
-  vec2 m = local * uDpr / max(uMat.y, 0.5);
-  vec3 fine = noiseGrad(m), coarse = noiseGrad(m * 0.37 + 13.1);
-  float h = fine.x * 0.62 + coarse.x * 0.38;
-  vec2 n = -(fine.yz * 0.62 + coarse.yz * 0.1406) * uMat.z * 1.55;
   vec2 center = local - uSize * 0.5;
   float radius = min(uRadius, min(uSize.x, uSize.y) * 0.5);
   float d = sdRound(center, uSize * 0.5, radius);
+  if (d >= 0.5) { fragColor = vec4(0.0); return; }
+
+  // One octave in the reduced-cost path; retain material response.
+  vec2 m = local * uDpr / max(uMat.y, 0.5);
+  vec3 fine = noiseGrad(m);
+  vec3 coarse = vec3(0.5, 0.0, 0.0);
+  if (uFast < 0.5) coarse = noiseGrad(m * 0.37 + 13.1);
+  float h = fine.x * 0.62 + coarse.x * 0.38;
+  vec2 n = -(fine.yz * 0.62 + coarse.yz * 0.1406) * uMat.z * 1.55;
   vec2 edge = abs(center) - uSize * 0.5 + radius;
   vec2 outNormal = max(edge, 0.0);
   if (length(outNormal) < 0.001) outNormal = edge.x > edge.y ? vec2(1.0,0.0) : vec2(0.0,1.0);
@@ -102,12 +107,16 @@ void main() {
       // Four fixed taps: no per-pixel trigonometry, square roots or loop.
       vec2 stepUv = r * toUv;
       vec3 acc = bgNear(ruv + vec2(0.85, 0.31) * stepUv)
-               + bgNear(ruv + vec2(-0.31, 0.85) * stepUv)
-               + bgNear(ruv + vec2(-0.85, -0.31) * stepUv)
-               + bgNear(ruv + vec2(0.31, -0.85) * stepUv);
-      col = mix(base, acc * 0.25, smoothstep(0.0, 0.72, rough));
+               + bgNear(ruv + vec2(-0.85, -0.31) * stepUv);
+      float taps = 2.0;
+      if (uFast < 0.5) {
+        acc += bgNear(ruv + vec2(-0.31, 0.85) * stepUv)
+             + bgNear(ruv + vec2(0.31, -0.85) * stepUv);
+        taps = 4.0;
+      }
+      col = mix(base, acc / taps, smoothstep(0.0, 0.72, rough));
     }
-    if (bevel > 0.12 && uMat.w > 0.01) {
+    if (uFast < 0.5 && bevel > 0.12 && uMat.w > 0.01) {
       vec2 split = outNormal * toUv * min(2.6, uMat.w * 0.14) * bevel;
       vec3 rSample = bgNear(ruv + split);
       vec3 bSample = bgNear(ruv - split);
