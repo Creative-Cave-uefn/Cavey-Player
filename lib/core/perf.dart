@@ -4,6 +4,9 @@
 
 import 'dart:async';
 import 'dart:ui' show FrameTiming;
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter/scheduler.dart';
 
@@ -13,6 +16,54 @@ class PerfLog {
   static bool _started = false;
   static int _frames = 0;
   static int _buildUs = 0, _rasterUs = 0, _maxUs = 0, _slow = 0;
+
+  // Overlay counters are separate from the existing minute log. No polling
+  // or widget rebuilds are scheduled when the monitor is closed.
+  static bool monitorOpen = false;
+  static int _sampleFrames = 0, _sampleBuild = 0, _sampleRaster = 0;
+  static int _sampleSlow = 0, _sampleMax = 0, _meshFrames = 0;
+  static int _meshUs = 0, _meshWidth = 0, _meshHeight = 0, _meshLevel = 0;
+  static final Stopwatch _sampleClock = Stopwatch();
+
+  static void openMonitor() {
+    monitorOpen = true;
+    _sampleClock.start();
+    sample();
+  }
+
+  static void closeMonitor() {
+    monitorOpen = false;
+    _sampleClock.stop();
+  }
+
+  static void meshFrame(int width, int height, int elapsedUs, int level) {
+    if (!monitorOpen) return;
+    _meshFrames++;
+    _meshUs += elapsedUs;
+    _meshWidth = width;
+    _meshHeight = height;
+    _meshLevel = level;
+  }
+
+  static PerfSample sample() {
+    final seconds = _sampleClock.elapsedMicroseconds / 1e6;
+    double avg(int total, int n) => n == 0 ? 0 : total / n / 1000;
+    final result = PerfSample(
+      fps: seconds > 0 ? _sampleFrames / seconds : 0,
+      meshFps: seconds > 0 ? _meshFrames / seconds : 0,
+      buildMs: avg(_sampleBuild, _sampleFrames),
+      rasterMs: avg(_sampleRaster, _sampleFrames),
+      maxMs: _sampleMax / 1000,
+      slow: _sampleSlow,
+      meshMs: avg(_meshUs, _meshFrames),
+      meshWidth: _meshWidth, meshHeight: _meshHeight, level: _meshLevel,
+      rssMiB: kIsWeb ? 0 : ProcessInfo.currentRss / (1024 * 1024),
+    );
+    _sampleFrames = _sampleBuild = _sampleRaster = _sampleSlow = _sampleMax = 0;
+    _meshFrames = _meshUs = 0;
+    _sampleClock.reset();
+    return result;
+  }
 
   static void start() {
     if (_started) return;
@@ -29,6 +80,13 @@ class PerfLog {
       final total = t.totalSpan.inMicroseconds;
       if (total > _maxUs) _maxUs = total;
       if (total > 20000) _slow++;
+      if (monitorOpen) {
+        _sampleFrames++;
+        _sampleBuild += t.buildDuration.inMicroseconds;
+        _sampleRaster += t.rasterDuration.inMicroseconds;
+        if (total > _sampleMax) _sampleMax = total;
+        if (total > 20000) _sampleSlow++;
+      }
     }
   }
 
@@ -43,4 +101,13 @@ class PerfLog {
     _frames = 0;
     _buildUs = _rasterUs = _maxUs = _slow = 0;
   }
+}
+
+class PerfSample {
+  final double fps, meshFps, buildMs, rasterMs, maxMs, meshMs, rssMiB;
+  final int slow, meshWidth, meshHeight, level;
+  const PerfSample({required this.fps, required this.meshFps,
+    required this.buildMs, required this.rasterMs, required this.maxMs,
+    required this.slow, required this.meshMs, required this.meshWidth,
+    required this.meshHeight, required this.level, required this.rssMiB});
 }
