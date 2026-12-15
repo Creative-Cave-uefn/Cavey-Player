@@ -383,7 +383,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     image.dispose();
   }
 
-  void _trimBackgroundCache([int limit = 12]) {
+  void _trimBackgroundCache([int limit = 6]) {
     while (_cache.length > limit) {
       final keys = _cache.keys.where((k) => !identical(_cache[k], _image));
       if (keys.isEmpty) break;
@@ -472,7 +472,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _updateTicker();
     if (_windowHidden || AmbientScope.suspended.value) {
       _still?.cancel();
-      _trimBackgroundCache(3);
+      _trimBackgroundCache(2);
       _trimArtCache(24);
       if (_windowHidden) {
         // In-flight visual loads may finish, but cannot publish stale results.
@@ -834,7 +834,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
           _currentArt = null;
           _color = null;
         });
-        _trimBackgroundCache(windowAway.value ? 3 : 12);
+        _trimBackgroundCache(windowAway.value ? 2 : 6);
         _markFallback(primary, !identical(s, primary));
         return true;
       }
