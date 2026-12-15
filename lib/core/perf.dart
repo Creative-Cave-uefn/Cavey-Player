@@ -18,6 +18,9 @@ enum RenderFeature { backgroundMotion, opticalGlass, grain, backdropBlur, smooth
 
 class RenderDiagnostics {
   static final disabled = ValueNotifier<Set<RenderFeature>>({});
+  // Experimental offscreen glass must be opt-in until Windows profiling
+  // proves that it improves total frame cost, not just shader pixel count.
+  static final cachedGlass = ValueNotifier<bool>(false);
   static bool enabled(RenderFeature feature) => !disabled.value.contains(feature);
   static void setEnabled(RenderFeature feature, bool enabled) {
     final next = {...disabled.value};
@@ -30,6 +33,7 @@ class RenderDiagnostics {
   }
   static void reset() {
     if (disabled.value.isNotEmpty) disabled.value = {};
+    if (cachedGlass.value) cachedGlass.value = false;
   }
 }
 
