@@ -120,6 +120,8 @@ class FieldsEngine {
 
   static ui.FragmentProgram? program;
   static ui.FragmentProgram? grainProgram;
+  static ui.Image? grainTexture;
+  static final visualReady = ValueNotifier<int>(0);
   static bool _asked = false;
 
   static void ensureLoaded() {
@@ -128,7 +130,21 @@ class FieldsEngine {
     unawaited(() async {
       try {
         program = await ui.FragmentProgram.fromAsset('shaders/fields.frag');
+        visualReady.value++;
         grainProgram = await ui.FragmentProgram.fromAsset('shaders/fields_grain.frag');
+        final random = math.Random(71);
+        const side = 256;
+        final pixels = Uint8List(side * side * 4);
+        for (var i = 0; i < side * side; i++) {
+          final v = (random.nextDouble() + random.nextDouble() + random.nextDouble()) / 3 - .5;
+          final alpha = (v.abs() * 48).round();
+          for (var j = 0; j < 3; j++) { pixels[i * 4 + j] = v > 0 ? alpha : 0; }
+          pixels[i * 4 + 3] = alpha;
+        }
+        final done = Completer<ui.Image>();
+        ui.decodeImageFromPixels(pixels, side, side, ui.PixelFormat.rgba8888, done.complete);
+        grainTexture = await done.future;
+        visualReady.value++;
       } catch (e) {
         debugPrint('Живой свет: шейдер не загрузился: $e');
       }
@@ -234,6 +250,8 @@ class FieldsEngine {
   void setProfile(FieldProfile p) => profile = p;
 
   void _setPalette(FieldPalette p, {bool instant = false}) {
+    // Rapid retargeting must not carry momentum from an unrelated hue.
+    if (!identical(paletteTarget, p)) _palV.fillRange(0, 21, 0);
     paletteTarget = p;
     if (instant) {
       _pal.setAll(0, _lchOf(p));
