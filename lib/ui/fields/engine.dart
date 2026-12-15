@@ -472,12 +472,22 @@ class FieldsEngine {
   }
 
   ui.FragmentShader? _shader;
+  ui.FragmentShader? _liveShader;
+  bool _rendering = false;
+  int _renderGeneration = 0;
+  bool _reportedRenderError = false;
+  bool get rendering => _rendering;
 
   /// Release the published scene and its producer; keep all morph/colour state.
   void releaseVisualResources() {
+    _renderGeneration++;
     final old = frame.value;
     frame.value = null;
     old?.image.dispose();
+    // An in-flight picture owns its shader until rasterization completes.
+    // Detach it now; the completion will dispose it if it is obsolete.
+    if (!_rendering) _liveShader?.dispose();
+    _liveShader = null;
     _shader?.dispose();
     _shader = null;
     fps = 0;
@@ -511,26 +521,57 @@ class FieldsEngine {
   /// Рисует кадр поля в уменьшенном разрешении и публикует его. Вызывается из тика фона
   void render(ui.Size logical, {double dpr = 1.0}) {
     final program = FieldsEngine.program;
-    if (program == null || logical.isEmpty) return;
+    if (program == null || logical.isEmpty || _rendering ||
+        quality == FieldQuality.off) return;
     _compositionAspect = (logical.width / logical.height).clamp(.45, 3.5).toDouble();
-    final sw0 = DateTime.now();
     final down = quality.down * _adaptiveDown;
-    // Use physical pixel density but bound the intermediate to ~1.5M pixels.
     final scale = math.min(dpr / down, math.sqrt(1500000.0 / (logical.width * logical.height)));
     final w = math.max(8, (logical.width * scale).ceil());
     final h = math.max(8, (logical.height * scale).ceil());
-    final img = renderImage(program, w, h);
-    final old = frame.value;
-    frame.value = FieldsFrame(img, logical);
-    // Предыдущий кадр уже записан в картинки этого кадра (они держат свою ссылку) — его ручку можно отпустить
-    old?.image.dispose();
-    renderMs = renderMs * 0.9 + DateTime.now().difference(sw0).inMicroseconds / 1000 * 0.1;
-    _frames++;
-    final since = DateTime.now().difference(_fpsAt).inMilliseconds;
-    if (since > 1000) {
-      fps = _frames * 1000 / since;
-      _frames = 0;
-      _fpsAt = DateTime.now();
+    _rendering = true;
+    final generation = _renderGeneration;
+    unawaited(_renderLive(program, logical, w, h, generation));
+  }
+
+  /// Keep one asynchronous scene in flight. All glass surfaces sample the
+  /// last published frame, and hidden/obsolete renders cannot publish.
+  Future<void> _renderLive(ui.FragmentProgram program, ui.Size logical,
+      int w, int h, int generation) async {
+    final timer = Stopwatch()..start();
+    ui.Picture? picture;
+    ui.FragmentShader? shader;
+    try {
+      final s = shader = _liveShader ??= program.fragmentShader();
+      setUniforms(s, w.toDouble(), h.toDouble());
+      final rec = ui.PictureRecorder();
+      ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+          ui.Paint()..shader = s);
+      picture = rec.endRecording();
+      final img = await picture.toImage(w, h);
+      if (generation != _renderGeneration || quality == FieldQuality.off) {
+        img.dispose();
+        return;
+      }
+      final old = frame.value;
+      frame.value = FieldsFrame(img, logical);
+      old?.image.dispose();
+      renderMs = renderMs * 0.9 + timer.elapsedMicroseconds / 1000 * 0.1;
+      _frames++;
+      final since = DateTime.now().difference(_fpsAt).inMilliseconds;
+      if (since > 1000) {
+        fps = _frames * 1000 / since;
+        _frames = 0;
+        _fpsAt = DateTime.now();
+      }
+    } catch (e) {
+      if (!_reportedRenderError) {
+        _reportedRenderError = true;
+        debugPrint('Живой свет: кадр не создан: $e');
+      }
+    } finally {
+      picture?.dispose();
+      if (shader != null && !identical(shader, _liveShader)) shader.dispose();
+      _rendering = false;
     }
   }
 
