@@ -396,7 +396,7 @@ class CavePlayerApp extends StatelessWidget {
       app: app,
       child: MaterialApp(
         navigatorKey: navigatorKey,
-        title: 'Cavey',
+        title: 'Cavey Player',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         // Стеклянный фон под всеми экранами, включая первый запуск и диалоги.
