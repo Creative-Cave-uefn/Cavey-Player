@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'engine.dart';
+import '../../core/visibility.dart';
 
 /// Параметры материала «микротравлёное стекло». Один материал — разные профили
 @immutable
@@ -286,7 +287,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
             final box = context.findRenderObject();
             return box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
           },
-          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, engine.glassOptics, GlassShader.ready, FieldsLab.instance]),
+          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, engine.glassOptics, GlassShader.ready, FieldsLab.instance, windowFocused]),
         ),
         child: const SizedBox.expand(),
       ),
@@ -337,6 +338,7 @@ class _GlassPainter extends CustomPainter {
       lab: lab.enabled ? lab : null,
       grainGain: FieldsEngine.instance.appearance.value.$4,
       optics: FieldsEngine.instance.glassOptics.value,
+      fast: !lab.enabled && (FieldsEngine.instance.quality != FieldQuality.high || !windowFocused.value),
     );
   }
 
@@ -372,6 +374,7 @@ void paintGlass(
   FieldsLab? lab,
   double grainGain = 1.0,
   (double, double, double) optics = (1.0, 1.0, 1.0),
+  bool fast = false,
 }) {
   final m = material;
   final s = shader;
@@ -411,6 +414,7 @@ void paintGlass(
   f(m.edgeReflection);
   f(grain);
   f(frame != null ? m.contrastProtection : 0);
+  f(fast ? 1 : 0);
   s.setImageSampler(0, img);
   canvas.drawRect(Offset.zero & size, Paint()..shader = s);
 }
