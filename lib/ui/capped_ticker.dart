@@ -14,8 +14,9 @@ import '../core/visibility.dart';
 /// на глаз не отличить от 144, а процессору и видеокарте работы в разы меньше.
 class CappedTicker extends Ticker {
   final Duration interval;
+  final Duration Function()? intervalOf;
   final void Function(CappedTicker)? onDispose;
-  CappedTicker(super.onTick, {required this.interval, this.onDispose, super.debugLabel});
+  CappedTicker(super.onTick, {required this.interval, this.intervalOf, this.onDispose, super.debugLabel});
 
   Timer? _wait;
   final Stopwatch _since = Stopwatch();
@@ -31,7 +32,7 @@ class CappedTicker extends Ticker {
   void scheduleTick({bool rescheduling = false}) {
     _wait?.cancel();
     _wait = null;
-    final left = interval - _since.elapsed;
+    final left = (intervalOf?.call() ?? interval) - _since.elapsed;
     // Первый кадр после запуска или снятия паузы — сразу
     if (!rescheduling || !_since.isRunning || left <= Duration.zero) {
       _now(rescheduling);
@@ -182,8 +183,14 @@ class _HiddenFreezeState extends State<HiddenFreeze> with WidgetsBindingObserver
 
   @override
   void onWindowFocus() {
+    windowFocused.value = true;
     _minimized = false;
     _update();
+  }
+
+  @override
+  void onWindowBlur() {
+    windowFocused.value = false;
   }
 
   @override
