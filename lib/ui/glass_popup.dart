@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'fields/glass.dart';
+import '../core/perf.dart';
 import 'theme.dart';
 
 /// Матовое стекло для всего, что всплывает поверх страниц: окна, меню, уведомления.
@@ -53,9 +54,14 @@ Future<T?> showGlassDialog<T>({
       context: context,
       barrierDismissible: barrierDismissible,
       barrierColor: const Color(0x33000000),
-      builder: (ctx) => BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16, tileMode: TileMode.mirror),
-        child: builder(ctx),
+      builder: (ctx) => ListenableBuilder(
+        listenable: RenderDiagnostics.disabled,
+        child: Builder(builder: builder),
+        builder: (context, child) => !RenderDiagnostics.enabled(RenderFeature.backdropBlur)
+            ? child! : BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16, tileMode: TileMode.mirror),
+                child: child,
+              ),
       ),
     );
 
