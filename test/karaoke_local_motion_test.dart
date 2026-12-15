@@ -52,4 +52,39 @@ void main() {
     final nextWord = layout.wordGroups.last.$3.single.toRect();
     expect(regions.every((r) => !r.$1.overlaps(nextWord)), isTrue);
   });
+
+  test('large adaptive accents do not widen individual letter slots', () {
+    const options = LiveLyricsOptions(true, 'custom', 1,
+      {'scale', 'emphasis', 'adaptive', 'glow'},
+      tuning: AdaptiveLyricsTuning(values: {'minMs': 300, 'fullMs': 500,
+        'scale': 35, 'stagger': 40}));
+    final layout = layoutFor(options);
+    final repaint = ValueNotifier<int>(0);
+    addTearDown(layout.dispose);
+    addTearDown(repaint.dispose);
+    final painter = KaraokePainter(layout, words, () => Duration.zero,
+      repaint, options, () => 0, () {});
+    final regions = painter.motionRegionsAt(const Duration(milliseconds: 1400));
+    expect(regions, isNotEmpty);
+    expect(regions.any((r) => r.$2 > 1), isTrue);
+    for(final region in regions) {
+      expect(painter.horizontalScale(region.$1, region.$2, glyph: true), 1.0);
+    }
+  });
+
+  test('word growth reserves room for adjacent words even at extreme scale', () {
+    const options = LiveLyricsOptions(true, 'custom', 1, {'scale'});
+    final layout = layoutFor(options);
+    final repaint = ValueNotifier<int>(0);
+    addTearDown(layout.dispose);
+    addTearDown(repaint.dispose);
+    final painter = KaraokePainter(layout, words, () => Duration.zero,
+      repaint, options, () => 0, () {});
+    final first = layout.wordGroups.first.$3.single.toRect();
+    final second = layout.wordGroups.last.$3.single.toRect();
+    Rect expanded(Rect r) => Rect.fromCenter(center:r.center,
+      width:r.width*painter.horizontalScale(r,1.35,glyph:false),height:r.height);
+    expect(expanded(first).overlaps(expanded(second)),isFalse);
+  });
+
 }
