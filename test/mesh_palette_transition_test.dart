@@ -84,4 +84,40 @@ void main() {
     expect(transition.current.same(blue), isTrue);
     expect(transition.isAnimating, isFalse);
   });
+
+  test('mesh quality only drops after sustained latency', () {
+    final q = MeshQualityController();
+    const size = Size(3840, 2160);
+    expect(q.dimensions(size), (640, 360));
+    for (var i = 0; i < 5; i++) {
+      expect(q.record(const Duration(milliseconds: 30)), isFalse);
+    }
+    expect(q.level, 0);
+    expect(q.record(const Duration(milliseconds: 30)), isTrue);
+    expect(q.dimensions(size), (480, 270));
+    for (var i = 0; i < 6; i++) {
+      q.record(const Duration(milliseconds: 30));
+    }
+    expect(q.dimensions(size), (320, 180));
+  });
+
+  test('mesh quality restores slowly and resets on a mixed sample', () {
+    final q = MeshQualityController();
+    for (var i = 0; i < 6; i++) {
+      q.record(const Duration(milliseconds: 30));
+    }
+    expect(q.level, 1);
+    for (var i = 0; i < 179; i++) {
+      expect(q.record(const Duration(milliseconds: 4)), isFalse);
+    }
+    q.record(const Duration(milliseconds: 15));
+    expect(q.level, 1);
+    for (var i = 0; i < 179; i++) {
+      expect(q.record(const Duration(milliseconds: 4)), isFalse);
+    }
+    expect(q.record(const Duration(milliseconds: 4)), isTrue);
+    expect(q.level, 0);
+    expect(q.dimensions(const Size(800, 600)), (200, 150));
+  });
+
 }
