@@ -42,7 +42,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   }
 
   @override
-  Duration get value => Duration(milliseconds: _predictedMs());
+  Duration get value => _enabled ? Duration(milliseconds: _predictedMs()) : player.position.value;
 
   void _onReal() {
     final real = player.position.value.inMilliseconds;
@@ -51,7 +51,11 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     // Небольшое расхождение гасим плавно; перемотка или новый трек — прыжок сразу
     _anchorMs = (diff.abs() < 350 && player.playing) ? predicted + (diff * 0.25).round() : real;
     _stampMs = _nowMs;
-    if (!windowAway.value) notifyListeners();
+    // Native position events correct the clock, but do not schedule an
+    // additional visual frame between periodic ticks unless a seek occurred.
+    if (!windowAway.value && (!_running || !player.playing || diff.abs() >= 350)) {
+      notifyListeners();
+    }
     _wake();
   }
 
