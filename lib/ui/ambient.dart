@@ -326,7 +326,6 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   bool get _usesMeshPalette => AmbientScope.style.value == 'aura' ||
       AmbientScope.style.value == 'prism';
 
-  MeshColors _auraNow() => _palette.current;
 
   /// Анализ обложек для «Живого света»: считается один раз на картинку, по исходнику до размытия
   final Map<String, ArtworkInfo> _artCache = {};
@@ -431,6 +430,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   final FieldsEngine _fields = FieldsEngine.instance;
 
   bool get _isFields => AmbientScope.style.value == 'fields';
+  int get _fieldFps => (!windowFocused.value || AmbientScope.mode.value == 'calm')
+      ? math.min(8, _fields.quality.fps) : _fields.quality.fps;
 
   /// «Живой свет»: собственная частота, независимая от анимации интерфейса.
   void _styleChanged() {
@@ -542,7 +543,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final calm = AmbientScope.mode.value == 'calm';
     final fields = _isFields;
     final paletteMoving = _usesMeshPalette && _palette.isAnimating;
-    final fps = fields ? _fields.quality.fps : 15;
+    final fps = fields ? _fieldFps : 15;
     if (dt < (calm && !paletteMoving ? 1 / 9 : 1 / (fps + 3))) return;
     _lastTick = elapsed;
     final step = math.min(dt, 0.1);
@@ -662,7 +663,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
     _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66),
       intervalOf: () {
-        if (_isFields) return Duration(microseconds: (1000000 / _fields.quality.fps).round());
+        if (_isFields) return Duration(microseconds: (1000000 / _fieldFps).round());
         if (_usesMeshPalette && _palette.isAnimating) return const Duration(milliseconds: 66);
         if (!windowFocused.value || AmbientScope.mode.value == 'calm') return const Duration(milliseconds: 125);
         return const Duration(milliseconds: 66);
@@ -970,16 +971,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                   valueListenable: AmbientScope.look,
                   builder: (context, look, _) => ValueListenableBuilder<String>(
                     valueListenable: AmbientScope.prism,
-                    builder: (context, id, _) => CustomPaint(
-                      painter: PrismPainter(
-                        clock: _clock,
-                        palette: () => PrismPalette.fixed(id) ?? PrismPalette.fromMesh(_auraNow()),
-                        glow: look.$1,
-                        dpr: MediaQuery.devicePixelRatioOf(context),
-                        repaint: Listenable.merge([_clock, _palette]),
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
+                    builder: (context, id, _) => PrismBackground(
+                       clock: _clock,
+                       transition: _palette,
+                       paletteId: id,
+                       glow: look.$1,
+                       dpr: MediaQuery.devicePixelRatioOf(context),
+                     ),
                   ),
                 )
               : style != 'aura'
