@@ -69,7 +69,15 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     _anchorMs = player.position.value.inMilliseconds;
     _stampMs = _nowMs;
     _running = true;
-    _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
+    _timer = Timer.periodic(Duration(milliseconds: windowFocused.value ? 33 : 100), (_) => _tick());
+  }
+
+  void _focusChanged() {
+    if (!_running) return;
+    _timer?.cancel();
+    _timer = null;
+    _running = false;
+    _wake();
   }
 
   void _visibility() {
@@ -98,6 +106,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     super.removeListener(listener);
     if (!hasListeners) {
       windowAway.removeListener(_visibility);
+      windowFocused.removeListener(_focusChanged);
       RenderDiagnostics.disabled.removeListener(_visibility);
       _timer?.cancel();
       _timer = null;
@@ -111,6 +120,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     player.position.removeListener(_onReal);
     player.removeListener(_wake);
     windowAway.removeListener(_visibility);
+    windowFocused.removeListener(_focusChanged);
     RenderDiagnostics.disabled.removeListener(_visibility);
     super.dispose();
   }
@@ -121,6 +131,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     super.addListener(listener);
     if (first) {
       windowAway.addListener(_visibility);
+      windowFocused.addListener(_focusChanged);
       RenderDiagnostics.disabled.addListener(_visibility);
     }
     _wake();
