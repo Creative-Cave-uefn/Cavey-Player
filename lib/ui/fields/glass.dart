@@ -275,6 +275,9 @@ class _GlassSurfaceState extends State<_GlassSurface> {
   bool _enabled = true, _cached = false, _busy = false;
   bool _queued = false, _dirty = true, _failed = false;
   int _generation = 0;
+  final _cadence = Stopwatch()..start();
+  int? _lastRenderUs;
+  Timer? _nextRender;
   late final Listenable _changes = Listenable.merge([
     FieldsEngine.instance.frame, FieldsEngine.instance.appearance,
     FieldsEngine.instance.glassOptics, FieldsLab.instance,
@@ -291,7 +294,8 @@ class _GlassSurfaceState extends State<_GlassSurface> {
         (identical(widget.material, GlassMaterial.sidebar) ||
          identical(widget.material, GlassMaterial.player)) &&
         engine.frame.value != null &&
-        engine.quality != FieldQuality.high && !engine.lab.enabled && !_failed;
+        (engine.quality != FieldQuality.high || !windowFocused.value) &&
+        !engine.lab.enabled && !_failed;
   }
 
   @override
@@ -325,6 +329,9 @@ class _GlassSurfaceState extends State<_GlassSurface> {
 
   void _discard() {
     _generation++;
+    _nextRender?.cancel();
+    _nextRender = null;
+    _lastRenderUs = null;
     _image?.dispose();
     _image = null;
     _dirty = true;
@@ -357,12 +364,32 @@ class _GlassSurfaceState extends State<_GlassSurface> {
         });
       }
       if (!_enabled || windowAway.value) {
+        _nextRender?.cancel();
+        _nextRender = null;
         if (_image != null) setState(_discard);
         return;
       }
       if (!_cached || _busy || !_dirty || _size.isEmpty ||
           !_size.width.isFinite || !_size.height.isFinite ||
           GlassShader.program == null || GlassShader.blank == null) return;
+      // Optical movement is low-frequency: never run the glass raster on
+      // every published background frame. A single trailing request settles
+      // the last scene even when playback stops.
+      final quality = FieldsEngine.instance.quality;
+      final interval = !windowFocused.value ? 200000 :
+          quality == FieldQuality.low ? 166667 : 100000;
+      final last = _lastRenderUs;
+      final remaining = last == null ? 0 : interval - (_cadence.elapsedMicroseconds - last);
+      if (remaining > 0) {
+        _nextRender ??= Timer(Duration(microseconds: remaining), () {
+          _nextRender = null;
+          _request();
+        });
+        return;
+      }
+      _nextRender?.cancel();
+      _nextRender = null;
+      _lastRenderUs = _cadence.elapsedMicroseconds;
       _dirty = false;
       unawaited(_render());
     });
