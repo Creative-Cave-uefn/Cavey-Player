@@ -296,6 +296,14 @@ class MeshPaletteTransition extends ChangeNotifier {
   MeshColors _from = MeshColors.fallback;
   MeshColors _to = MeshColors.fallback;
   double _progress = 1;
+  Object? _frameOwner;
+
+  // If rasterization falls behind, do not advance several invisible color
+  // steps and then jump to a later palette on the next displayed frame.
+  void beginFrame(Object owner) => _frameOwner = owner;
+  void endFrame(Object owner) {
+    if (identical(_frameOwner, owner)) _frameOwner = null;
+  }
 
   bool get isAnimating => _progress < 1;
   MeshColors get current => isAnimating
@@ -314,7 +322,7 @@ class MeshPaletteTransition extends ChangeNotifier {
   }
 
   void advance(double seconds) {
-    if (!isAnimating || seconds <= 0) return;
+    if (!isAnimating || seconds <= 0 || _frameOwner != null) return;
     _progress = math.min(1.0, _progress + math.min(seconds, 0.1) / duration);
     notifyListeners();
   }
@@ -405,6 +413,7 @@ class _MeshBackgroundState extends State<MeshBackground> {
     }
     if (oldWidget.palette != widget.palette) {
       oldWidget.palette.removeListener(_requestFrame);
+      oldWidget.palette.endFrame(this);
       widget.palette.addListener(_requestFrame);
     }
     if (oldWidget.glow != widget.glow ||
@@ -440,12 +449,14 @@ class _MeshBackgroundState extends State<MeshBackground> {
     final sh = math.max(1, (_size.height * scale).ceil());
     final time = widget.clock.value;
     final glow = widget.glow;
-    final pal = widget.palette.current;
+    final palette = widget.palette;
+    final pal = palette.current;
     if (_image != null && sw == _lastWidth && sh == _lastHeight &&
         time == _lastClock && glow == _lastGlow &&
         (_lastColors?.same(pal) ?? false)) return;
 
     _busy = true;
+    palette.beginFrame(this);
     ui.Picture? picture;
     try {
       final s = _shader ??= _program!.fragmentShader();
@@ -506,6 +517,7 @@ class _MeshBackgroundState extends State<MeshBackground> {
       if (mounted && _enabled && _image == null) setState(() {});
     } finally {
       picture?.dispose();
+      palette.endFrame(this);
       _busy = false;
       if (!mounted) {
         _shader?.dispose();
@@ -541,6 +553,7 @@ class _MeshBackgroundState extends State<MeshBackground> {
   void dispose() {
     widget.clock.removeListener(_requestFrame);
     widget.palette.removeListener(_requestFrame);
+    widget.palette.endFrame(this);
     _image?.dispose();
     // The in-flight picture still uses the shader until its future settles.
     if (!_busy) _shader?.dispose();
