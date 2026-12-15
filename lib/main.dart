@@ -30,8 +30,10 @@ Future<void> _hideToTray(AppServices app) async {
     return;
   }
   try {
+    trayHidden.value = true;
     await windowManager.hide();
   } catch (e) {
+    trayHidden.value = false;
     AppLog.warn('Автозапуск в трей: окно не спряталось', e);
   }
 }
