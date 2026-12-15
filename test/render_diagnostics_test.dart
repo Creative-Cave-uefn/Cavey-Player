@@ -35,4 +35,13 @@ void main() {
     RenderDiagnostics.reset();
     expect(changes, 2);
   });
+
+  test('offscreen glass is opt-in and does not persist after reset', () {
+    expect(RenderDiagnostics.cachedGlass.value, isFalse);
+    RenderDiagnostics.cachedGlass.value = true;
+    expect(RenderDiagnostics.enabled(RenderFeature.opticalGlass), isTrue);
+    RenderDiagnostics.reset();
+    expect(RenderDiagnostics.cachedGlass.value, isFalse);
+  });
+
 }
