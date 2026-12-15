@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:cave_player/core/lyrics.dart';
 import 'package:cave_player/ui/karaoke_render.dart';
 import 'package:cave_player/ui/live_lyrics_options.dart';
@@ -85,6 +87,50 @@ void main() {
     Rect expanded(Rect r) => Rect.fromCenter(center:r.center,
       width:r.width*painter.horizontalScale(r,1.35,glyph:false),height:r.height);
     expect(expanded(first).overlaps(expanded(second)),isFalse);
+  });
+
+
+  test('rasterizing an animated word leaves the earlier word pixel-identical', () async {
+    const normal = LiveLyricsOptions(true, 'custom', 1, {'fluid'});
+    const animated = LiveLyricsOptions(true, 'custom', 1,
+      {'fluid', 'scale', 'emphasis', 'adaptive', 'glow'},
+      tuning: AdaptiveLyricsTuning(values: {'minMs': 300, 'fullMs': 500, 'scale': 35}));
+    final repaint=ValueNotifier<int>(0);
+    addTearDown(repaint.dispose);
+    final baseline=layoutFor(normal), motion=layoutFor(animated);
+    addTearDown(baseline.dispose);
+    addTearDown(motion.dispose);
+    const time=Duration(milliseconds: 3200);
+    Future<List<int>> raster(KaraokeLayout layout,LiveLyricsOptions options) async {
+      final recorder=ui.PictureRecorder();
+      final canvas=Canvas(recorder)..translate(24,40);
+      KaraokePainter(layout,words,()=>time,repaint,options,()=>0,() {})
+        .paint(canvas,Size(layout.width,layout.height));
+      final picture=recorder.endRecording();
+      final image=picture.toImageSync(448,112);
+      try {
+        final bytes=await image.toByteData(format:ui.ImageByteFormat.rawRgba);
+        return bytes!.buffer.asUint8List().toList();
+      } finally {
+        image.dispose();
+        picture.dispose();
+      }
+    }
+    final original=await raster(baseline,normal);
+    final updated=await raster(motion,animated);
+    final first=baseline.wordGroups.first.$3.single.toRect().shift(const Offset(24,40));
+    // Keep away from the adjacent word's legitimate soft glow.
+    final lastX=(first.right-12).floor();
+    var nonzero=0;
+    for(var y=first.top.floor();y<first.bottom.ceil();y++){
+      for(var x=first.left.ceil();x<lastX;x++){
+        final i=(y*448+x)*4;
+        if(original[i+3]>0)nonzero++;
+        expect(updated[i+3],original[i+3],reason:'unrelated word alpha at $x,$y');
+      }
+    }
+    expect(nonzero,greaterThan(0));
+    expect(updated, isNot(equals(original)));
   });
 
 }
