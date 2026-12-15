@@ -155,7 +155,7 @@ class KaraokePainter extends CustomPainter {
         canvas.translate(-anchor.dx,-anchor.dy);
         canvas.clipRect(rect,doAntiAlias:false);
         if (glow>.001 && layout.glow!=null) {
-          canvas.saveLayer(rect,Paint()..color=Colors.white.withValues(alpha:(glow*.45).clamp(0.0,1.0)));
+          canvas.saveLayer(rect,Paint()..color=Colors.white.withValues(alpha:(glow*.45).clamp(0.0,1.0).toDouble()));
           layout.glow!.paint(canvas,Offset.zero);
           canvas.restore();
         }
