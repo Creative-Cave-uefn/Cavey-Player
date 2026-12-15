@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../../core/visibility.dart';
 
 import 'engine.dart';
 
@@ -44,7 +45,7 @@ class FieldsPainter extends CustomPainter {
   final ui.FragmentShader Function(ui.FragmentProgram)? shaderOf;
   final VoidCallback? releaseShader;
   FieldsPainter({required this.engine, required this.bright, required this.dpr,
-    this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab]));
+    this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab, FieldsEngine.visualReady, windowFocused]));
 
   ui.FragmentShader? _grain;
   void _releaseGrain() {
@@ -70,7 +71,8 @@ class FieldsPainter extends CustomPainter {
     }
     final program = FieldsEngine.grainProgram;
     final amount = engine.grainAmount;
-    if (program != null && amount > 0) {
+    final fullGrain = engine.quality == FieldQuality.high && windowFocused.value || engine.lab.enabled;
+    if (program != null && amount > 0 && fullGrain) {
       final g = shaderOf?.call(program) ?? (_grain ??= program.fragmentShader());
       g
         ..setFloat(0, size.width)
@@ -89,6 +91,15 @@ class FieldsPainter extends CustomPainter {
         paint.colorFilter = ColorFilter.matrix([bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, bright, 0, 0, 0, 0, 0, 1, 0]);
       }
       canvas.drawImageRect(f.image, Rect.fromLTWH(0, 0, f.image.width.toDouble(), f.image.height.toDouble()), rect, paint);
+      // A shared tile replaces the full-screen four-tap procedural grain pass.
+      // Opacity follows the user's original grain slider.
+      final grain = FieldsEngine.grainTexture;
+      if (grain != null && amount > 0 && windowFocused.value) {
+        final matrix = Matrix4.identity()..scale(1 / dpr, 1 / dpr);
+        canvas.drawRect(rect, Paint()
+          ..color = Colors.white.withValues(alpha: (amount / .44).clamp(0.0, 1.0).toDouble())
+          ..shader = ImageShader(grain, TileMode.repeated, TileMode.repeated, matrix.storage));
+      }
     }
   }
 
