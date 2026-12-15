@@ -9,6 +9,7 @@ import 'live_lyrics_options.dart';
 /// Local effects reuse the original shaped paragraph rather than reflow text.
 class KaraokeLayout {
   final TextPainter text;
+  final TextPainter dim;
   final List<List<ui.TextBox>> boxes;
   final Map<int,List<AdaptiveGlyph>> adaptive;
   final Map<AdaptiveGlyph,List<ui.TextBox>> glyphBoxes;
@@ -18,7 +19,7 @@ class KaraokeLayout {
   final Duration finishAt;
   final bool right;
   ui.Picture? finished;
-  KaraokeLayout._(this.text,this.boxes,this.adaptive,this.glyphBoxes,this.wordGroups,this.width,
+  KaraokeLayout._(this.text,this.dim,this.boxes,this.adaptive,this.glyphBoxes,this.wordGroups,this.width,
     this.height,this.fontSize,this.edgeWidth,this.inkBounds,this.finishAt,this.right);
 
   factory KaraokeLayout.build(String value,List<KWord> words,TextStyle style,
@@ -31,6 +32,7 @@ class KaraokeLayout {
     final tuning=options?.has('adaptive')==true?options!.tuning:null;
     final fontSize=scaler.scale(style.fontSize??20);
     final text=make(style.copyWith(color:Colors.white));
+    final dim=make(style.copyWith(color:const Color(0x59FFFFFF)));
     final boxes=<List<ui.TextBox>>[];
     var end=Duration.zero;
     for(final w in words){
@@ -63,13 +65,14 @@ class KaraokeLayout {
       ink=ink==null?r:ink.expandToInclude(r);
     }
     final settle=plan.isEmpty||tuning==null?Duration.zero:Duration(milliseconds:tuning.release.round());
-    return KaraokeLayout._(text,boxes,plan,glyphBoxes,wordGroups,width,text.height,fontSize,
+    return KaraokeLayout._(text,dim,boxes,plan,glyphBoxes,wordGroups,width,text.height,fontSize,
       fontSize*(tuning == null ? 0.45 :tuning.get('edge')/100),
       ink??Rect.fromLTWH(0,0,width,text.height),end+settle,right);
   }
 
   void dispose(){
     text.dispose();
+    dim.dispose();
     finished?.dispose();
     finished=null;
   }
@@ -194,14 +197,13 @@ class KaraokePainter extends CustomPainter {
     }
   }
 
-  /// Render the color sweep, then mask the entire color layer once with the
-  /// original shaped paragraph. No glyph can be drawn twice at a boundary.
+  /// Paint the dim paragraph once. Completed words use one combined clip;
+  /// only the moving soft edge needs an alpha layer, bounded to its word.
   void _paintText(Canvas canvas,Duration t){
     final l=layout;
-    final bounds=l.inkBounds.expandToInclude(Rect.fromLTWH(0,0,l.width,l.height)).inflate(2);
-    canvas.saveLayer(bounds,Paint());
-    canvas.drawRect(bounds,Paint()..color=const Color(0x59FFFFFF));
-    final solid=Paint()..color=Colors.white;
+    l.dim.paint(canvas,Offset.zero);
+    final completed=Path();
+    var hasCompleted=false;
     final fade=soft?l.edgeWidth:0.0;
     for(var k=0;k<words.length;k++){
       final f=progress(words[k],t);
@@ -220,25 +222,34 @@ class KaraokePainter extends CustomPainter {
         passed+=width;
         if(local<=0)continue;
         if(f>=1||local-fade>=width){
-          canvas.drawRect(area,solid);
+          completed.addRect(area);
+          hasCompleted=true;
         }else if(fade<=0){
           final w=local.clamp(0.0,width).toDouble();
-          canvas.drawRect(Rect.fromLTRB(rtl?r.right-w:r.left,area.top,
-            rtl?r.right:r.left+w,area.bottom),solid);
+          completed.addRect(Rect.fromLTRB(rtl?r.right-w:r.left,area.top,
+            rtl?r.right:r.left+w,area.bottom));
+          hasCompleted=true;
         }else{
           final x=rtl?r.right-local:r.left+local;
           final shader=ui.Gradient.linear(Offset(x+(rtl?fade:-fade),0),Offset(x,0),
             const [Colors.white,Color(0xD7FFFFFF),Color(0x80FFFFFF),Color(0x28FFFFFF),Color(0x00FFFFFF)],
             const [0,.25,.5,.75,1]);
-          canvas.drawRect(area,Paint()..shader=shader);
+          canvas.save();
+          canvas.clipRect(area,doAntiAlias:false);
+          canvas.saveLayer(area,Paint());
+          l.text.paint(canvas,Offset.zero);
+          canvas.drawRect(area,Paint()..shader=shader..blendMode=BlendMode.dstIn);
+          canvas.restore();
+          canvas.restore();
         }
       }
     }
-    // Apply dstIn to the complete layer, not to individual glyph draws.
-    canvas.saveLayer(bounds,Paint()..blendMode=BlendMode.dstIn);
-    l.text.paint(canvas,Offset.zero);
-    canvas.restore();
-    canvas.restore();
+    if(hasCompleted){
+      canvas.save();
+      canvas.clipPath(completed,doAntiAlias:false);
+      l.text.paint(canvas,Offset.zero);
+      canvas.restore();
+    }
   }
 
   ui.Picture _record(){
