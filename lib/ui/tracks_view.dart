@@ -444,6 +444,7 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
   static const _addedColW = 120.0;
   static const _uploadColW = 110.0;
 
+  final _scroll = ScrollController(keepScrollOffset: true);
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   String _query = '';
@@ -527,6 +528,7 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
     searchRequests.removeListener(_focusSearch);
     HardwareKeyboard.instance.removeHandler(_selectionKey);
     if (_selecting) WidgetsBinding.instance.addPostFrameCallback((_) => selectionBarOpen.value = false);
+    _scroll.dispose();
     _search.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -1219,6 +1221,8 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
               dragIndex: _canReorder ? i : null,
             );
         final list = CustomScrollView(
+            controller: _scroll,
+            primary: false,
             // Вернулись назад — список на том же месте
             key: PageStorageKey('tracks:${_storageId ?? ''}:${widget.title}:${widget.playlistId ?? ''}'),
             slivers: [
