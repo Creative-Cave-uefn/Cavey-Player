@@ -421,8 +421,13 @@ class _MeshBackgroundState extends State<MeshBackground> {
     scheduleMicrotask(() {
       _queued = false;
       if (!mounted || !_enabled || _busy || !_dirty ||
-          _program == null || _size.isEmpty) return;
+          _size.isEmpty || !_size.width.isFinite || !_size.height.isFinite) return;
       _dirty = false;
+      if (_program == null) {
+        // Keep palette transitions alive even on devices without the shader.
+        if (_image == null) setState(() {});
+        return;
+      }
       unawaited(_render());
     });
   }
@@ -458,6 +463,17 @@ class _MeshBackgroundState extends State<MeshBackground> {
       f(0); // grain
       f(1); // dpr
       f(glow);
+      // These six centers and gaussian radii depend only on time. Compute
+      // them once per frame, rather than evaluating 18 sines per fragment.
+      const homes = [(0.15, 0.2), (0.5, 0.15), (0.85, 0.2),
+        (0.15, 0.8), (0.5, 0.85), (0.85, 0.8)];
+      for (var j = 0; j < homes.length; j++) {
+        final (x, y) = homes[j];
+        f(x + 0.16 * math.sin(time * (0.11 + 0.017 * j) + j * 1.9));
+        f(y + 0.14 * math.sin(time * (0.083 + 0.013 * j) * 2.0 + j * 2.7));
+        final r = 0.42 + 0.05 * math.sin(time * 0.13 + j);
+        f(1 / (r * r));
+      }
       final rec = ui.PictureRecorder();
       Canvas(rec).drawRect(
         Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()),
@@ -487,6 +503,7 @@ class _MeshBackgroundState extends State<MeshBackground> {
         _reportedError = true;
         debugPrint('Цвета обложки: кадр не создан: $e');
       }
+      if (mounted && _enabled && _image == null) setState(() {});
     } finally {
       picture?.dispose();
       _busy = false;
