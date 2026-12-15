@@ -39,8 +39,8 @@ class PerfLog {
 
   static void configureImageCache({bool lowMemory = false}) {
     final cache = PaintingBinding.instance.imageCache;
-    cache.maximumSizeBytes = (lowMemory ? 24 : 48) * 1024 * 1024;
-    cache.maximumSize = lowMemory ? 180 : 350;
+    cache.maximumSizeBytes = (lowMemory ? 12 : 32) * 1024 * 1024;
+    cache.maximumSize = lowMemory ? 100 : 240;
   }
 
   static void reportMemory() {
@@ -104,6 +104,9 @@ class PerfLog {
       glassMs: avg(_glassUs, _glassFrames),
       meshWidth: _meshWidth, meshHeight: _meshHeight, level: _meshLevel,
       rssMiB: kIsWeb ? 0 : ProcessInfo.currentRss / (1024 * 1024),
+      imageCacheMiB: PaintingBinding.instance.imageCache.currentSizeBytes / 1048576,
+      liveImages: PaintingBinding.instance.imageCache.liveImageCount,
+      memoryDetails: memoryDetails?.call() ?? '',
     );
     _sampleFrames = _sampleBuild = _sampleRaster = _sampleSlow = _sampleMax = 0;
     _meshFrames = _meshUs = _glassFrames = _glassUs = 0;
@@ -152,11 +155,14 @@ class PerfLog {
 
 class PerfSample {
   final double fps, meshFps, buildMs, rasterMs, maxMs, meshMs, rssMiB;
-  final double glassFps, glassMs;
+  final double glassFps, glassMs, imageCacheMiB;
+  final int liveImages;
+  final String memoryDetails;
   final int slow, meshWidth, meshHeight, level;
   const PerfSample({required this.fps, required this.meshFps,
     required this.buildMs, required this.rasterMs, required this.maxMs,
     required this.slow, required this.meshMs, required this.glassFps,
     required this.glassMs, required this.meshWidth,
-    required this.meshHeight, required this.level, required this.rssMiB});
+    required this.meshHeight, required this.level, required this.rssMiB, required this.imageCacheMiB,
+    required this.liveImages, required this.memoryDetails});
 }
