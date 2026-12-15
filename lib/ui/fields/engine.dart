@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import '../../core/perf.dart';
 
 import 'oklab.dart';
 import 'palette.dart';
@@ -25,9 +26,9 @@ enum FieldProfile {
 
 /// Качество фона: сначала падает разрешение промежуточного кадра, эстетика остаётся
 enum FieldQuality {
-  high('Высокое', 2.5, 30),
-  balanced('Сбалансированное', 3.2, 24),
-  low('Низкое', 4.5, 15),
+  high('Высокое', 3.0, 24),
+  balanced('Сбалансированное', 4.0, 15),
+  low('Низкое', 5.5, 10),
   still('Статичное', 3.2, 12),
   off('Выключено', 6, 1);
 
@@ -525,7 +526,13 @@ class FieldsEngine {
         quality == FieldQuality.off) return;
     _compositionAspect = (logical.width / logical.height).clamp(.45, 3.5).toDouble();
     final down = quality.down * _adaptiveDown;
-    final scale = math.min(dpr / down, math.sqrt(1500000.0 / (logical.width * logical.height)));
+    final budget = switch (quality) {
+      FieldQuality.high => 500000.0,
+      FieldQuality.balanced => 260000.0,
+      _ => 120000.0,
+    };
+    final scale = math.min(math.min(dpr, 1.5) / down,
+        math.sqrt(budget / (logical.width * logical.height)));
     final w = math.max(8, (logical.width * scale).ceil());
     final h = math.max(8, (logical.height * scale).ceil());
     _rendering = true;
@@ -555,6 +562,9 @@ class FieldsEngine {
       final old = frame.value;
       frame.value = FieldsFrame(img, logical);
       old?.image.dispose();
+      PerfLog.meshFrame(w, h, timer.elapsedMicroseconds,
+          quality == FieldQuality.high ? 0 : quality == FieldQuality.balanced ? 1 : 2);
+      reportRasterMicros(timer.elapsedMicroseconds);
       renderMs = renderMs * 0.9 + timer.elapsedMicroseconds / 1000 * 0.1;
       _frames++;
       final since = DateTime.now().difference(_fpsAt).inMilliseconds;
