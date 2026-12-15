@@ -181,13 +181,21 @@ class _CinemaPageState extends State<CinemaPage> {
             right: 23 + 48 + 4,
             bottom: 24,
             child: IconButton(
-              tooltip: !_lyrics ? 'Показать текст' : none
-                  ? 'Искать текст заново'
-                  : (state == 'loading' && !_found ? 'Ищем текст…' : (_lyrics ? 'Скрыть текст' : 'Показать текст')),
-              onPressed: _lyrics && none && t != null ? () => _ask(t, refresh: true) : _toggleLyrics,
-              icon: Icon(Icons.lyrics_outlined, color: showLyrics ? C.text.withValues(alpha: 0.55) : C.text.withValues(alpha: 0.28)),
+              tooltip: _lyrics ? 'Скрыть текст' : 'Показать текст',
+              onPressed: _toggleLyrics,
+              icon: Icon(Icons.lyrics_outlined, color: _lyrics ? C.text.withValues(alpha: 0.55) : C.text.withValues(alpha: 0.28)),
             ),
           ),
+          if (_lyrics && none && t != null)
+            Positioned(
+              right: 23 + 2 * (48 + 4),
+              bottom: 24,
+              child: IconButton(
+                tooltip: 'Искать текст заново',
+                onPressed: () => _ask(t, refresh: true),
+                icon: Icon(Icons.refresh_rounded, color: C.text.withValues(alpha: 0.55)),
+              ),
+            ),
         ]);
       },
     );
