@@ -22,6 +22,7 @@ import 'core/vps/vps_download_host.dart';
 import 'core/vps/vps_jam.dart';
 import 'core/vps/vps_presence.dart';
 import 'ui/theme.dart';
+import 'ui/glass_popup.dart' show GlassSelect;
 import 'core/models.dart';
 import 'core/player.dart';
 import 'core/vps/api.dart';
@@ -412,8 +413,8 @@ class _VpsDesktopState extends State<VpsDesktop> {
           const SizedBox(height:8),
           TextField(controller:input,decoration:const InputDecoration(labelText:'Ссылка или запрос')),
           Row(children:[
-            DropdownButton<String>(value:provider,items:[for(final e in providers.entries)DropdownMenuItem(value:e.key,child:Text(e.value))],
-              onChanged:(v){if(v!=null)refresh(()=>provider=v);}),
+            GlassSelect<String>(value:provider,options:[for(final e in providers.entries)(e.key,e.value)],
+              onChanged:(v)=>refresh(()=>provider=v)),
             const SizedBox(width:12),
             Expanded(child:CheckboxListTile(value:makePlaylist,title:const Text('Создать плейлист'),
               onChanged:(v)=>refresh(()=>makePlaylist=v??true))),
@@ -662,9 +663,9 @@ class _VpsDesktopState extends State<VpsDesktop> {
         IconButton(onPressed:_following?null:p.cycleRepeat,icon:Icon(p.repeat==RepeatSetting.one?Icons.repeat_one:Icons.repeat,
           color:p.repeat!=RepeatSetting.off?Theme.of(context).colorScheme.primary:null)),
         SizedBox(width:120,child:Slider(value:p.volume.clamp(0,100).toDouble(),max:100,onChanged:(v)=>p.setVolume(v,save:true))),
-        SizedBox(width:135,child:DropdownButton<int>(value:p.settings.crossfadeSec,
-          items:[for(var i=0;i<=10;i++)DropdownMenuItem(value:i,child:Text('Fade $i с'))],
-          onChanged:(v){if(v!=null){p.settings.crossfadeSec=v;unawaited(p.lib.saveSettings());setState((){});}})),
+        SizedBox(width:135,child:GlassSelect<int>(value:p.settings.crossfadeSec,
+          options:[for(var i=0;i<=10;i++)(i,'Fade $i с')],
+          onChanged:(v){p.settings.crossfadeSec=v;unawaited(p.lib.saveSettings());setState((){});})),
       ]),
     ]));
   }
