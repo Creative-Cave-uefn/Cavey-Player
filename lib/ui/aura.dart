@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../core/perf.dart';
+
 /// «Переливы»: GPU-шейдер shaders/aura.frag — размытые радужные дуги на тёмном фоне.
 /// Им рисуется фон Cavey Wrapped и (если выбрано в «Внешнем виде») фон всего плеера.
 
@@ -334,6 +336,45 @@ class MeshPaletteTransition extends ChangeNotifier {
   }
 }
 
+/// Hysteresis prevents quality oscillation due to a single slow frame.
+/// Latency includes queueing and rasterization; it is not GPU utilization.
+class MeshQualityController {
+  static const scales = [0.25, 0.1875, 0.125];
+  static const limits = [640.0, 480.0, 320.0];
+  int _level = 0;
+  int _slow = 0, _fast = 0;
+  int get level => _level;
+
+  (int, int) dimensions(Size size) {
+    final scale = math.min(scales[_level], limits[_level] / size.longestSide);
+    return (math.max(1, (size.width * scale).ceil()),
+        math.max(1, (size.height * scale).ceil()));
+  }
+
+  /// Degrade quickly after sustained pressure; recover much more slowly.
+  bool record(Duration latency) {
+    final us = latency.inMicroseconds;
+    if (us > 24000) {
+      _slow++;
+      _fast = 0;
+    } else if (us < 8000) {
+      _fast++;
+      _slow = 0;
+    } else {
+      _slow = _fast = 0;
+    }
+    if (_slow >= 6 && _level < scales.length - 1) {
+      _level++;
+    } else if (_fast >= 180 && _level > 0) {
+      _level--;
+    } else {
+      return false;
+    }
+    _slow = _fast = 0;
+    return true;
+  }
+}
+
 class MeshShader {
   static Future<ui.FragmentProgram?>? _loading;
 
@@ -378,6 +419,7 @@ class _MeshBackgroundState extends State<MeshBackground> {
   bool _queued = false;
   bool _dirty = true;
   bool _reportedError = false;
+  final _quality = MeshQualityController();
   int _lastWidth = 0, _lastHeight = 0;
   double? _lastClock, _lastGlow;
   MeshColors? _lastColors;
@@ -444,9 +486,8 @@ class _MeshBackgroundState extends State<MeshBackground> {
   Future<void> _render() async {
     // The effect has no fine detail. Keep the existing quarter-resolution
     // sampling, and bound the surface on very large/high-resolution windows.
-    final scale = math.min(0.25, 640 / _size.longestSide);
-    final sw = math.max(1, (_size.width * scale).ceil());
-    final sh = math.max(1, (_size.height * scale).ceil());
+    final (sw, sh) = _quality.dimensions(_size);
+    final level = _quality.level;
     final time = widget.clock.value;
     final glow = widget.glow;
     final palette = widget.palette;
@@ -456,6 +497,7 @@ class _MeshBackgroundState extends State<MeshBackground> {
         (_lastColors?.same(pal) ?? false)) return;
 
     _busy = true;
+    final timer = Stopwatch()..start();
     palette.beginFrame(this);
     ui.Picture? picture;
     try {
@@ -492,10 +534,17 @@ class _MeshBackgroundState extends State<MeshBackground> {
       );
       picture = rec.endRecording();
       final frame = await picture.toImage(sw, sh);
+      timer.stop();
       if (!mounted || !_enabled) {
         frame.dispose();
         _dirty = true;
         return;
+      }
+      PerfLog.meshFrame(sw, sh, timer.elapsedMicroseconds, level);
+      // Avoid changing resolution mid-transition; this also keeps isolated
+      // stalls while loading covers from lowering the quality unnecessarily.
+      if (!palette.isAnimating && _quality.record(timer.elapsed)) {
+        _dirty = true;
       }
       // RawImage gives its render object its own image handle. Release our
       // previous handle when replacing the retained frame.
