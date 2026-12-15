@@ -455,9 +455,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     } else {
       _still?.cancel();
       // Other background or effects disabled: release the shared scene immediately.
-      final old = _fields.frame.value;
-      _fields.frame.value = null;
-      old?.image.dispose();
+      _fields.releaseVisualResources();
     }
   }
 
@@ -522,13 +520,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (p == null || box is! RenderBox || !box.hasSize) return;
     _fields.reducedMotion = _reduceMotion || AmbientScope.mode.value == 'still';
     if (_fields.quality == FieldQuality.off) {
-      if (_fields.frame.value != null) {
-        final old = _fields.frame.value;
-        _fields.frame.value = null;
-        old?.image.dispose();
+      if (_fields.frame.value != null || _fields.rendering) {
+        _fields.releaseVisualResources();
       }
       return;
     }
+    // Do not advance the palette/geometry through frames never displayed.
+    if (_fields.rendering) return;
     final react = p.playing && !_fields.reducedMotion && _fields.quality != FieldQuality.still && _fields.musicReaction.value > 0;
     _fields.step(dt, speed: _speed, playing: p.playing, bands: react ? BeatTracker.of(p).bands() : null);
     _fields.render(box.size, dpr: MediaQuery.devicePixelRatioOf(context));
@@ -560,10 +558,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       if (fields) _fieldsFrame(step);
       if (!p.playing && (_speed - target).abs() < 0.03 && _speed < 0.2) {
         _settled = true;
-        if (fields) _kickStill();
       }
     }
     _updateTicker();
+    if (fields && _settled && !(_player?.playing ?? false)) _kickStill();
   }
 
   void _trackTempo() {
