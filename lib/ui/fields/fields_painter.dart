@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import '../../core/visibility.dart';
+import '../../core/perf.dart';
 
 import 'engine.dart';
 
@@ -45,7 +46,7 @@ class FieldsPainter extends CustomPainter {
   final ui.FragmentShader Function(ui.FragmentProgram)? shaderOf;
   final VoidCallback? releaseShader;
   FieldsPainter({required this.engine, required this.bright, required this.dpr,
-    this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab, FieldsEngine.visualReady, windowFocused]));
+    this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab, FieldsEngine.visualReady, windowFocused, RenderDiagnostics.disabled]));
 
   ui.FragmentShader? _grain;
   void _releaseGrain() {
@@ -70,7 +71,7 @@ class FieldsPainter extends CustomPainter {
       return;
     }
     final program = FieldsEngine.grainProgram;
-    final amount = engine.grainAmount;
+    final amount = RenderDiagnostics.enabled(RenderFeature.grain) ? engine.grainAmount : 0.0;
     final fullGrain = engine.quality == FieldQuality.high && windowFocused.value || engine.lab.enabled;
     if (program != null && amount > 0 && fullGrain) {
       final g = shaderOf?.call(program) ?? (_grain ??= program.fragmentShader());
