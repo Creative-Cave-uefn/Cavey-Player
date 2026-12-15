@@ -18,6 +18,9 @@ import '../core/store.dart' show Settings;
 import '../core/updater.dart';
 import 'sources_view.dart';
 import 'ambient.dart';
+import 'appearance_sections.dart';
+import 'prism.dart';
+import 'fields/engine.dart' show FieldQuality;
 import 'player_bar.dart' show SeekEdgeSample, seekEdgeWave, seekWaveLength, seekWaveMin, seekWaveMax;
 import 'migration_ui.dart';
 import 'vps_account_view.dart';
@@ -203,7 +206,7 @@ class _AccountsPageState extends State<AccountsPage> {
         ];
         final List<Widget> page = switch (tab) {
           'playback' => const [_PlaybackSection(), gap, _KaraokeSection()],
-          'look' => const [_AccentSection(), gap, _SeekEdgeSection(), gap, _LookSection()],
+          'look' => const [_LookSection(key: ValueKey('appearance-settings'))],
           'account' => [
               ...accountsBlock,
               gap,
@@ -263,6 +266,14 @@ class _AccountsPageState extends State<AccountsPage> {
               // Настройки занимают только левую часть окна: на широком экране строки не растягиваются на всю ширину
               final content = (box.maxWidth * 0.52).clamp(520.0, 960.0);
               final right = (box.maxWidth - 36 - content).clamp(36.0, 100000.0);
+              if (tab == 'look') {
+                // Fixed heading and section navigation, only the active body scrolls.
+                // Never restore offsets from the old full-page scroll view.
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(36, 20, right, 12),
+                  child: page.single,
+                );
+              }
               return ListView(
                 key: PageStorageKey('settings:$tab'),
                 padding: EdgeInsets.fromLTRB(36, 28, right, 40),
@@ -1204,7 +1215,7 @@ class _AccentSectionState extends State<_AccentSection> {
         app.settings.view['accent'] = C.accentHex(c);
       }
     });
-    C.setAccent(c ?? C.defaultAccent);
+    C.setAccent(c ?? themeAccent(app.settings));
     rebuildEverything();
     await app.lib.saveSettings();
     // Значок в трее и у окна — сразу в новом цвете
@@ -1460,83 +1471,202 @@ class _SeekEdgeSectionState extends State<_SeekEdgeSection> {
 }
 
 class _LookSection extends StatefulWidget {
-  const _LookSection();
+  const _LookSection({super.key});
   @override
   State<_LookSection> createState() => _LookSectionState();
 }
 
 class _LookSectionState extends State<_LookSection> {
+  /// Рисунок или палитра «Призмы» сменились: сохраняем и красим акцент в цвет темы (если свой не выбран)
+  void _applyThemeAccent(AppServices app) {
+    final accent = themeAccent(app.settings);
+    if (accent != C.accent) {
+      C.setAccent(accent);
+      rebuildEverything();
+      unawaited(app.refreshAppIcon());
+    }
+    app.lib.saveSettings();
+  }
+
+  static const _fieldDefaults = <String, double>{
+    'ambient.bright': 1.0,
+    'fields.grain': 1.0,
+    'fields.optics': 1.0,
+    'fields.glassGrain': 1.0,
+    'fields.frost': 1.0,
+    'fields.refraction': 1.0,
+    'fields.transmission': 1.0,
+  };
+  static const _presets = <String, List<double>>{
+    'film': [1, 1, 1, 1, 1, 1, 1],
+    'clean': [1, .2, .5, .2, .65, .65, 1],
+    'prism': [1.2, .85, 1.65, .8, .75, 1.35, 1.1],
+    'calm': [.65, .65, .4, .8, 1.2, .55, .8],
+  };
+
   @override
   Widget build(BuildContext context) {
     final app = Services.of(context);
-    final (bright, contrast) = AmbientScope.lookOf(app.settings);
+    final settings = app.settings;
+    final (bright, contrast) = AmbientScope.lookOf(settings);
+    final style = AmbientScope.styleOf(settings);
+    final fields = style == 'fields';
+    double value(String key, [double max = 2]) {
+      final v = settings.viewNum(key, 1);
+      return v.isFinite ? v.clamp(0.0, max).toDouble() : 1.0;
+    }
+    void sync() {
+      AmbientScope.look.value = AmbientScope.lookOf(settings);
+      AmbientScope.syncFieldsLook(settings);
+    }
+    void save() { app.lib.saveSettings(); }
     void set(String key, double v) {
-      setState(() => app.settings.view[key] = v.toStringAsFixed(2));
-      AmbientScope.look.value = AmbientScope.lookOf(app.settings);
+      setState(() => settings.view[key] = v.toStringAsFixed(2));
+      sync();
+    }
+    void reset(Iterable<String> keys) {
+      setState(() {
+        for (final key in keys) { settings.view.remove(key); }
+      });
+      sync();
+      save();
+    }
+    void applyPreset(String id) {
+      final values = _presets[id];
+      if (values == null) return;
+      setState(() {
+        var i = 0;
+        for (final key in _fieldDefaults.keys) {
+          settings.view[key] = values[i++].toStringAsFixed(2);
+        }
+      });
+      sync();
+      save();
+    }
+    var preset = 'custom';
+    for (final entry in _presets.entries) {
+      var i = 0;
+      if (_fieldDefaults.keys.every((key) => (value(key) - entry.value[i++]).abs() < .005)) {
+        preset = entry.key;
+        break;
+      }
     }
 
-    Widget row(String label, String key, double v, double min, double max) => Row(children: [
-          SizedBox(width: 110, child: Text(label, style: const TextStyle(color: C.muted))),
-          Expanded(
-            child: Slider(
-              value: v,
-              min: min,
-              max: max,
-              onChanged: (x) => set(key, x),
-              onChangeEnd: (_) => app.lib.saveSettings(),
-            ),
+    Widget slider(String label, String key, double v, double min, double max, String hint) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(color: C.text))),
+          Text('${(v * 100).round()}%', style: const TextStyle(color: C.muted)),
+          IconButton(
+            tooltip: 'Сбросить параметр',
+            onPressed: (v - (key == 'fields.musicReaction' ? 0 : 1)).abs() < .005 ? null : () => reset([key]),
+            icon: const Icon(Icons.restart_alt_rounded, size: 18),
+            visualDensity: VisualDensity.compact,
           ),
-          SizedBox(width: 56, child: Text('${(v * 100).round()}%', textAlign: TextAlign.right, style: const TextStyle(color: C.muted))),
-        ]);
-
+        ]),
+        Slider(key: ValueKey('appearance-slider:$key'), value: v.clamp(min, max).toDouble(), min: min, max: max,
+          divisions: ((max - min) * 20).round(),
+          onChanged: (x) => set(key, x), onChangeEnd: (_) => save()),
+        Text(hint, style: const TextStyle(color: C.faint, fontSize: 12)),
+      ]),
+    );
+    Widget section(String title, List<Widget> children) => Container(
+      key: ValueKey('appearance-card:$title'),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(16)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: display(20)), const SizedBox(height: 12), ...children,
+      ]),
+    );
+    Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
+      Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(color: C.muted)),
+        DropdownButton<String>(key: ValueKey('appearance-dropdown:$title'), isExpanded: true,
+          value: options.any((item) => item.$1 == current) ? current : (options.isEmpty ? null : options.first.$1),
+          items: [for (final (id, label) in options) DropdownMenuItem(value: id, child: Text(label, overflow: TextOverflow.ellipsis))],
+          onChanged: (v) { if (v != null) change(v); }),
+      ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Flexible(child: Text('Фон', style: display(20))),
-        const Spacer(),
-        if (bright != 1 || contrast != 1)
-          TextButton(
-            onPressed: () {
-              setState(() {
-                app.settings.view.remove('ambient.bright');
-                app.settings.view.remove('ambient.contrast');
-              });
-              AmbientScope.look.value = AmbientScope.lookOf(app.settings);
-              app.lib.saveSettings();
-            },
-            child: const Text('Как было'),
-          ),
+        Expanded(child: Text('Оформление', style: display(24))),
+        TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast', 'fields.musicReaction']),
+          icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Сбросить эффекты')),
       ]),
-      const SizedBox(height: 4),
-      row('Яркость', 'ambient.bright', bright, 0.4, 1.8),
-      row('Контраст', 'ambient.contrast', contrast, 0.5, 1.8),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        const Text('Рисунок:', style: TextStyle(color: C.muted)),
-        for (final (id, label) in const [('aura', 'Цвета обложки'), ('cover', 'Размытая обложка')])
-          ChoiceChip(
-            label: Text(label),
-            selected: AmbientScope.styleOf(app.settings) == id,
-            onSelected: (_) {
-              setState(() => app.settings.view['ambient.style'] = id);
-              AmbientScope.style.value = id;
-              app.lib.saveSettings();
-            },
-          ),
-      ]),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        const Text('Движение:', style: TextStyle(color: C.muted)),
-        for (final (id, label) in const [('live', 'Живой'), ('calm', 'Спокойный'), ('still', 'Неподвижный')])
-          ChoiceChip(
-            label: Text(label),
-            selected: AmbientScope.modeOf(app.settings) == id,
-            onSelected: (_) {
-              setState(() => app.settings.view['ambient.mode'] = id);
-              AmbientScope.mode.value = id;
-              app.lib.saveSettings();
-            },
-          ),
-      ]),
+      const Text('Изменения видны сразу. Настройки сохраняются автоматически.', style: TextStyle(color: C.muted)),
+      const SizedBox(height: 14),
+      Expanded(child: AppearanceSectionSwitcher(
+        builder: (context, group) {
+          switch (group) {
+            case AppearanceSection.background:
+              return section('Фон', [
+        dropdown('Тип фона', style, const [('fields', 'Живой свет'), ('aura', 'Цвета обложки'),
+          ('cover', 'Размытая обложка'), ('prism', 'Призма')], (id) {
+          setState(() => settings.view['ambient.style'] = id);
+          AmbientScope.style.value = id;
+          _applyThemeAccent(app);
+        }),
+        if (fields) dropdown('Стиль', preset, const [('film', 'Фотографический'),
+          ('clean', 'Чистый'), ('prism', 'Призматический'), ('calm', 'Спокойный'), ('custom', 'Пользовательский')], applyPreset),
+        if (style == 'prism') dropdown('Палитра', PrismPalette.idOf(settings),
+          [for (final (id, label, _) in PrismPalette.choices) (id, label)], (id) {
+          setState(() => settings.view['ambient.prism'] = id);
+          AmbientScope.prism.value = id;
+          _applyThemeAccent(app);
+        }),
+        slider(fields ? 'Интенсивность света' : 'Яркость', 'ambient.bright', bright, .4, 1.8,
+          fields ? 'Управляет светом до тонального сжатия, не яркостью интерфейса.' : 'Яркость выбранного фона.'),
+        if (!fields) slider('Контраст', 'ambient.contrast', contrast, .5, 1.8, 'Разница между светлыми и тёмными областями.'),
+        if (fields) ...[
+          slider('Зернистость', 'fields.grain', value('fields.grain'), 0, 2, 'Фотографическая фактура, в том числе в тенях.'),
+          ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительная оптика'), children: [
+            slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, 'Локальное разделение спектра на световых границах.'),
+          ]),
+        ],
+              ]);
+            case AppearanceSection.glass:
+              return section('Стекло', [
+        slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
+        slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость; также меняет размытие всплывающих окон.'),
+        ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
+          if (fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off)
+            slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Преломление живого света в фасках плеера и боковой панели.'),
+          if (!fields || FieldQuality.parse(settings.view['ambient.quality']) == FieldQuality.off)
+            const Text('Преломление доступно только с включённым «Живым светом».', style: TextStyle(color: C.faint, fontSize: 12)),
+          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
+        ]),
+              ]);
+            case AppearanceSection.motion:
+              return section('Движение и качество', [
+        dropdown('Движение фона', AmbientScope.modeOf(settings),
+          const [('live', 'Живое'), ('calm', 'Спокойное'), ('still', 'Неподвижное')], (id) {
+          setState(() => settings.view['ambient.mode'] = id);
+          AmbientScope.mode.value = id;
+          save();
+        }),
+        if (fields) slider('Реакция на музыку', 'fields.musicReaction', settings.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble(), 0, 2, '0% — автономное движение, без запуска анализа звука. Более высокие значения усиливают реакцию на ритм.'),
+        if (fields) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Качество рендеринга'),
+          subtitle: Text(FieldQuality.parse(settings.view['ambient.quality']).label),
+          children: [
+            dropdown('Профиль качества', FieldQuality.parse(settings.view['ambient.quality']).name,
+              [for (final q in FieldQuality.values) (q.name, q.label)], (id) {
+                setState(() => settings.view['ambient.quality'] = id);
+                AmbientScope.quality.value = id;
+                save();
+              }),
+            const Text('Высокое — цель 30 FPS. Сбалансированное — 24 FPS. Разрешение автоматически снижается при нагрузке.',
+              style: TextStyle(color: C.faint, fontSize: 12)),
+          ]),
+              ]);
+            case AppearanceSection.interface:
+              return const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [_AccentSection(), SizedBox(height: 28), _SeekEdgeSection()],
+              );
+          }
+        },
+      )),
     ]);
   }
 }

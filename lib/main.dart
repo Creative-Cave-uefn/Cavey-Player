@@ -13,6 +13,9 @@ import 'vps_main.dart' as vps;
 import 'ui/smooth_scroll.dart';
 import 'core/autostart.dart';
 import 'core/log.dart';
+import 'core/perf.dart';
+import 'core/beat_map.dart';
+import 'core/visibility.dart';
 import 'core/share_link.dart';
 import 'core/single_instance.dart';
 import 'core/window_style.dart';
@@ -69,7 +72,15 @@ Future<void> main(List<String> args) async {
     } catch (e) {
       AppLog.warn('Окно: управление не запустилось', e);
     }
+    PerfLog.configureImageCache();
     final app = await AppServices.create();
+    PerfLog.memoryDetails = () => 'обложки ${(app.covers.memoryBytes / 1048576).toStringAsFixed(1)} МиБ, '
+        'ритм ${(BeatTracker.of(app.player).memoryBytes / 1048576).toStringAsFixed(1)} МиБ';
+    app.covers.setLowMemory(windowAway.value);
+    windowAway.addListener(() {
+      PerfLog.configureImageCache(lowMemory: windowAway.value);
+      app.covers.setLowMemory(windowAway.value);
+    });
     if (link != null) app.incomingLink.value = link;
     runApp(CavePlayerApp(app: app));
     if (startInTray && Platform.isWindows) unawaited(_hideToTray(app));

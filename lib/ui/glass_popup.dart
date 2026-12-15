@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'fields/glass.dart';
 import 'theme.dart';
 
 /// Матовое стекло для всего, что всплывает поверх страниц: окна, меню, уведомления.
@@ -28,31 +29,16 @@ class GlassPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = BorderRadius.circular(radius);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: r,
-        boxShadow: shadow ?? const [BoxShadow(color: Color(0x59000000), blurRadius: 30, offset: Offset(0, 12))],
-      ),
-      child: ClipRRect(
-        borderRadius: r,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur, tileMode: TileMode.mirror),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: r,
-              // Лёгкий блик сверху — стекло, а не просто тёмная плашка
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color.alphaBlend(const Color(0x14FFFFFF), tint), tint],
-              ),
-              border: Border.all(color: border ?? C.line),
-            ),
-            child: padding == null ? child : Padding(padding: padding!, child: child),
-          ),
-        ),
-      ),
+    // Микротравлёное стекло поверх размытого содержимого: окна — Frosted, меню и подсказки — Dense Satin
+    final base = blur >= 26 ? GlassMaterial.modal : GlassMaterial.menu;
+    return EtchedGlass(
+      material: base.overlayTint(tint),
+      radius: radius,
+      padding: padding,
+      backdropBlur: blur,
+      border: border ?? C.line,
+      shadow: shadow ?? const [BoxShadow(color: Color(0x59000000), blurRadius: 30, offset: Offset(0, 12))],
+      child: child,
     );
   }
 }

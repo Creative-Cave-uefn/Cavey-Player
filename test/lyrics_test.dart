@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:cave_player/core/lyrics.dart';
 import 'package:cave_player/core/models.dart';
 
@@ -102,7 +104,9 @@ void main() {
       final service = LyricsService(dir);
       final t = track('Песня', 'Группа');
       File('${dir.path}${Platform.pathSeparator}${LyricsService.keyFor(t)}.json')
-          .writeAsStringSync(jsonEncode({'syncedLyrics': '[00:01.00]Раз'}));
+          .writeAsStringSync(jsonEncode({'syncedLyrics': '[00:01.00]Раз',
+            'qualityRetryAfter': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+            'qualityDurationMs': 100000}));
       var calls = 0;
       service.addListener(() => calls++);
       expect(service.known(t), isFalse);
@@ -117,6 +121,21 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
+  test('Cached AMLL TTML preserves source and word timing', () async {
+    final dir = await Directory.systemTemp.createTemp('amll-cache');
+    try {
+      final service = LyricsService(dir);
+      final t = track('Example', 'Artist', 'Album');
+      const xml = '<tt><body><p begin="1s" end="3s"><span begin="1s" end="2s">a</span> <span begin="2s" end="3s">b</span></p></body></tt>';
+      final file = File([dir.path, LyricsService.keyFor(t) + '.json'].join(Platform.pathSeparator));
+      await file.writeAsString(jsonEncode({'amllTtml': xml}));
+      final result = await service.forTrack(t, const Duration(seconds: 100));
+      expect(result?.origin, 'amll');
+      expect(result?.lines.single.text, 'a b');
+      expect(result?.lines.single.words?.last.start.inSeconds, 2);
+    } finally { await dir.delete(recursive: true); }
+  });
+
   test('Cached Better Lyrics TTML preserves syllable timing', () async {
     final dir = await Directory.systemTemp.createTemp('better-cache');
     try {
@@ -129,6 +148,119 @@ void main() {
       expect(result?.lines.single.text, 'a b');
       expect(result?.lines.single.words?.last.start.inSeconds, 2);
     } finally { await dir.delete(recursive: true); }
+  });
+
+  test('legacy line cache is displayed then upgraded automatically', () async {
+    final dir = await Directory.systemTemp.createTemp('lyrics-upgrade');
+    final t = track('Example', 'Artist', 'Album');
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.betterlyrics.org') {
+        return http.Response(jsonEncode({'ttml':
+          '<tt><body><p begin="1s" end="3s"><span begin="1s" end="3s">New</span></p></body></tt>'}), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    try {
+      final service = LyricsService(dir, client: client);
+      await File('${dir.path}/${LyricsService.keyFor(t)}.json')
+          .writeAsString(jsonEncode({'syncedLyrics': '[00:01.00]Old'}));
+      final seen = <String>[];
+      service.addListener(() {
+        final text = service.cached(t)?.lines.firstOrNull?.text;
+        if (text != null) seen.add(text);
+      });
+      final result = await service.forTrack(t, const Duration(seconds: 10));
+      expect(seen, contains('Old'));
+      expect(result?.lines.single.text, 'New');
+      expect(result?.lines.single.words, isNotEmpty);
+      expect(service.cached(t)?.lines.single.text, 'New');
+    } finally { client.close(); await dir.delete(recursive: true); }
+  });
+
+  test('line-only Better Lyrics does not block higher-quality LiriQo', () async {
+    final dir = await Directory.systemTemp.createTemp('lyrics-provider-upgrade');
+    final t = track('Example', 'Artist', 'Album');
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.betterlyrics.org' && req.url.path == '/getLyrics') {
+        return http.Response(jsonEncode({'ttml':
+          '<tt><body><p begin="1s" end="3s">Old</p></body></tt>'}), 200);
+      }
+      if (req.url.host == 'api.liriqo-alfarrizi.my.id') {
+        expect(req.url.queryParameters.containsKey('fast'), isFalse);
+        return http.Response(jsonEncode({
+          'metadata': {'title': 'Example', 'artist': 'Artist', 'duration': 10},
+          'primary': {'provider': 'qq', 'timed': [
+            {'text': 'New', 'start': 1000, 'end': 3000, 'words': [
+              {'text': 'New', 'start': 1000, 'end': 3000}]}]}
+        }), 200);
+      }
+      return http.Response('{}', 404);
+    });
+    try {
+      final service = LyricsService(dir, client: client);
+      final result = await service.forTrack(t, const Duration(seconds: 10));
+      expect(result?.lines.single.text, 'New');
+      expect(result?.lines.single.words, isNotEmpty);
+    } finally { client.close(); await dir.delete(recursive: true); }
+  });
+
+  test('Joji credits, compact headings and inline names are removed without shifting timing', () {
+    final source = Lyrics([
+      const LyricLine(Duration.zero, 'Lyrics by: Author'),
+      const LyricLine(Duration(milliseconds: 100), 'Joji:'),
+      const LyricLine(Duration(seconds: 1), 'Joji : Hello', [
+        KWord(0, 4, Duration(seconds: 1), Duration(milliseconds: 1200)),
+        KWord(7, 12, Duration(milliseconds: 1200), Duration(seconds: 2)),
+      ]),
+      const LyricLine(Duration(seconds: 3), 'Listen: I am here'),
+      const LyricLine(Duration(seconds: 4), '[Joji]'),
+      const LyricLine(Duration(seconds: 5), 'Next'),
+    ], synced: true, origin: 'betterlyrics');
+    final cleaned = source.withoutCredits(['Joji']);
+    expect(cleaned.lines.map((l) => l.text), ['Hello', 'Listen: I am here', 'Next']);
+    expect(cleaned.lines.first.speaker, 'Joji');
+    expect(cleaned.lines.first.words!.single.from, 0);
+    expect(cleaned.lines.first.words!.single.to, 5);
+    expect(cleaned.lines.first.words!.single.start, const Duration(milliseconds: 1200));
+    expect(source.lines.length, 6);
+  });
+
+  test('technical metadata and section headings are not vocal lines', () {
+    final source=Lyrics([
+      const LyricLine(Duration.zero,'[ar:Joji]'),
+      const LyricLine(Duration.zero,'作詞：Writer'),
+      const LyricLine(Duration.zero,'Artist: Joji'),
+      const LyricLine(Duration.zero,'Lyrics by Writer'),
+      const LyricLine(Duration(seconds:1),'[Verse 1: Joji]'),
+      const LyricLine(Duration(seconds:2),'Listen: I am here',[
+        KWord(0,6,Duration(seconds:2),Duration(seconds:3)),
+      ]),
+      const LyricLine(Duration(seconds:3),'(I am here)'),
+    ],synced:true);
+    final clean=source.withoutCredits(['Joji']);
+    expect(clean.lines.map((l)=>l.text),['Listen: I am here','(I am here)']);
+    expect(clean.lines.first.words!.single.start,const Duration(seconds:2));
+    expect(identical(clean.withoutCredits(['Joji']),clean),isTrue);
+  });
+
+  test('old cached TTML is cleaned on first display, no manual refresh needed', () async {
+    final dir = await Directory.systemTemp.createTemp('lyrics-credits-cache');
+    final t = track('Example', 'Joji', 'Album');
+    final client = MockClient((req) async => throw StateError('cached text must not fetch'));
+    try {
+      final service = LyricsService(dir, client: client);
+      final file = File('${dir.path}/${LyricsService.keyFor(t)}.json');
+      await file.writeAsString(jsonEncode({'betterLyrics':
+        '<tt><body><p begin="0s" end="1s">Composed by: Writer</p>'
+        '<p begin="1s" end="2s">Joji:</p>'
+        '<p begin="2s" end="4s">Joji : <span begin="2s" end="4s">Hello</span></p>'
+        '</body></tt>'}));
+      final result = await service.forTrack(t, const Duration(seconds: 10));
+      expect(result?.lines.single.text, 'Hello');
+      expect(result?.lines.single.words?.single.from, 0);
+      expect(result?.lines.single.words?.single.end.inSeconds, 4);
+      expect(await file.readAsString(), contains('Composed by'));
+    } finally { client.close(); await dir.delete(recursive: true); }
   });
 
 }

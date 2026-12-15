@@ -83,7 +83,7 @@ class BetterLyrics {
     return Duration(milliseconds: (seconds * 1000).round());
   }
 
-  static Lyrics? parse(String raw) {
+  static Lyrics? parse(String raw, {String origin = 'betterlyrics'}) {
     if (raw.length > 2 * 1024 * 1024) return null;
     XmlDocument doc;
     try { doc = XmlDocument.parse(raw); } catch (_) { return null; }
@@ -91,8 +91,18 @@ class BetterLyrics {
     if (bodies.isEmpty) return null;
     final lines = <LyricLine>[];
     for (final p in bodies.first.descendants.whereType<XmlElement>().where((e) => e.name.local == 'p')) {
-      final lineStart = time(p.getAttribute('begin'));
-      final lineEnd = time(p.getAttribute('end'));
+      String? attr(XmlElement e, String name) {
+        for (final a in e.attributes) {
+          if (a.name.local == name) return a.value;
+        }
+        return null;
+      }
+      bool nonVocalRole(String? role) => const {'x-translation','x-roman','x-romanization','x-credit','x-credits','x-metadata','x-meta','x-artist','x-title','x-composer','x-lyricist','x-comment','x-annotation'}.contains(role?.toLowerCase());
+      if (nonVocalRole(attr(p,'role'))) continue;
+      final backgroundNodes = <XmlElement>[];
+      void parseLine(XmlElement root, {bool background = false}) {
+      final lineStart = time(root.getAttribute('begin'));
+      final lineEnd = time(root.getAttribute('end'));
       final text = StringBuffer();
       final words = <KWord>[];
       void append(String value, Duration? start, Duration? end, bool timed) {
@@ -106,27 +116,40 @@ class BetterLyrics {
         if (node is XmlText) { append(node.value, start, end, timed); return; }
         if (node is XmlCDATA) { append(node.value, start, end, timed); return; }
         if (node is! XmlElement) return;
+        final role = attr(node, 'role');
+        if (nonVocalRole(role)) return;
+        if (role == 'x-bg') {
+          if (!background) backgroundNodes.add(node);
+          return;
+        }
         if (node.name.local == 'br') { append('\n', null, null, false); return; }
         final a = time(node.getAttribute('begin')) ?? start;
         final b = time(node.getAttribute('end')) ?? end;
         final ownTiming = node.name.local == 'span' && node.getAttribute('begin') != null && a != null && b != null;
         for (final child in node.children) { visit(child, a, b, timed || ownTiming); }
       }
-      for (final child in p.children) { visit(child, lineStart, lineEnd, false); }
+      for (final child in root.children) { visit(child, lineStart, lineEnd, background); }
       final full = text.toString();
       final leading = full.length - full.trimLeft().length;
       final trimmed = full.trim();
-      if (trimmed.isEmpty) continue;
+      if (trimmed.isEmpty) return;
       final adjusted = <KWord>[
         for (final w in words)
           if (w.to > leading && w.from < leading + trimmed.length)
             KWord((w.from - leading).clamp(0, trimmed.length), (w.to - leading).clamp(0, trimmed.length), w.start, w.end),
       ];
-      lines.add(LyricLine(lineStart ?? (adjusted.isEmpty ? null : adjusted.first.start), trimmed, adjusted.isEmpty ? null : adjusted));
+      final start = lineStart ?? (adjusted.isEmpty ? null : adjusted.first.start);
+      // Untimed background annotations must not make the entire song unsynced.
+      if (background && start == null) return;
+      lines.add(LyricLine(start, trimmed, adjusted.isEmpty ? null : adjusted,
+          lineEnd, background, attr(root, 'agent') ?? attr(p, 'agent')));
+      }
+      parseLine(p, background: attr(p, 'role') == 'x-bg');
+      for (final node in backgroundNodes) { parseLine(node, background: true); }
     }
     if (lines.isEmpty) return null;
     final synced = lines.every((l) => l.at != null);
     if (synced) lines.sort((a, b) => a.at!.compareTo(b.at!));
-    return Lyrics(synced ? lines : [for (final l in lines) LyricLine(null, l.text)], synced: synced, origin: 'betterlyrics');
+    return Lyrics(synced ? lines : [for (final l in lines) LyricLine(null, l.text)], synced: synced, origin: origin);
   }
 }

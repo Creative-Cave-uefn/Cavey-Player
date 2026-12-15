@@ -8,11 +8,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../app.dart';
+import '../core/beat_map.dart';
 import '../core/player.dart';
 import '../core/store.dart';
 import '../core/visibility.dart';
 import 'aura.dart';
 import 'capped_ticker.dart';
+import 'fields/engine.dart';
+import 'fields/fields_painter.dart';
+import 'fields/palette.dart';
+import 'prism.dart';
 import 'theme.dart';
 
 /// Откуда фон берёт картинку. Профиль (исполнитель, человек) важнее трека:
@@ -63,16 +68,42 @@ class AmbientScope {
     return m == 'calm' || m == 'still' ? m : 'live';
   }
 
-  /// Каким фон рисуется: 'aura' — переливы (шейдер, цвета из обложки), 'cover' — размытая обложка
-  static final ValueNotifier<String> style = ValueNotifier('aura');
+  /// Каким фон рисуется: 'fields' — «Живой свет» (оптические цветовые поля, см. fields/), 'aura' — переливы
+  /// (шейдер, цвета из обложки), 'cover' — размытая обложка, 'prism' — тема «Призма» (см. prism.dart)
+  static final ValueNotifier<String> style = ValueNotifier('fields');
 
-  static String styleOf(Settings s) => s.viewOf('ambient.style', 'aura') == 'cover' ? 'cover' : 'aura';
+  static String styleOf(Settings s) {
+    final v = s.viewOf('ambient.style', 'fields');
+    // Визуализатор «Рельеф» убран — его место занял «Живой свет»
+    return v == 'cover' || v == 'prism' || v == 'aura' ? v : 'fields';
+  }
+
+  /// Качество «Живого света»: high, balanced, low, still, off (см. FieldQuality)
+  static final ValueNotifier<String> quality = ValueNotifier('balanced');
+
+  /// Палитра «Призмы»: 'cobalt', 'amethyst', 'ember' или 'cover' — по обложке
+  static final ValueNotifier<String> prism = ValueNotifier('cobalt');
 
   /// Настройка фона: (яркость, контраст), 1 — как есть. Меняется в настройках и сразу видна
   static final ValueNotifier<(double, double)> look = ValueNotifier((1.0, 1.0));
 
   static (double, double) lookOf(Settings s) =>
       (s.viewNum('ambient.bright', 1).clamp(0.4, 1.8).toDouble(), s.viewNum('ambient.contrast', 1).clamp(0.5, 1.8).toDouble());
+
+  static void syncFieldsLook(Settings s) {
+    double value(String key, double max) {
+      final v = s.viewNum(key, 1);
+      return v.isFinite ? v.clamp(0.0, max).toDouble() : 1.0;
+    }
+    final engine = FieldsEngine.instance;
+    engine.appearance.value = (
+      lookOf(s).$1, value('fields.grain', 2.0), value('fields.optics', 2.0), value('fields.glassGrain', 2.0),
+    );
+    engine.musicReaction.value = s.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble();
+    engine.glassOptics.value = (
+      value('fields.frost', 2.0), value('fields.refraction', 2.0), value('fields.transmission', 1.25),
+    );
+  }
 
   /// Яркость умножает цвет, контраст растягивает его от середины
   static ColorFilter filter(double bright, double contrast) {
@@ -292,9 +323,38 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   static final Expando<MeshColors> _meshOf = Expando();
   final MeshPaletteTransition _palette = MeshPaletteTransition();
   int _auraSeq = 0;
+  bool get _usesMeshPalette => AmbientScope.style.value == 'aura' ||
+      AmbientScope.style.value == 'prism';
+
+  MeshColors _auraNow() => _palette.current;
+
+  /// Анализ обложек для «Живого света»: считается один раз на картинку, по исходнику до размытия
+  final Map<String, ArtworkInfo> _artCache = {};
+  ArtworkInfo? _currentArt;
+  (String, String, ArtworkInfo?, FieldProfile)? _fed;
+
+  void _trimArtCache([int limit = 96]) {
+    while (_artCache.length > limit) { _artCache.remove(_artCache.keys.first); }
+  }
+
+  /// Трек и обложка → палитра и ДНК «Живого света». Профиль (страница исполнителя) задаёт свой ключ
+  void _feedFields() {
+    if (!_isFields) return;
+    final over = AmbientScope.override.value;
+    final t = _player?.current;
+    final album = over != null ? 'page:${over.key}' : t == null ? '' :
+        t.album.isNotEmpty ? '${t.albumArtist.isNotEmpty ? t.albumArtist : t.artist}|${t.album}' : 'single:${t.id}';
+    final track = over?.key ?? t?.id ?? '';
+    final next = (album, track, _currentArt, _fields.profile);
+    if (_fed == next) return;
+    _fed = next;
+    _fields.setTrack(albumKey: album, trackKey: track, art: _currentArt);
+    _kickStill();
+  }
 
   /// Картинка фона сменилась: новые цвета переливов, переход плавный
   Future<void> _retint() async {
+    if (_isFields) { _feedFields(); return; } // No parallel mesh crossfade while rendering Living Fields.
     final seq = ++_auraSeq;
     final sourceSeq = _seq;
     final img = _image;
@@ -308,12 +368,28 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     } else {
       target = MeshColors.fallback;
     }
-    if (!mounted || seq != _auraSeq || sourceSeq != _seq) return;
+    if (!mounted || _windowHidden || _isFields || seq != _auraSeq || sourceSeq != _seq) return;
     _palette.retarget(target, animate: !_reduceMotion);
     _updateTicker();
   }
 
-  static final Map<String, ui.Image> _cache = {};
+  final Map<String, ui.Image> _cache = {};
+  bool? _sourceFieldsOnly;
+
+  void _releaseImage(ui.Image image) {
+    final blob = _blob[image];
+    _blob[image] = null;
+    blob?.dispose();
+    image.dispose();
+  }
+
+  void _trimBackgroundCache([int limit = 12]) {
+    while (_cache.length > limit) {
+      final keys = _cache.keys.where((k) => !identical(_cache[k], _image));
+      if (keys.isEmpty) break;
+      _releaseImage(_cache.remove(keys.first)!);
+    }
+  }
 
   /// Мягкое «пятно» той же картинки с прозрачными краями — для плавающих слоёв
   static final Expando<ui.Image> _blob = Expando();
@@ -328,6 +404,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   String? _bpmFor;
   PlayerController? _player;
 
+  bool get _windowHidden => _hidden || windowAway.value;
   bool _hidden = false; // окно свёрнуто или спрятано в трей
   bool _reduceMotion = false;
 
@@ -337,9 +414,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final paletteMoving = _palette.isAnimating && AmbientScope.style.value == 'aura';
-    final mute = _hidden || _reduceMotion || AmbientScope.suspended.value ||
-        windowAway.value || ((still || paused) && !paletteMoving);
+    final paletteMoving = _usesMeshPalette && _palette.isAnimating;
+    final mute = _windowHidden || _reduceMotion || AmbientScope.suspended.value ||
+        ((still || paused) && !paletteMoving) ||
+        (_isFields && (_fields.quality == FieldQuality.still || _fields.quality == FieldQuality.off));
     if (_player?.playing ?? false) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
@@ -349,6 +427,113 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   bool _settled = false;
 
+  /// «Живой свет»: один движок на приложение — его кадр рисует фон и сэмплирует стекло
+  final FieldsEngine _fields = FieldsEngine.instance;
+
+  bool get _isFields => AmbientScope.style.value == 'fields';
+
+  /// «Живой свет»: собственная частота, независимая от анимации интерфейса.
+  void _styleChanged() {
+    _fields.quality = FieldQuality.parse(AmbientScope.quality.value);
+    final t = _ticker;
+    if (t is CappedTicker) {
+      t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 66000);
+    }
+    _updateTicker();
+    if (_sourceFieldsOnly != null && _sourceFieldsOnly != _isFields) {
+      unawaited(_sync());
+    }
+    if (_isFields) {
+      _auraSeq++;
+      _palette.finish();
+    } else {
+      unawaited(_retint());
+    }
+    if (_isFields && _fields.quality != FieldQuality.off) {
+      FieldsEngine.ensureLoaded();
+      _kickStill();
+    } else {
+      _still?.cancel();
+      // Other background or effects disabled: release the shared scene immediately.
+      final old = _fields.frame.value;
+      _fields.frame.value = null;
+      old?.image.dispose();
+    }
+  }
+
+  /// Тикер стоит (пауза, неподвижный фон, «меньше движения»), а трек или экран сменились: досчитываем переход
+  /// короткой серией кадров, пока он не уляжется — фон не застывает на прошлой обложке
+  Timer? _still;
+  int _stillAge = 0;
+  int _stillQuiet = 0;
+
+  void _visualVisibilityChanged() {
+    _updateTicker();
+    if (_windowHidden || AmbientScope.suspended.value) {
+      _still?.cancel();
+      _trimBackgroundCache(3);
+      _trimArtCache(24);
+      if (_windowHidden) {
+        // In-flight visual loads may finish, but cannot publish stale results.
+        _seq++;
+        _auraSeq++;
+        _key = null;
+        _sourceFieldsOnly = null;
+        _retryTimer?.cancel();
+        _retryTimer = null;
+        _fields.releaseVisualResources();
+      }
+    } else {
+      unawaited(_sync());
+      _kickStill();
+    }
+  }
+
+  void _kickStill() {
+    if (!_isFields || _fields.quality == FieldQuality.off || !mounted || _hidden || windowAway.value || AmbientScope.suspended.value) return;
+    final t = _ticker;
+    if (t is CappedTicker && !t.muted && _fields.frame.value != null) return;
+    // Keep an active timer alive when dragging a slider; continuous input must not starve rendering.
+    _stillQuiet = 0;
+    if (_still?.isActive ?? false) return;
+    _stillAge = 0;
+    _still = Timer.periodic(const Duration(milliseconds: 80), (timer) {
+      if (!mounted || !_isFields || _hidden || windowAway.value || AmbientScope.suspended.value) return timer.cancel();
+      _fieldsFrame(0.08);
+      final tk = _ticker;
+      final running = tk is CappedTicker && !tk.muted;
+      _stillAge++;
+      _stillQuiet++;
+      if (running || (_stillQuiet > 8 && !_fields.settling) || _stillAge > 90) timer.cancel();
+    });
+  }
+
+  void _reportFieldTimings(List<ui.FrameTiming> timings) {
+    if (!_isFields || _hidden || windowAway.value || AmbientScope.suspended.value) return;
+    if (_ticker?.muted ?? true) return;
+    for (final timing in timings) {
+      _fields.reportRasterMicros(timing.rasterDuration.inMicroseconds);
+    }
+  }
+
+  void _fieldsFrame(double dt) {
+    final p = _player;
+    final box = context.findRenderObject();
+    if (p == null || box is! RenderBox || !box.hasSize) return;
+    _fields.reducedMotion = _reduceMotion || AmbientScope.mode.value == 'still';
+    if (_fields.quality == FieldQuality.off) {
+      if (_fields.frame.value != null) {
+        final old = _fields.frame.value;
+        _fields.frame.value = null;
+        old?.image.dispose();
+      }
+      return;
+    }
+    final react = p.playing && !_fields.reducedMotion && _fields.quality != FieldQuality.still && _fields.musicReaction.value > 0;
+    _fields.step(dt, speed: _speed, playing: p.playing, bands: react ? BeatTracker.of(p).bands() : null);
+    _fields.render(box.size, dpr: MediaQuery.devicePixelRatioOf(context));
+  }
+
   void _onTick(Duration elapsed) {
     final last = _lastTick;
     if (last == null) {
@@ -357,14 +542,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     }
     final dt = (elapsed - last).inMicroseconds / 1e6;
     final calm = AmbientScope.mode.value == 'calm';
-    final paletteMoving = _palette.isAnimating &&
-        AmbientScope.style.value == 'aura';
-    if (dt < (calm && !paletteMoving ? 1 / 9 : 1 / 17)) return;
+    final fields = _isFields;
+    final paletteMoving = _usesMeshPalette && _palette.isAnimating;
+    final fps = fields ? _fields.quality.fps : 15;
+    if (dt < (calm && !paletteMoving ? 1 / 9 : 1 / (fps + 3))) return;
     _lastTick = elapsed;
-    // A long raster stall or resume must not complete the transition in one
-    // frame. Motion and palette use a bounded, visible animation delta.
     final step = math.min(dt, 0.1);
-    _palette.advance(step);
+    if (!fields) _palette.advance(step);
     final p = _player;
     if (p != null && AmbientScope.mode.value != 'still' &&
         (p.playing || !_settled)) {
@@ -372,10 +556,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       final tempo = bpm == null ? 1.0 : (bpm / 105).clamp(0.55, 2.2).toDouble();
       final target = (p.playing ? tempo : 0.12) * (calm ? 0.5 : 1.0);
       _speed += (target - _speed) * math.min(1.0, dt * 0.8);
-      // A deliberately lower refresh rate must not slow down the motion.
-      _clock.value += math.min(dt, 0.2) * _speed;
+      _clock.value += (fields ? step : math.min(dt, 0.2)) * _speed;
+      if (fields) _fieldsFrame(step);
       if (!p.playing && (_speed - target).abs() < 0.03 && _speed < 0.2) {
         _settled = true;
+        if (fields) _kickStill();
       }
     }
     _updateTicker();
@@ -392,8 +577,6 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       if (mounted && _bpmFor == id) _bpm = b;
     });
   }
-
-  static final List<String> _order = [];
 
   String? _key;
   ui.Image? _image;
@@ -416,17 +599,36 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (_unlisten != null) return;
     final player = _player = Services.of(context).player;
     AmbientScope.look.value = AmbientScope.lookOf(Services.of(context).settings);
+    AmbientScope.syncFieldsLook(Services.of(context).settings);
+    _fields.appearance.addListener(_kickStill);
+    _fields.musicReaction.addListener(_kickStill);
+    _fields.lab.addListener(_kickStill);
+    SchedulerBinding.instance.addTimingsCallback(_reportFieldTimings);
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
-    AmbientScope.mode.addListener(_updateTicker);
-    AmbientScope.style.addListener(_updateTicker);
-    AmbientScope.suspended.addListener(_updateTicker);
-    windowAway.addListener(_updateTicker);
+    AmbientScope.prism.value = PrismPalette.idOf(Services.of(context).settings);
+    AmbientScope.quality.value = Services.of(context).settings.viewOf('ambient.quality', 'balanced');
+    AmbientScope.style.addListener(_styleChanged);
+    AmbientScope.quality.addListener(_styleChanged);
+    AmbientScope.mode.addListener(_visualVisibilityChanged);
+    AmbientScope.suspended.addListener(_visualVisibilityChanged);
+    windowAway.addListener(_visualVisibilityChanged);
     final covers = Services.of(context).covers;
+    String? lastTrack;
+    bool? lastPlaying;
+    String? lastOverride;
     void changed() {
+      final track = player.current?.id;
+      final playing = player.playing;
+      final override = AmbientScope.override.value?.key;
+      if (track == lastTrack && playing == lastPlaying && override == lastOverride) return;
+      lastTrack = track;
+      lastPlaying = playing;
+      lastOverride = override;
       _sync();
       _trackTempo();
       _updateTicker();
+      _kickStill();
     }
 
     // Обложка догрузилась позже, чем трек включился: фон без картинки пробует ещё раз
@@ -435,12 +637,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       if (k == null) return;
       // Вместо нужной картинки (баннер профиля) сейчас запасной цвет: баннер мог догрузиться — смотрим сразу
       final showingFallback = _attemptsFor == k;
-      if (!showingFallback && (_image != null || _color != null)) return;
+      if (!showingFallback && (_image != null || _currentArt != null || _color != null)) return;
       // Сигналы от обложек частые (прокрутка списков) — повторяем не чаще раза в 8 секунд (для запасного цвета — в 1,5)
       final last = _retried[k];
       final gap = showingFallback ? const Duration(milliseconds: 1500) : const Duration(seconds: 8);
       if (last != null && DateTime.now().difference(last) < gap) return;
       _retried[k] = DateTime.now();
+      while (_retried.length > 128) { _retried.remove(_retried.keys.first); }
       _key = null;
       _sync();
     }
@@ -459,40 +662,56 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _sync();
     _trackTempo();
     // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
-    _ticker = CappedTicker(_onTick,
-        interval: const Duration(milliseconds: 66),
-        intervalOf: () {
-          if (_palette.isAnimating && AmbientScope.style.value == 'aura') {
-            return const Duration(milliseconds: 66);
-          }
-          if (!windowFocused.value || AmbientScope.mode.value == 'calm') {
-            return const Duration(milliseconds: 125);
-          }
-          return const Duration(milliseconds: 66);
-        })..start();
-    _updateTicker();
+    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66),
+      intervalOf: () {
+        if (_isFields) return Duration(microseconds: (1000000 / _fields.quality.fps).round());
+        if (_usesMeshPalette && _palette.isAnimating) return const Duration(milliseconds: 66);
+        if (!windowFocused.value || AmbientScope.mode.value == 'calm') return const Duration(milliseconds: 125);
+        return const Duration(milliseconds: 66);
+      })..start();
+    _styleChanged();
     WidgetsBinding.instance.addObserver(this);
   }
 
   /// Г8: окно свёрнуто или спрятано в трей — фон не рисует кадры
   @override
+  void didHaveMemoryPressure() {
+    _trimBackgroundCache(1);
+    _trimArtCache(8);
+    if (_windowHidden) _fields.releaseVisualResources();
+    if (mounted) Services.of(context).covers.trimMemory(aggressive: true);
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _hidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
-    _updateTicker();
+    _visualVisibilityChanged();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
-    AmbientScope.mode.removeListener(_updateTicker);
-    AmbientScope.style.removeListener(_updateTicker);
-    AmbientScope.suspended.removeListener(_updateTicker);
-    windowAway.removeListener(_updateTicker);
+    _fields.appearance.removeListener(_kickStill);
+    _fields.musicReaction.removeListener(_kickStill);
+    _fields.lab.removeListener(_kickStill);
+    SchedulerBinding.instance.removeTimingsCallback(_reportFieldTimings);
+    AmbientScope.mode.removeListener(_visualVisibilityChanged);
+    AmbientScope.style.removeListener(_styleChanged);
+    AmbientScope.quality.removeListener(_styleChanged);
+    _still?.cancel();
+    AmbientScope.suspended.removeListener(_visualVisibilityChanged);
+    windowAway.removeListener(_visualVisibilityChanged);
     _unlisten?.call();
     _ticker?.dispose();
     _palette.dispose();
     _clock.dispose();
+    for (final image in _cache.values) { _releaseImage(image); }
+    _cache.clear();
+    _artCache.clear();
+    _currentArt = null;
+    _image = null;
+    _fields.releaseVisualResources();
     super.dispose();
   }
 
@@ -507,59 +726,109 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   }
 
   Future<void> _sync() async {
+    if (!mounted || _windowHidden) return;
     final pending = _syncSource();
     final sourceSeq = _seq;
     final changed = await pending;
-    if (mounted && changed && sourceSeq == _seq) unawaited(_retint());
+    if (!mounted || _windowHidden || sourceSeq != _seq) return;
+    if (_isFields) {
+      _feedFields(); // No-op when track, palette and profile are unchanged.
+    } else if (changed) {
+      unawaited(_retint());
+    }
   }
 
   Future<bool> _syncSource() async {
     final src = AmbientScope.override.value ?? _trackSource();
-    if (src?.key == _key) return false;
+    final fieldsOnly = _isFields;
+    if (src?.key == _key && fieldsOnly == _sourceFieldsOnly) return false;
+    _sourceFieldsOnly = fieldsOnly;
     _key = src?.key;
     final seq = ++_seq;
     final primary = src;
     var s = src;
     while (s != null) {
-      final hit = _cache[s.key];
+      final cacheKey = s.key;
+      if (fieldsOnly) {
+        final cachedArt = _artCache.remove(cacheKey);
+        if (cachedArt != null) {
+          _artCache[cacheKey] = cachedArt;
+          setState(() {
+            _currentArt = cachedArt;
+            _image = null;
+            _color = null;
+          });
+          _markFallback(primary, !identical(s, primary));
+          return true;
+        }
+      }
+      final hit = fieldsOnly ? null : _cache.remove(cacheKey);
+      if (hit != null) _cache[cacheKey] = hit;
       if (hit != null) {
         setState(() {
           _image = hit;
+          _currentArt = null;
           _color = null;
         });
         _markFallback(primary, !identical(s, primary));
         return true;
       }
       ui.Image? img;
+      ArtworkInfo? art;
       try {
         final b = s.bytes;
         final u = s.url;
+        ui.Image? decoded;
         if (b != null) {
           final bytes = await b();
-          if (bytes != null) img = await _blurred(await _decode(bytes));
+          if (!mounted || seq != _seq) return false;
+          if (bytes != null) decoded = await _decode(bytes);
         } else if (u != null) {
           final link = await u();
-          if (link != null && link.isNotEmpty) img = await _blurred(await _fromUrl(link));
+          if (!mounted || seq != _seq) return false;
+          if (link != null && link.isNotEmpty) decoded = await _fromUrl(link);
+        }
+        if (decoded != null) {
+          if (!mounted || seq != _seq) { decoded.dispose(); return false; }
+          if (fieldsOnly) {
+            try { art = await ArtworkInfo.of(decoded); }
+            finally { decoded.dispose(); }
+          } else {
+            img = await _blurred(decoded);
+          }
         }
       } catch (_) {}
-      // Готовую картинку запоминаем, даже если трек уже сменился: вернёмся к нему — фон появится сразу
-      if (img != null && !_cache.containsKey(s.key)) {
-        _cache[s.key] = img;
-        _order.add(s.key);
-        if (_order.length > 24) _cache.remove(_order.removeAt(0));
+      // Stale asynchronous results have no owner. Do not retain them.
+      if (!mounted || seq != _seq) {
+        if (img != null) _releaseImage(img);
+        return false;
       }
-      if (!mounted || seq != _seq) return false;
-      if (img != null) {
+      if (art != null) {
+        _artCache[cacheKey] = art;
+        _trimArtCache();
         setState(() {
-          _image = img;
+          _currentArt = art;
+          _image = null;
           _color = null;
         });
+        _markFallback(primary, !identical(s, primary));
+        return true;
+      }
+      if (img != null) {
+        _cache[cacheKey] = img;
+        setState(() {
+          _image = img;
+          _currentArt = null;
+          _color = null;
+        });
+        _trimBackgroundCache(windowAway.value ? 3 : 12);
         _markFallback(primary, !identical(s, primary));
         return true;
       }
       if (s.color != null) {
         setState(() {
           _image = null;
+          _currentArt = null;
           _color = s!.color;
         });
         _markFallback(primary, true);
@@ -570,6 +839,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (!mounted || seq != _seq) return false;
     setState(() {
       _image = null;
+      _currentArt = null;
       _color = null;
     });
     _markFallback(primary, true);
@@ -608,9 +878,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   static Future<ui.Image?> _decode(Uint8List bytes) async {
     final codec = await ui.instantiateImageCodec(bytes, targetWidth: 64);
-    final frame = await codec.getNextFrame();
-    codec.dispose();
-    return frame.image;
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
   }
 
   /// Фото по адресу: маленькой копией, через обычный кеш картинок Flutter
@@ -627,11 +899,16 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       stream.removeListener(listener);
     });
     stream.addListener(listener);
-    return done.future.timeout(const Duration(seconds: 15), onTimeout: () => null);
+    return done.future.timeout(const Duration(seconds: 15), onTimeout: () {
+      stream.removeListener(listener);
+      if (!done.isCompleted) done.complete(null);
+      return null;
+    });
   }
 
   static Future<ui.Image?> _blurred(ui.Image? src) async {
     if (src == null) return null;
+    ui.Image? ownedBase;
     try {
       const size = 288.0; // крупнее — меньше ступенек при растягивании на всё окно
       final rec = ui.PictureRecorder();
@@ -642,7 +919,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       // Чуть шире холста, чтобы края размытия не темнели
       canvas.drawImageRect(src, Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
           const Rect.fromLTWH(-44, -44, size + 88, size + 88), paint);
-      final base = await rec.endRecording().toImage(size.toInt(), size.toInt());
+      final picture = rec.endRecording();
+      final ui.Image base;
+      try { base = await picture.toImage(size.toInt(), size.toInt()); }
+      finally { picture.dispose(); }
+      ownedBase = base;
       _meshOf[base] = await meshColorsOf(src);
       // Пятно: та же картинка, но края уходят в прозрачность — плавающие слои без видимых границ
       final rec2 = ui.PictureRecorder();
@@ -655,9 +936,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
           ..blendMode = BlendMode.dstIn
           ..shader = RadialGradient(colors: smoothFadeColors(Colors.white), stops: smoothFadeStops()).createShader(r),
       );
-      _blob[base] = await rec2.endRecording().toImage(size.toInt(), size.toInt());
+      final picture2 = rec2.endRecording();
+      try { _blob[base] = await picture2.toImage(size.toInt(), size.toInt()); }
+      finally { picture2.dispose(); }
       return base;
     } catch (_) {
+      ownedBase?.dispose();
       return null;
     } finally {
       src.dispose();
@@ -674,7 +958,33 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
         // отдельным слоем поверх всего окна на каждый кадр
         ValueListenableBuilder<String>(
           valueListenable: AmbientScope.style,
-          builder: (context, style, cover) => style != 'aura'
+          builder: (context, style, cover) => style == 'fields'
+              ? ValueListenableBuilder<(double, double)>(
+                  valueListenable: AmbientScope.look,
+                  builder: (context, look, _) => FieldsSurface(
+                    engine: _fields,
+                    bright: 1.0,
+                    dpr: MediaQuery.devicePixelRatioOf(context),
+                  ),
+                )
+              : style == 'prism'
+              ? ValueListenableBuilder<(double, double)>(
+                  valueListenable: AmbientScope.look,
+                  builder: (context, look, _) => ValueListenableBuilder<String>(
+                    valueListenable: AmbientScope.prism,
+                    builder: (context, id, _) => CustomPaint(
+                      painter: PrismPainter(
+                        clock: _clock,
+                        palette: () => PrismPalette.fixed(id) ?? PrismPalette.fromMesh(_auraNow()),
+                        glow: look.$1,
+                        dpr: MediaQuery.devicePixelRatioOf(context),
+                        repaint: Listenable.merge([_clock, _palette]),
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                )
+              : style != 'aura'
               ? cover!
               : ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
@@ -699,10 +1009,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                       colorFilter: filter,
                       child: _color != null ? _ColorGlow(color: _color!) : const _BrandGlow(),
                     )
-                  : CustomPaint(
+                  : _LivingImage(
                       key: ValueKey(img),
-                      painter: _LivingPainter(img, _blob[img] ?? img, _clock, filter),
-                      child: const SizedBox.expand(),
+                      base: img, blob: _blob[img] ?? img, clock: _clock, filter: filter,
                     ),
             );
           },
@@ -712,16 +1021,21 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
         RepaintBoundary(
           child: Stack(fit: StackFit.expand, children: [
         // В кинотеатре фон ярче: часть затемнения убираем
-        ValueListenableBuilder<bool>(
-          valueListenable: AmbientScope.vivid,
-          builder: (context, vivid, _) => AnimatedOpacity(
+        // «Призма» и так почти чёрная — общее затемнение ей не нужно, иначе свет тускнеет до серого
+        ListenableBuilder(
+          listenable: Listenable.merge([AmbientScope.vivid, AmbientScope.style]),
+          builder: (context, _) => AnimatedOpacity(
             duration: const Duration(milliseconds: 600),
-            opacity: vivid ? 0 : 1,
+            opacity: AmbientScope.vivid.value || AmbientScope.style.value == 'prism' || AmbientScope.style.value == 'fields' ? 0 : 1,
             child: const ColoredBox(color: Color(0x4D000000)),
           ),
         ),
-        // Затемнение: снизу темнее — там плеер. Переход по плавной кривой, без ступенек
-        DecoratedBox(
+        // Затемнение: снизу темнее — там плеер. Переход по плавной кривой, без ступенек.
+        // «Живому свету» оно не нужно: свет у плеера и панели ограничивает сам шейдер, читаемость держит стекло
+        ValueListenableBuilder<String>(
+          valueListenable: AmbientScope.style,
+          builder: (context, style, child) => style == 'fields' ? const SizedBox.shrink() : child!,
+          child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
@@ -736,6 +1050,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
               stops: smoothFadeStops(),
             ),
           ),
+        ),
         ),
         // Свечение страницы — на всё окно, плавно появляется и исчезает
         ValueListenableBuilder<Color?>(
@@ -873,6 +1188,39 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
 
 /// «Живой» фон, как в Apple Music: размытая обложка в несколько слоёв — большой слой медленно вращается,
 /// два пятна плывут по восьмёркам навстречу друг другу. Узор не повторяется ровно: у слоёв разные периоды
+// AnimatedSwitcher retains outgoing widgets. Each owns independent image
+// handles, so evicting a cache entry cannot invalidate a fading frame.
+class _LivingImage extends StatefulWidget {
+  final ui.Image base, blob;
+  final ValueListenable<double> clock;
+  final ColorFilter filter;
+  const _LivingImage({super.key, required this.base, required this.blob, required this.clock, required this.filter});
+  @override
+  State<_LivingImage> createState() => _LivingImageState();
+}
+class _LivingImageState extends State<_LivingImage> {
+  late final ui.Image base = widget.base.clone();
+  late final ui.Image blob = widget.blob.clone();
+  @override
+  void initState() {
+    super.initState();
+    // Clone before a later source update can evict the cache entry.
+    base;
+    blob;
+  }
+  @override
+  void dispose() {
+    base.dispose();
+    blob.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _LivingPainter(base, blob, widget.clock, widget.filter),
+    child: const SizedBox.expand(),
+  );
+}
+
 class _LivingPainter extends CustomPainter {
   final ui.Image base;
   final ui.Image blob;

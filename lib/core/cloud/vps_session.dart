@@ -182,19 +182,56 @@ class VpsSession {
   static bool _retryable(Object e) =>
       e is SocketException || e is http.ClientException || e is HttpException || e is TimeoutException;
 
-  /// Запрос к API. GET повторяется при обрыве и 5xx; изменяющие запросы — только при 401 (после обновления токена)
+  /// Запрос к API. GET повторяется при обрыве и 5xx; изменяющие запросы — только при 401 (после обновления токена).
+  /// [firstByte] — сколько ждать заголовков ответа. Запрос, попавший в «мёртвое» соединение из пула
+  /// (сон, смена сети), иначе висит весь [timeout]: при старте трека mpv сдаётся через 30 с раньше,
+  /// чем мы успели бы повторить. Зависший запрос обрываем — сокет не вернётся в пул — и сразу повторяем.
+  /// С [firstByte] то же правило и для тела ответа: данные не шли дольше [firstByte] — обрыв и повтор.
+  /// Так ведёт себя «заморозка» зарубежных хостингов у части провайдеров РФ: первые килобайты приходят,
+  /// потом соединение молча замирает. Замирает не каждое — новое соединение обычно проходит
   Future<http.Response> send(String method, String path,
-      {Map<String, String>? query, Map<String, String>? headers, List<int>? body, Duration timeout = const Duration(seconds: 60)}) async {
+      {Map<String, String>? query,
+      Map<String, String>? headers,
+      List<int>? body,
+      Duration timeout = const Duration(seconds: 60),
+      Duration? firstByte}) async {
     final reading = method == 'GET' || method == 'HEAD';
     final attempts = reading ? 5 : 2;
     var refreshed = false;
     for (var attempt = 0;; attempt++) {
-      final req = http.Request(method, url(path, query))..headers['Authorization'] = 'Bearer ${await token(force: refreshed)}';
+      final abort = Completer<void>();
+      void cancel() {
+        if (!abort.isCompleted) abort.complete();
+      }
+
+      final req = http.AbortableRequest(method, url(path, query), abortTrigger: abort.future)
+        ..headers['Authorization'] = 'Bearer ${await token(force: refreshed)}';
       if (headers != null) req.headers.addAll(headers);
       if (body != null) req.bodyBytes = body;
       http.Response res;
       try {
-        res = await http.Response.fromStream(await _http.send(req).timeout(timeout)).timeout(timeout);
+        final streamed = await _http.send(req).timeout(firstByte ?? timeout, onTimeout: () {
+          cancel();
+          throw TimeoutException('Сервер Cavey не начал отвечать', firstByte ?? timeout);
+        });
+        Stream<List<int>> data = streamed.stream;
+        if (firstByte != null) {
+          data = data.timeout(firstByte, onTimeout: (sink) {
+            cancel();
+            sink.addError(TimeoutException('Ответ сервера Cavey замер', firstByte));
+            sink.close();
+          });
+        }
+        final bytes = await http.ByteStream(data).toBytes().timeout(timeout, onTimeout: () {
+          cancel();
+          throw TimeoutException('Ответ сервера Cavey оборвался', timeout);
+        });
+        res = http.Response.bytes(bytes, streamed.statusCode,
+            request: streamed.request,
+            headers: streamed.headers,
+            isRedirect: streamed.isRedirect,
+            persistentConnection: streamed.persistentConnection,
+            reasonPhrase: streamed.reasonPhrase);
       } catch (e) {
         if (reading && _retryable(e) && attempt + 1 < attempts) {
           await Future<void>.delayed(DriveApi.retryDelay(attempt));

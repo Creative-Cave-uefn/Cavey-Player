@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../core/store.dart' show Settings;
 import 'shell.dart';
+import 'fields/glass.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -156,9 +157,10 @@ class _Tab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: selected ? C.text : C.raised,
-      shape: StadiumBorder(side: BorderSide(color: selected ? C.text : C.line)),
+    // Невыбранная вкладка — тонкое матовое стекло; выбранная — сплошная светлая, состояние читается сразу
+    final pill = Material(
+      color: selected ? C.text : Colors.transparent,
+      shape: StadiumBorder(side: BorderSide(color: selected ? C.text : Colors.transparent)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -175,5 +177,6 @@ class _Tab extends StatelessWidget {
         ),
       ),
     );
+    return selected ? pill : EtchedGlass(material: GlassMaterial.control, radius: 19, border: C.line, child: pill);
   }
 }

@@ -19,6 +19,8 @@ import 'accounts_view.dart';
 import 'albums_view.dart';
 import 'cinema_view.dart';
 import 'company_view.dart';
+import 'desktop_motion.dart';
+import 'smooth_scroll.dart';
 import 'download_view.dart';
 import 'foreign_deletions.dart';
 import 'library_views.dart';
@@ -46,6 +48,9 @@ import 'device_export_ui.dart';
 import 'migration_ui.dart';
 import 'pin_drag.dart';
 import 'queue_panel.dart';
+import 'fields/engine.dart' show FieldsEngine, fieldProfileFor;
+import 'fields/glass.dart';
+import 'sidebar_ink.dart';
 import 'secret_settings.dart';
 import 'wrapped_view.dart' show WrappedLauncherPage, WrappedNavGlow, wrappedEnabled, kWrappedYear;
 
@@ -167,7 +172,12 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_keepKeyFocus);
+    _nav.addListener(_fieldsProfile);
+    _fieldsProfile();
   }
+
+  /// Профиль «Живого света» по странице: медиатека спокойнее, «Сейчас играет» и итоги — выразительнее
+  void _fieldsProfile() => FieldsEngine.instance.setProfile(fieldProfileFor(_nav.value.kind));
 
   /// Фокус ушёл «в никуда» (поле ввода исчезло или потеряло фокус, закрылось окно): возвращаем его оболочке,
   /// иначе клавиши до неё не доходят и пробел перестаёт ставить паузу
@@ -330,8 +340,20 @@ class _ShellState extends State<Shell> {
   final _scrollTopVisible = ValueNotifier(false);
   ScrollPosition? _pagePos;
   Nav? _scrollNav;
+  Nav? _lastLibrary;
+  final _pageHostKey = GlobalKey<DesktopPageHostState>();
+  final _pageStorage = <(String,String?), PageStorageBucket>{};
 
-  bool _onPageScroll(ScrollNotification n) {
+  PageStorageBucket _storageFor(Nav nav) {
+    final key = (nav.kind, nav.id);
+    final bucket = _pageStorage.remove(key) ?? PageStorageBucket();
+    _pageStorage[key] = bucket;
+    while (_pageStorage.length > 32) { _pageStorage.remove(_pageStorage.keys.first); }
+    return bucket;
+  }
+
+  bool _onPageScroll(Nav owner, ScrollNotification n) {
+    if (!owner.same(_nav.value)) return false;
     // Только главная вертикальная прокрутка страницы, не ряды плиток внутри неё
     if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
     final ctx = n.context;
@@ -343,7 +365,7 @@ class _ShellState extends State<Shell> {
 
   void _scrollToTop() {
     final pos = _pagePos;
-    if (pos == null || !pos.hasPixels) return;
+    if (pos == null || !pos.hasPixels || !pos.context.storageContext.mounted || _scrollNav?.same(_nav.value) != true) return;
     final far = pos.pixels > pos.viewportDimension * 6;
     // Издалека — сначала прыжок поближе, иначе плавная прокрутка тянется секунды
     if (far) pos.jumpTo(pos.viewportDimension * 2);
@@ -355,9 +377,25 @@ class _ShellState extends State<Shell> {
     final app = Services.of(context);
     if (rememberLibraryTab(app.settings, _nav.value)) unawaited(app.lib.saveSettings());
     if (_scrollNav != null && !_nav.value.same(_scrollNav!)) {
+      final old = _pagePos;
+      if (old != null) {
+        SmoothScroll.stopFor(old);
+        if (old.hasPixels && old.context.storageContext.mounted) old.jumpTo(old.pixels);
+      }
       _scrollTopVisible.value = false;
       _pagePos = null;
+      _scrollNav = null;
     }
+    SmoothScroll.stopAutoScroll();
+    // Returning to a retained scrollable need not emit a ScrollNotification.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pos = _pageHostKey.currentState?.activeVerticalPosition;
+      if (pos == null || !pos.hasPixels || !pos.hasContentDimensions) return;
+      _pagePos = pos;
+      _scrollNav = _nav.value;
+      _scrollTopVisible.value = pos.pixels > pos.viewportDimension;
+    });
   }
 
   @override
@@ -367,6 +405,11 @@ class _ShellState extends State<Shell> {
     _keyFocus.dispose();
     if (shellNav.value == _nav) shellNav.value = null;
     _nav.removeListener(_onNavForScroll);
+    _nav.removeListener(_fieldsProfile);
+    final pos = _pagePos;
+    if (pos != null) SmoothScroll.stopFor(pos);
+    SmoothScroll.stopAutoScroll();
+    _pageStorage.clear();
     _scrollTopVisible.dispose();
     _toastTimer?.cancel();
     _hideSide?.cancel();
@@ -456,10 +499,7 @@ class _ShellState extends State<Shell> {
                               child: ClipRect(
                                 child: Material(
                                   type: MaterialType.transparency,
-                                  child: NotificationListener<ScrollNotification>(
-                                    onNotification: _onPageScroll,
-                                    child: _content(nav, compact),
-                                  ),
+                                  child: _navigationContent(nav, compact),
                                 ),
                               ),
                             ),
@@ -635,6 +675,30 @@ class _ShellState extends State<Shell> {
     if (action == null) return KeyEventResult.ignored;
     action();
     return KeyEventResult.handled;
+  }
+
+  Widget _navigationContent(Nav nav, bool compact) {
+    if (isLibraryTab(nav)) {
+      _lastLibrary = nav;
+    } else if (!const {'album','artist','artistTracks','playlist','tag','user','userLikes','userUploads'}.contains(nav.kind)) {
+      _lastLibrary = null;
+    }
+    final retained = _lastLibrary;
+    final activeId = (nav.kind, nav.id);
+    Widget page(Nav n) => PageStorage(
+      bucket: _storageFor(n),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (event) => _onPageScroll(n, event),
+        child: _content(n, compact),
+      ),
+    );
+    return DesktopPageHost(
+      key: _pageHostKey,
+      activeId: activeId,
+      active: page(nav),
+      retainedId: retained == null || retained.same(nav) ? null : (retained.kind, retained.id),
+      retained: retained == null || retained.same(nav) ? null : page(retained),
+    );
   }
 
   Widget _content(Nav nav, bool compact) {
@@ -814,15 +878,17 @@ class _SidebarHostState extends State<_SidebarHost> with SingleTickerProviderSta
           // Ширину плавно меняет сама панель (её место в окне анимируется), содержимое имеет постоянную ширину
           // и обрезается краем
           Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: C.surface, borderRadius: BorderRadius.circular(24), border: Border.all(color: C.line)),
+            child: EtchedGlass(
+              material: GlassMaterial.sidebar,
+              radius: 24,
+              border: C.line,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(24),
                 child: OverflowBox(
                   alignment: Alignment.topLeft,
                   minWidth: 240,
                   maxWidth: 240,
-                  child: _Sidebar(t: _t),
+                  child: SidebarInkLayer(child: _Sidebar(t: _t)),
                 ),
               ),
             ),
@@ -1122,8 +1188,8 @@ class _PlaylistsHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 0, 4, 4),
       child: Row(children: [
         Expanded(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
+          child: SidebarAction(
+            radius: 8,
             onTap: () => nav.go(const Nav('collection')),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
@@ -1336,14 +1402,14 @@ class _SideRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = selected ? C.text : C.muted;
-    final body = InkWell(
+    final body = SidebarAction(
       onTap: onTap,
       onSecondaryTapUp: (d) => _showSideMenu(context, entry, d.globalPosition),
-      borderRadius: BorderRadius.circular(8),
+      radius: 8,
+      background: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : Colors.transparent,
       child: Container(
         height: 46,
         padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 9),
-        decoration: BoxDecoration(color: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : null, borderRadius: BorderRadius.circular(8)),
         child: Row(
           mainAxisAlignment: compact ? MainAxisAlignment.center : MainAxisAlignment.start,
           children: [
@@ -1522,15 +1588,12 @@ class _NavItem extends StatelessWidget {
     final fade = (1 - t * 1.5).clamp(0.0, 1.0);
     // Подсветка выбранного пункта сужается вместе с панелью: 220 → 52
     final width = 220 - (220 - 52) * t;
-    Widget body = InkWell(
+    Widget body = SidebarAction(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
+      radius: 12,
+      background: selected ? Color.alphaBlend(C.accent.withAlpha(40), C.hover) : Colors.transparent,
+      child: SizedBox(
         height: 40,
-        decoration: BoxDecoration(
-          color: selected ? Color.alphaBlend(C.accent.withAlpha(40), C.hover) : null,
-          borderRadius: BorderRadius.circular(12),
-        ),
         // Содержимое всегда выложено на полную ширину, лишнее обрезает край подсветки
         child: ClipRect(
           child: OverflowBox(

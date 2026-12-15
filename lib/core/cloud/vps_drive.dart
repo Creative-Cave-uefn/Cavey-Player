@@ -156,7 +156,7 @@ class VpsDriveApi extends DriveApi {
 
   Future<Uint8List> _cipherRange(String id, int start, int endExclusive, {bool quick = false}) async {
     final res = await session.send('GET', '/v1/files/$id/content',
-        headers: {'Range': 'bytes=$start-${endExclusive - 1}'}, timeout: Duration(seconds: quick ? 20 : 60));
+        headers: {'Range': 'bytes=$start-${endExclusive - 1}'}, timeout: Duration(seconds: quick ? 20 : 60), firstByte: _firstByte);
     final version = int.tryParse(res.headers['x-cavey-version'] ?? '');
     final known = _stored[id];
     if (version != null && known != null && known.$2 != version) {
@@ -170,6 +170,11 @@ class VpsDriveApi extends DriveApi {
   /// Канал до VPS ~0,4 МБ/с на соединение: 1 МБ шёл до 2,5 с, а 256 КиБ — это ~6 с звука,
   /// за которые следующие куски успевают докачаться
   static const warmHead = v2HeaderSize + v2ChunkSize + v2TagSize;
+
+  /// Сколько ждать начала ответа на чтение куска и сколько терпеть паузу в данных. При пинге ~200 мс
+  /// и ~0,4 МБ/с данные идут без пауз; пауза дольше — соединение зависло или «заморожено» провайдером:
+  /// обрываем и повторяем на новом, пока mpv (30 с) не сдался
+  static const _firstByte = Duration(seconds: 6);
 
   /// Расшифровывающий читатель файла: проверяет каждый кусок 256 КиБ до выдачи данных.
   /// warm — для проигрывания: одним запросом берём начало файла (из ответа же узнаём размер и версию),
@@ -197,7 +202,8 @@ class VpsDriveApi extends DriveApi {
 
   Future<V2Reader> _openWarm(String id, bool quick) async {
     final timeout = Duration(seconds: quick ? 20 : 60);
-    final res = await session.send('GET', '/v1/files/$id/content', headers: {'Range': 'bytes=0-${warmHead - 1}'}, timeout: timeout);
+    final res = await session.send('GET', '/v1/files/$id/content',
+        headers: {'Range': 'bytes=0-${warmHead - 1}'}, timeout: timeout, firstByte: _firstByte);
     final head = res.bodyBytes;
     final range = RegExp(r'/(\d+)$').firstMatch(res.headers['content-range'] ?? '');
     final total = range != null ? int.parse(range[1]!) : head.length;

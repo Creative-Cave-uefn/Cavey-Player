@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import 'fields/lab_panel.dart';
 import 'theme.dart';
 import 'wrapped_view.dart';
 
@@ -81,6 +82,8 @@ class SecretSettingsPage extends StatelessWidget {
                 ]),
               ),
             ),
+            const SizedBox(height: 24),
+            const Align(alignment: Alignment.centerLeft, child: FieldsLabPanel()),
           ],
         );
       },

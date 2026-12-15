@@ -1021,6 +1021,10 @@ class PlayerController extends ChangeNotifier {
   void invalidateStream(String id) => _proxy.invalidate(id);
 
   /// Что открывать в проигрывателе: сохранённый трек играет с диска, остальные — потоком с Google Диска через прокси
+  /// Read-only media resolution for the company quiz. Does not change the main
+  /// queue, current track, playback position or listen history.
+  Future<EngineMedia> resolveClipMedia(Track track) => _mediaFor(track);
+
   Future<EngineMedia> _mediaFor(Track t) async {
     final remote=remoteMedia;
     if(remote!=null)return remote(t);

@@ -92,6 +92,10 @@ class VpsMediaProxy {
           start = int.parse(m[1]!);
           if (m[2]!.isNotEmpty) end = min(size, int.parse(m[2]!) + 1);
         }
+        // Ровно с конца файла: mpv так переспрашивает после переподключения посреди трека, уже не зная
+        // размера, и на 416 повторяет запрос по кругу — трек висит в конце. Отдаём последний байт:
+        // из Content-Range он снова узнаёт размер и спокойно получает конец файла
+        if (start == size && size > 0 && m[2]!.isEmpty) start = size - 1;
         if (start >= size || start >= end) {
           res.statusCode = HttpStatus.requestedRangeNotSatisfiable;
           res.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$size');

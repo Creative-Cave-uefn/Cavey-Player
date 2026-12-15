@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:io' show File;
 import 'dart:math' show max, min;
 
@@ -30,6 +30,7 @@ import 'theme.dart';
 import 'wave_view.dart';
 import 'widgets.dart';
 import 'glass_popup.dart';
+import 'desktop_motion.dart';
 
 /// Ctrl+F: каждое увеличение просит открытый список треков поставить курсор в поиск
 final searchRequests = ValueNotifier<int>(0);
@@ -189,6 +190,7 @@ class AlbumPage extends StatelessWidget {
           tracks: album.tracks,
           cover: album.coverTrack,
           numbered: true,
+          albumDetail: true,
           compact: compact,
           onEditCover: () => editAlbumDialog(context, album),
           editCoverTooltip: 'Изменить альбом',
@@ -363,6 +365,8 @@ class TracksPage extends StatefulWidget {
   final List<Track> coverGrid;
   final String? playlistId;
   final bool numbered;
+  /// Album detail rows omit redundant artwork and album links.
+  final bool albumDetail;
   final bool compact;
   final List<Widget> actions;
   final Widget empty;
@@ -400,6 +404,7 @@ class TracksPage extends StatefulWidget {
     this.coverGrid = const [],
     this.playlistId,
     this.numbered = false,
+    this.albumDetail = false,
     this.actions = const [],
     this.banner,
     this.onReorder,
@@ -430,7 +435,12 @@ class TracksPage extends StatefulWidget {
   State<TracksPage> createState() => _TracksPageState();
 }
 
-class _TracksPageState extends State<TracksPage> {
+class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateMixin {
+  late final AnimationController _headerMotion = AnimationController(
+    vsync: this, duration: desktopRevealDuration,
+    value: widget.numbered || widget.playlistId != null ? 0 : 1,
+  );
+  Timer? _warmTimer;
   static const _addedColW = 120.0;
   static const _uploadColW = 110.0;
 
@@ -484,20 +494,36 @@ class _TracksPageState extends State<TracksPage> {
   void initState() {
     super.initState();
     searchRequests.addListener(_focusSearch);
-    // В альбоме и плейлисте чаще всего включают первые треки — готовим их заранее
+    // Prepare the header's initial position before the first paint. Start
+    // motion only once; defer speculative track prefetch until after entrance.
     if (widget.numbered || widget.playlistId != null) {
+      // Initialise eagerly: the first rendered frame must be at progress 0.
+      _headerMotion.value = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final player = Services.of(context).player;
-        for (final t in widget.tracks.take(2)) {
-          player.warmUp(t);
+        final nav = NavScope.of(context);
+        final owner = nav.value;
+        final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        if (reduce) {
+          _headerMotion.value = 1;
+        } else {
+          _headerMotion.forward();
         }
+        _warmTimer = Timer(reduce ? Duration.zero : desktopRevealDuration + const Duration(milliseconds: 80), () {
+          if (!mounted || !owner.same(nav.value)) return;
+          final player = Services.of(context).player;
+          for (final t in widget.tracks.take(2)) {
+            player.warmUp(t);
+          }
+        });
       });
     }
   }
 
   @override
   void dispose() {
+    _warmTimer?.cancel();
+    _headerMotion.dispose();
     searchRequests.removeListener(_focusSearch);
     HardwareKeyboard.instance.removeHandler(_selectionKey);
     if (_selecting) WidgetsBinding.instance.addPostFrameCallback((_) => selectionBarOpen.value = false);
@@ -921,14 +947,15 @@ class _TracksPageState extends State<TracksPage> {
     final show = TrackColumns.shows;
     return GestureDetector(
       // ПКМ по шапке — какие столбцы показывать
-      onSecondaryTapUp: (d) => TrackColumns.menu(context, d.globalPosition),
+      onSecondaryTapUp: (d) => TrackColumns.menu(context, d.globalPosition, albumDetail: widget.albumDetail),
       child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.divider))),
       height: 32,
       child: Row(children: [
         const SizedBox(width: 28, child: Text('#', style: TextStyle(fontSize: 12, color: C.faint))),
-        const SizedBox(width: 62),
+        if (!widget.albumDetail) const SizedBox(width: 62)
+        else const SizedBox(width: 8),
         Expanded(
           flex: 5,
           child: Align(alignment: Alignment.centerLeft, child: _titleArtistLabel()),
@@ -938,7 +965,7 @@ class _TracksPageState extends State<TracksPage> {
             const SizedBox(width: 16),
             const SizedBox(width: kTagsColW, child: Text('Теги', style: TextStyle(fontSize: 12, color: C.faint, fontWeight: FontWeight.w500))),
           ],
-          if (show('album')) ...[
+          if (!widget.albumDetail && show('album')) ...[
             const SizedBox(width: 16),
             Expanded(flex: 3, child: Align(alignment: Alignment.centerLeft, child: label('album', 'Альбом'))),
           ],
@@ -1071,7 +1098,7 @@ class _TracksPageState extends State<TracksPage> {
             ),
           ]);
 
-    final header = heroHeader ?? Padding(
+    final rawHeader = heroHeader ?? Padding(
       padding: EdgeInsets.fromLTRB(pad, pageTop(context), pad, 18),
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         if (widget.image != null) ...[
@@ -1147,6 +1174,9 @@ class _TracksPageState extends State<TracksPage> {
       ]),
     );
 
+    final header = widget.numbered || widget.playlistId != null
+        ? DesktopDetailHeader(progress: _headerMotion, child: rawHeader)
+        : rawHeader;
     final Widget? bannerChild = widget.banner;
     final banner = bannerChild == null
         ? null
@@ -1177,6 +1207,7 @@ class _TracksPageState extends State<TracksPage> {
               current: visible[i].id == currentId,
               playing: app.player.playing,
               compact: widget.compact,
+              albumDetail: widget.albumDetail,
               playlistId: widget.playlistId,
               cached: pinned.contains(visible[i].id) && app.cache.has(visible[i].id),
               onPlay: () => app.player.playTracks(visible, i, playlistId: widget.playlistId, inOrder: widget.numbered && widget.playlistId == null),
@@ -1263,6 +1294,7 @@ class TrackRow extends StatelessWidget {
   final bool current;
   final bool playing;
   final bool compact;
+  final bool albumDetail;
   final String? playlistId;
   final VoidCallback onPlay;
   final bool cached;
@@ -1287,6 +1319,7 @@ class TrackRow extends StatelessWidget {
     required this.compact,
     required this.onPlay,
     this.cached = false,
+    this.albumDetail = false,
     this.playlistId,
     this.selecting = false,
     this.selected = false,
@@ -1345,8 +1378,10 @@ class TrackRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          CoverImage(track: track, size: 40, radius: 5),
-          const SizedBox(width: 14),
+          if (!albumDetail) ...[
+            CoverImage(track: track, size: 40, radius: 5),
+            const SizedBox(width: 14),
+          ],
           Expanded(
             flex: 5,
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1368,7 +1403,7 @@ class TrackRow extends StatelessWidget {
               ]),
               const SizedBox(height: 3),
               Links(
-                parts: trackLinks(context, track, album: compact),
+                parts: trackLinks(context, track, album: compact && !albumDetail),
                 style: const TextStyle(color: C.muted, fontSize: 13),
               ),
             ]),
@@ -1378,7 +1413,7 @@ class TrackRow extends StatelessWidget {
               const SizedBox(width: 16),
               TrackTagsCell(track: track, group: selecting && selected ? group : null),
             ],
-            if (TrackColumns.shows('album')) ...[
+            if (!albumDetail && TrackColumns.shows('album')) ...[
               const SizedBox(width: 16),
               Expanded(
                 flex: 3,
@@ -1474,7 +1509,7 @@ class TrackColumns {
   }
 
   /// Меню по ПКМ на шапке: галочки у столбцов; основные столбцы показаны, но выключить их нельзя
-  static Future<void> menu(BuildContext context, Offset at) async {
+  static Future<void> menu(BuildContext context, Offset at, {bool albumDetail = false}) async {
     final app = Services.of(context);
     ensure(app);
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
@@ -1484,7 +1519,8 @@ class TrackColumns {
       items: [
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Номер')),
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Название / Исполнитель')),
-        for (final (key, label) in optional) CheckedPopupMenuItem(value: key, checked: shows(key), child: Text(label)),
+        for (final (key, label) in optional)
+          if (!albumDetail || key != 'album') CheckedPopupMenuItem(value: key, checked: shows(key), child: Text(label)),
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Длительность')),
       ],
     );

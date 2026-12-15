@@ -555,7 +555,11 @@ class KaraokeService extends ChangeNotifier {
     // Л2: текст другой версии (длительность отличается больше чем на 3 с) в караоке — только после поправки сдвига
     if (ly.approx && !_approxOk.contains(t.id)) return null;
     final key = keyFor(t, ly);
-    if (_mem.containsKey(key)) return _mem[key];
+    if (_mem.containsKey(key)) {
+      final words = _mem.remove(key);
+      _mem[key] = words;
+      return words;
+    }
     if (_loading.add(key)) unawaited(_fetch(t, ly, key));
     return null;
   }
@@ -609,7 +613,9 @@ class KaraokeService extends ChangeNotifier {
   }
 
   void _ready(String key, List<List<KWord>?> w) {
+    _mem.remove(key);
     _mem[key] = w;
+    while (_mem.length > 80) { _mem.remove(_mem.keys.first); }
     notifyListeners();
   }
 

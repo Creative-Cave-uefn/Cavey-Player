@@ -15,6 +15,7 @@ import 'shell.dart';
 import 'capped_ticker.dart';
 import 'theme.dart';
 import 'tracks_view.dart';
+import 'fields/glass.dart';
 import 'widgets.dart';
 import 'press_scale.dart';
 
@@ -40,8 +41,10 @@ class PlayerBar extends StatelessWidget {
           height: 76,
           child: Stack(clipBehavior: Clip.none, children: [
             Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: C.surface, borderRadius: BorderRadius.circular(38), border: Border.all(color: C.line)),
+              child: EtchedGlass(
+                material: GlassMaterial.player,
+                radius: 38,
+                border: C.line,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(37),
                   child: Stack(children: [

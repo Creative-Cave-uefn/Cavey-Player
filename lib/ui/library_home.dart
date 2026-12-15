@@ -14,6 +14,7 @@ import 'theme.dart';
 import 'tracks_view.dart';
 import 'web_views.dart';
 import 'widgets.dart';
+import 'library_home_sections.dart';
 
 // «Медиатека» в духе Apple Music: сверху разделы (песни, альбомы, синглы и EP, исполнители, плейлисты…),
 // каждый открывается своей страницей; ниже — полки «Недавно добавленное», «Часто слушаете», «Исполнители».
@@ -28,7 +29,8 @@ class _Shelves {
   final List<Album> heavy;
   final List<Artist> artists;
   final List<Album> short;
-  _Shelves(this.recent, this.heavy, this.artists, this.short);
+  final List<Album> listened, friends, rediscover, daily;
+  _Shelves(this.recent, this.heavy, this.artists, this.short, this.listened, this.friends, this.rediscover, this.daily);
 }
 
 class LibraryHomePage extends StatefulWidget {
@@ -45,6 +47,19 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
   /// Список треков, по которому посчитаны полки: пока он тот же, полки не пересчитываются
   /// (ни от статусов друзей, ни от прослушиваний, которые приходят каждые несколько секунд)
   Object? _basis;
+  String? _basisUser;
+  bool _basisHistory = false;
+  int? _basisDay;
+
+  Future<void> _configureHome(AppServices app) async {
+    final prefs = HomeSections.read(app.settings.view);
+    final result = await showDialog<HomeSections>(context: context,
+      builder: (_) => HomeSectionsDialog(initial: prefs));
+    if (!mounted || result == null) return;
+    result.write(app.settings.view);
+    await app.lib.saveSettings();
+    if (mounted) setState(() {});
+  }
 
   final _search = TextEditingController();
   String _query = '';
@@ -147,6 +162,10 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
         final pad = compact ? 20.0 : 36.0;
         final nav = NavScope.of(context);
 
+        final now = DateTime.now();
+        final seed = now.year * 1000 + now.difference(DateTime(now.year)).inDays;
+        final me = app.social.members[lib.me];
+        final hasHistory = me != null && (me.plays.isNotEmpty || me.totals.isNotEmpty);
         _Shelves compute() {
           final short = albums.where(isShortRelease).toList();
           // Недавно добавленное: альбомы по самому свежему треку
@@ -161,16 +180,53 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
 
           // Часто слушаете: мои прослушивания, по альбомам (с этой версии — только реально проигранные)
           final plays = <String, int>{};
-          final me = app.social.members[lib.me];
+          final last = <String, DateTime>{};
+          final lifetime = <String, int>{};
           if (me != null) {
-            for (final day in me.plays.values) {
-              day.forEach((id, n) {
-                final t = lib.data.tracks[lib.data.resolve(id)];
-                final k = t == null ? null : lib.album(t.albumKey)?.key;
-                if (k != null) plays[k] = (plays[k] ?? 0) + n;
-              });
+            String? albumFor(String id) {
+              final t = lib.data.tracks[lib.data.resolve(id)];
+              return t == null ? null : lib.album(t.albumKey)?.key;
             }
+            me.totals.forEach((id, n) {
+              final k = albumFor(id);
+              if (k != null && n > 0) lifetime[k] = (lifetime[k] ?? 0) + n;
+            });
+            me.plays.forEach((date, day) {
+              final stamp = DateTime.tryParse(date);
+              day.forEach((id, n) {
+                final k = albumFor(id);
+                if (k == null || n <= 0) return;
+                plays[k] = (plays[k] ?? 0) + n;
+                if (stamp != null && (last[k] == null || stamp.isAfter(last[k]!))) last[k] = stamp;
+              });
+            });
           }
+          final latestKeys = last.keys.toList()..sort((a,b) {
+            final d = last[b]!.compareTo(last[a]!);
+            if (d != 0) return d;
+            final n = (plays[b] ?? 0).compareTo(plays[a] ?? 0);
+            return n != 0 ? n : a.compareTo(b);
+          });
+          List<Album> fromKeys(Iterable<String> keys, int limit) =>
+              [for (final k in keys) if (byKey[k] case final a?) a].take(limit).toList();
+          final listened = fromKeys(latestKeys, 6);
+          final old = latestKeys.where((k) => now.difference(last[k]!).inDays >= 30).toList()
+            ..sort((a,b) => last[a]!.compareTo(last[b]!));
+          final rediscover = fromKeys(old, 12);
+          final friends = <Album>[];
+          final friendSeen = <String>{};
+          for (final t in lib.recent) {
+            if (t.by.trim().isEmpty || lib.isMyAccount(t.by)) continue;
+            final a = lib.album(t.albumKey);
+            if (a != null && friendSeen.add(a.key)) friends.add(a);
+            if (friends.length >= 12) break;
+          }
+          // Daily picks use observed history only; absence of history is not
+          // evidence a track was never heard. Keep the title deliberately neutral.
+          final dailyPool = albums.where((a) => !last.containsKey(a.key) && !lifetime.containsKey(a.key)).toList()
+            ..sort((a,b) => a.key.compareTo(b.key))
+            ..shuffle(Random(seed ^ 0x7143));
+          final daily = dailyPool.take(12).toList();
           // Равные по числу прослушиваний идут по ключу: порядок не меняется от перерисовки к перерисовке
           int byPlays(String a, String b) {
             final r = plays[b]!.compareTo(plays[a]!);
@@ -186,22 +242,41 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
               return r != 0 ? r : a.key.compareTo(b.key);
             });
           // «Синглы и EP» перемешаны, но одинаково в течение суток: не мелькают при каждой перерисовке
-          final now = DateTime.now();
-          final seed = now.year * 1000 + now.difference(DateTime(now.year)).inDays;
           return _Shelves(recentAlbums, heavy, topArtists,
-              short.length >= 3 ? (List<Album>.of(short)..shuffle(Random(seed))).take(18).toList() : const []);
+              short.length >= 3 ? (List<Album>.of(short)..shuffle(Random(seed))).take(18).toList() : const [],
+              listened, friends, rediscover, daily);
         }
 
         // Считаем при первом показе и когда сменилась сама библиотека (после проверки диска)
-        if (_frozen == null || (!updating && !identical(_basis, tracks))) {
+        if (_frozen == null || (!updating && (!identical(_basis, tracks) || _basisUser != lib.me || _basisHistory != hasHistory || _basisDay != seed))) {
           _frozen = compute();
           _basis = tracks;
+          _basisUser = lib.me;
+          _basisHistory = hasHistory;
+          _basisDay = seed;
         }
         final shelves = _frozen!;
-        final recentAlbums = shelves.recent;
-        final heavy = shelves.heavy;
-        final topArtists = shelves.artists;
-        final shortShelf = shelves.short;
+        final prefs = HomeSections.read(app.settings.view);
+        Widget? section(String id) {
+          Widget? albumsRow(List<Album> list, {VoidCallback? more}) => list.isEmpty ? null : TileRow(
+            updating: updating, title: HomeSections.labels[id]!, onMore: more,
+            tileWidth: 176, height: 236, tiles: [for (final a in list) _AlbumTile(a)],
+          );
+          return switch (id) {
+            'listened' => shelves.listened.isEmpty ? null : _RecentListening(albums: shelves.listened),
+            'recent' => albumsRow(shelves.recent, more: () => nav.go(const Nav('recent'))),
+            'friends' => albumsRow(shelves.friends),
+            'heavy' => albumsRow(shelves.heavy),
+            'rediscover' => albumsRow(shelves.rediscover),
+            'daily' => albumsRow(shelves.daily),
+            'short' => albumsRow(shelves.short, more: () => nav.go(const Nav('albums', 'ep'))),
+            'artists' => shelves.artists.isEmpty ? null : TileRow(updating: updating,
+              title: HomeSections.labels[id]!, onMore: () => nav.go(const Nav('artists')),
+              tileWidth: 140, height: 184, tiles: [for (final a in shelves.artists.take(20)) _ArtistTile(a)]),
+            _ => null,
+          };
+        }
+        final sections = _query.trim().isEmpty ? [for (final id in prefs.order) if (!prefs.hidden.contains(id)) if (section(id) case final w?) KeyedSubtree(key: ValueKey('home:$id'), child: w)] : <Widget>[];
 
         return ListView(key: const PageStorageKey('library:home'), padding: EdgeInsets.fromLTRB(pad, pageTop(context), pad, 40), children: [
           // Внутри «Медиатеки» счётчики стоят под её заголовком (library_tabs.dart); своё место они нужны только без рамки
@@ -237,48 +312,60 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
           if (_query.trim().isNotEmpty)
             ..._results(context, app, tracks, albums, artists, compact)
           else ...[
-          if (recentAlbums.isNotEmpty) ...[
-            const SizedBox(height: 36),
-            TileRow(
-              updating: updating,
-              title: 'Недавно добавленное',
-              onMore: () => nav.go(const Nav('recent')),
-              tileWidth: 176,
-              height: 236,
-              tiles: [for (final a in recentAlbums) _AlbumTile(a)],
-            ),
-          ],
-          if (heavy.isNotEmpty) ...[
-            const SizedBox(height: 28),
-            TileRow(updating: updating, title: 'Часто слушаете', tileWidth: 176, height: 236, tiles: [for (final a in heavy) _AlbumTile(a)]),
-          ],
-          if (topArtists.isNotEmpty) ...[
-            const SizedBox(height: 28),
-            TileRow(
-              updating: updating,
-              title: 'Исполнители',
-              onMore: () => nav.go(const Nav('artists')),
-              tileWidth: 140,
-              height: 184,
-              tiles: [for (final a in topArtists.take(20)) _ArtistTile(a)],
-            ),
-          ],
-          if (shortShelf.isNotEmpty) ...[
-            const SizedBox(height: 28),
-            TileRow(
-              updating: updating,
-              title: 'Синглы и EP',
-              onMore: () => nav.go(const Nav('albums', 'ep')),
-              tileWidth: 176,
-              height: 236,
-              tiles: [for (final a in shortShelf) _AlbumTile(a)],
-            ),
-          ],
+            const SizedBox(height: 18),
+            Row(children: [
+              Expanded(child: Text('Для вас', style: display(20, weight: FontWeight.w700))),
+              IconButton(tooltip: 'Обновить подборки', icon: const Icon(Icons.refresh_rounded),
+                onPressed: updating ? null : () => setState(() => _frozen = null)),
+              IconButton(tooltip: 'Настроить главную', icon: const Icon(Icons.tune_rounded),
+                onPressed: () => _configureHome(app)),
+            ]),
+            if (sections.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 20),
+              child: Text('Нет доступных секций. Выберите их в настройках главной.', style: TextStyle(color: C.muted))),
+            for (final section in sections) ...[
+              const SizedBox(height: 24),
+              section,
+            ],
           ],
         ]);
       },
     );
   }
+}
+
+/// Compact recent-history cards use real album metadata, not fake resume
+/// positions. Playback and queue behavior are unchanged.
+class _RecentListening extends StatelessWidget {
+  const _RecentListening({required this.albums});
+  final List<Album> albums;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text('Недавно слушали', style: display(20, weight: FontWeight.w700)),
+    const SizedBox(height: 12),
+    LayoutBuilder(builder: (context, box) {
+      final cols = box.maxWidth >= 1000 ? 3 : box.maxWidth >= 600 ? 2 : 1;
+      final width = (box.maxWidth - 10 * (cols - 1)) / cols;
+      return Wrap(spacing: 10, runSpacing: 10, children: [
+        for (final a in albums) SizedBox(width: width, child: Material(
+          color: C.surface, borderRadius: BorderRadius.circular(10),
+          child: InkWell(borderRadius: BorderRadius.circular(10),
+            onTap: () => NavScope.of(context).go(Nav('album',a.key)),
+            child: Padding(padding: const EdgeInsets.all(8), child: Row(children: [
+              CoverImage(track: a.coverTrack, size: 52, radius: 7),
+              const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 3),
+                Text(a.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13)),
+              ])),
+              const Icon(Icons.chevron_right_rounded, color: C.muted, size: 20),
+            ])),
+          ),
+        )),
+      ]);
+    }),
+  ]);
 }
 
 class _AlbumTile extends StatelessWidget {
