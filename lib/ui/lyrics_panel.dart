@@ -19,6 +19,7 @@ import 'live_lyrics_options.dart';
 import 'adaptive_lyrics.dart';
 import 'karaoke_render.dart';
 import 'theme.dart';
+import 'glass_popup.dart' show GlassSelect;
 
 /// Панель справа с текстом песни. Синхронный текст подсвечивается по ходу трека,
 /// клик по строке перематывает к ней.
@@ -312,19 +313,11 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
               SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Живые тексты'),
                   value: draft.enabled, onChanged: (v) => set(enabled: v)),
               const SizedBox(height: 8),
-              DropdownButton<String>(isExpanded: true, value: draft.preset,
-                items: const [
-                  DropdownMenuItem(value: 'classic', child: Text('Classic')),
-                  DropdownMenuItem(value: 'fluid', child: Text('Fluid')),
-                  DropdownMenuItem(value: 'cavey', child: Text('Cavey Live')),
-                  DropdownMenuItem(value: 'cinema', child: Text('Cinema')),
-                  DropdownMenuItem(value: 'pulse', child: Text('Pulse')),
-                  DropdownMenuItem(value: 'bloom', child: Text('Adaptive Bloom')),
-                  DropdownMenuItem(value: 'custom', child: Text('Custom')),
-                ],
-                onChanged: !draft.enabled ? null : (v) {
-                  if (v != null) set(preset: v, selected: v == 'custom' ? draft.selected : LiveLyricsOptions.defaults(v));
-                }),
+              GlassSelect<String>(width: double.infinity, value: draft.preset,
+                options: const [('classic','Classic'),('fluid','Fluid'),('cavey','Cavey Live'),
+                  ('cinema','Cinema'),('pulse','Pulse'),('bloom','Adaptive Bloom'),('custom','Custom')],
+                onChanged: !draft.enabled ? null : (v) =>
+                  set(preset: v, selected: v == 'custom' ? draft.selected : LiveLyricsOptions.defaults(v))),
               Text('Интенсивность: ${(draft.intensity * 100).round()}%'),
               Slider(value: draft.intensity, onChanged: draft.enabled ? (v) => set(intensity: v) : null),
               for (final effect in LiveLyricsOptions.effects.entries)
