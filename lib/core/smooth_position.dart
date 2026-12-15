@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'player.dart';
 import 'visibility.dart';
+import 'perf.dart';
 
 /// Позиция воспроизведения для полосы перемотки без рывков.
 /// Движок присылает позицию несколько раз в секунду, и полоса прыгает; здесь между такими сообщениями
@@ -15,12 +16,13 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   int _anchorMs = 0;
   int _stampMs = 0;
   bool _running = false;
+  bool get _enabled => !windowAway.value &&
+      RenderDiagnostics.enabled(RenderFeature.smoothProgress);
 
   SmoothPosition(this.player) {
     _anchorMs = player.position.value.inMilliseconds;
     player.position.addListener(_onReal);
     player.addListener(_wake);
-    windowAway.addListener(_visibility);
   }
 
   /// Одна на плеер: у всех полос общие часы
@@ -58,7 +60,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   Timer? _timer;
 
   void _wake() {
-    if (_running || !player.playing || !hasListeners || windowAway.value) return;
+    if (_running || !player.playing || !hasListeners || !_enabled) return;
     // После паузы или перемотки отсчёт идёт от свежей позиции
     _anchorMs = player.position.value.inMilliseconds;
     _stampMs = _nowMs;
@@ -67,7 +69,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   }
 
   void _visibility() {
-    if (windowAway.value) {
+    if (!_enabled) {
       _timer?.cancel();
       _timer = null;
       _running = false;
@@ -78,7 +80,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   }
 
   void _tick() {
-    if (!player.playing || !hasListeners || windowAway.value) {
+    if (!player.playing || !hasListeners || !_enabled) {
       _timer?.cancel();
       _timer = null;
       _running = false;
@@ -91,6 +93,8 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   void removeListener(VoidCallback listener) {
     super.removeListener(listener);
     if (!hasListeners) {
+      windowAway.removeListener(_visibility);
+      RenderDiagnostics.disabled.removeListener(_visibility);
       _timer?.cancel();
       _timer = null;
       _running = false;
@@ -103,12 +107,18 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     player.position.removeListener(_onReal);
     player.removeListener(_wake);
     windowAway.removeListener(_visibility);
+    RenderDiagnostics.disabled.removeListener(_visibility);
     super.dispose();
   }
 
   @override
   void addListener(VoidCallback listener) {
+    final first = !hasListeners;
     super.addListener(listener);
+    if (first) {
+      windowAway.addListener(_visibility);
+      RenderDiagnostics.disabled.addListener(_visibility);
+    }
     _wake();
   }
 }
