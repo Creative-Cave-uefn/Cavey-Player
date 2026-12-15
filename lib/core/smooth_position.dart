@@ -20,6 +20,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     _anchorMs = player.position.value.inMilliseconds;
     player.position.addListener(_onReal);
     player.addListener(_wake);
+    windowAway.addListener(_visibility);
   }
 
   /// Одна на плеер: у всех полос общие часы
@@ -48,7 +49,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     // Небольшое расхождение гасим плавно; перемотка или новый трек — прыжок сразу
     _anchorMs = (diff.abs() < 350 && player.playing) ? predicted + (diff * 0.25).round() : real;
     _stampMs = _nowMs;
-    notifyListeners();
+    if (!windowAway.value) notifyListeners();
     _wake();
   }
 
@@ -57,7 +58,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   Timer? _timer;
 
   void _wake() {
-    if (_running || !player.playing || !hasListeners) return;
+    if (_running || !player.playing || !hasListeners || windowAway.value) return;
     // После паузы или перемотки отсчёт идёт от свежей позиции
     _anchorMs = player.position.value.inMilliseconds;
     _stampMs = _nowMs;
@@ -65,16 +66,44 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
   }
 
+  void _visibility() {
+    if (windowAway.value) {
+      _timer?.cancel();
+      _timer = null;
+      _running = false;
+    } else {
+      _wake();
+      if (hasListeners) notifyListeners();
+    }
+  }
+
   void _tick() {
-    if (!player.playing || !hasListeners) {
+    if (!player.playing || !hasListeners || windowAway.value) {
       _timer?.cancel();
       _timer = null;
       _running = false;
       return;
     }
-    // Окна не видно — полосу рисовать некому
-    if (windowAway.value) return;
     notifyListeners();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      _timer?.cancel();
+      _timer = null;
+      _running = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    player.position.removeListener(_onReal);
+    player.removeListener(_wake);
+    windowAway.removeListener(_visibility);
+    super.dispose();
   }
 
   @override
