@@ -299,8 +299,12 @@ class _PrismBackgroundState extends State<PrismBackground> {
       if (image != null) RawImage(image: image, fit: BoxFit.fill,
         filterQuality: FilterQuality.medium)
       else CustomPaint(painter: _PrismFallback(_palette)),
-      if (PrismShader.grain != null)
-        RepaintBoundary(child: CustomPaint(painter: _PrismGrain(widget.dpr))),
+      ValueListenableBuilder<Set<RenderFeature>>(
+        valueListenable: RenderDiagnostics.disabled,
+        builder: (context, _, child) => PrismShader.grain != null &&
+            RenderDiagnostics.enabled(RenderFeature.grain) ? child! : const SizedBox.shrink(),
+        child: RepaintBoundary(child: CustomPaint(painter: _PrismGrain(widget.dpr))),
+      ),
     ]));
   });
 
