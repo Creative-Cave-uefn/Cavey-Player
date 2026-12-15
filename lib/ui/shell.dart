@@ -678,9 +678,9 @@ class _ShellState extends State<Shell> {
   }
 
   Widget _navigationContent(Nav nav, bool compact) {
-    if (isLibraryTab(nav)) {
+    if (isLibraryTab(nav) || nav.kind == 'liked') {
       _lastLibrary = nav;
-    } else if (!const {'album','artist','artistTracks','playlist','tag','user','userLikes','userUploads'}.contains(nav.kind)) {
+    } else if (!const {'album','artist','artistTracks','playlist','tag','user','userLikes','userUploads','cinema'}.contains(nav.kind)) {
       _lastLibrary = null;
     }
     final retained = _lastLibrary;
