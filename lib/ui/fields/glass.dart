@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'engine.dart';
 import '../../core/visibility.dart';
+import '../../core/perf.dart';
 
 /// Параметры материала «микротравлёное стекло». Один материал — разные профили
 @immutable
@@ -223,11 +224,11 @@ class EtchedGlass extends StatelessWidget {
     Widget surface = _GlassSurface(material: material, radius: radius, useBackground: !overlay);
     if (overlay) {
       surface = ListenableBuilder(
-        listenable: FieldsEngine.instance.glassOptics,
+        listenable: Listenable.merge([FieldsEngine.instance.glassOptics, RenderDiagnostics.disabled]),
         child: surface,
         builder: (context, child) {
           final sigma = (backdropBlur! * FieldsEngine.instance.glassOptics.value.$1).clamp(0.0, 32.0).toDouble();
-          if (sigma < .1) return child!;
+          if (sigma < .1 || !RenderDiagnostics.enabled(RenderFeature.backdropBlur)) return child!;
           return ClipRRect(
             borderRadius: r,
             child: BackdropFilter(
@@ -277,14 +278,16 @@ class _GlassSurfaceState extends State<_GlassSurface> {
   late final Listenable _changes = Listenable.merge([
     FieldsEngine.instance.frame, FieldsEngine.instance.appearance,
     FieldsEngine.instance.glassOptics, FieldsLab.instance,
-    GlassShader.ready, windowAway, windowFocused,
+    GlassShader.ready, windowAway, windowFocused, RenderDiagnostics.disabled,
   ]);
+
+  bool _optical = RenderDiagnostics.enabled(RenderFeature.opticalGlass);
 
   bool get _eligible {
     final engine = FieldsEngine.instance;
     // Large, persistently visible glass surfaces are the expensive ones.
     // Keep the original material for high-quality and lab comparisons.
-    return widget.useBackground &&
+    return RenderDiagnostics.enabled(RenderFeature.opticalGlass) && widget.useBackground &&
         (identical(widget.material, GlassMaterial.sidebar) ||
          identical(widget.material, GlassMaterial.player)) &&
         engine.frame.value != null &&
@@ -345,10 +348,12 @@ class _GlassSurfaceState extends State<_GlassSurface> {
       _queued = false;
       if (!mounted) return;
       final cached = _eligible;
-      if (_cached != cached) {
+      final optical = RenderDiagnostics.enabled(RenderFeature.opticalGlass);
+      if (_cached != cached || optical != _optical) {
         setState(() {
           _discard();
           _cached = cached;
+          _optical = optical;
         });
       }
       if (!_enabled || windowAway.value) {
@@ -376,6 +381,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
     final h = math.max(1, (size.height * factor).ceil());
     final snapshot = FieldsFrame(source.image.clone(), source.logical);
     _busy = true;
+    final timer = Stopwatch()..start();
     ui.Picture? picture;
     try {
       final shader = _cacheShader ??= GlassShader.program!.fragmentShader();
@@ -393,6 +399,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
         image.dispose();
         return;
       }
+      PerfLog.glassFrame(timer.elapsedMicroseconds);
       final previous = _image;
       setState(() => _image = image);
       previous?.dispose();
@@ -430,6 +437,16 @@ class _GlassSurfaceState extends State<_GlassSurface> {
         _size = box.biggest;
         _request();
       }
+      if (!_optical) {
+        final m = widget.material;
+        final color = widget.useBackground && engine.frame.value != null
+            ? m.surfaceTint.withValues(alpha: .82)
+            : m.fallbackTint.withValues(alpha: glassFallbackOpacity(
+                m.fallbackOpacity <= .12 ? .24 : m.fallbackOpacity,
+                engine.glassOptics.value.$3));
+        return DecoratedBox(decoration: BoxDecoration(color: color,
+          borderRadius: BorderRadius.circular(widget.radius)));
+      }
       if (_cached) {
         final image = _image;
         // The text, icons and native-resolution border are separate.
@@ -450,7 +467,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
           origin: _origin,
           repaint: Listenable.merge([if (widget.useBackground) engine.frame,
             engine.appearance, engine.glassOptics, GlassShader.ready,
-            FieldsLab.instance, windowFocused]),
+            FieldsLab.instance, windowFocused, RenderDiagnostics.disabled]),
         ),
         child: const SizedBox.expand(),
       );
@@ -499,7 +516,7 @@ class _GlassPainter extends CustomPainter {
       radius: radius,
       dpr: dpr,
       lab: lab.enabled ? lab : null,
-      grainGain: FieldsEngine.instance.appearance.value.$4,
+      grainGain: RenderDiagnostics.enabled(RenderFeature.grain) ? FieldsEngine.instance.appearance.value.$4 : 0,
       optics: FieldsEngine.instance.glassOptics.value,
       fast: !lab.enabled && (FieldsEngine.instance.quality != FieldQuality.high || !windowFocused.value),
     );
