@@ -13,6 +13,26 @@ import 'package:flutter/scheduler.dart';
 
 import 'log.dart';
 
+/// Temporary local A/B switches. Normal settings are never modified.
+enum RenderFeature { backgroundMotion, opticalGlass, grain, backdropBlur, smoothProgress }
+
+class RenderDiagnostics {
+  static final disabled = ValueNotifier<Set<RenderFeature>>({});
+  static bool enabled(RenderFeature feature) => !disabled.value.contains(feature);
+  static void setEnabled(RenderFeature feature, bool enabled) {
+    final next = {...disabled.value};
+    if (enabled) {
+      next.remove(feature);
+    } else {
+      next.add(feature);
+    }
+    if (!setEquals(next, disabled.value)) disabled.value = next;
+  }
+  static void reset() {
+    if (disabled.value.isNotEmpty) disabled.value = {};
+  }
+}
+
 class PerfLog {
   static bool _started = false;
   static String Function()? memoryDetails;
@@ -40,6 +60,7 @@ class PerfLog {
   static int _sampleFrames = 0, _sampleBuild = 0, _sampleRaster = 0;
   static int _sampleSlow = 0, _sampleMax = 0, _meshFrames = 0;
   static int _meshUs = 0, _meshWidth = 0, _meshHeight = 0, _meshLevel = 0;
+  static int _glassFrames = 0, _glassUs = 0;
   static final Stopwatch _sampleClock = Stopwatch();
 
   static void openMonitor() {
@@ -62,6 +83,12 @@ class PerfLog {
     _meshLevel = level;
   }
 
+  static void glassFrame(int elapsedUs) {
+    if (!monitorOpen) return;
+    _glassFrames++;
+    _glassUs += elapsedUs;
+  }
+
   static PerfSample sample() {
     final seconds = _sampleClock.elapsedMicroseconds / 1e6;
     double avg(int total, int n) => n == 0 ? 0 : total / n / 1000;
@@ -73,11 +100,13 @@ class PerfLog {
       maxMs: _sampleMax / 1000,
       slow: _sampleSlow,
       meshMs: avg(_meshUs, _meshFrames),
+      glassFps: seconds > 0 ? _glassFrames / seconds : 0,
+      glassMs: avg(_glassUs, _glassFrames),
       meshWidth: _meshWidth, meshHeight: _meshHeight, level: _meshLevel,
       rssMiB: kIsWeb ? 0 : ProcessInfo.currentRss / (1024 * 1024),
     );
     _sampleFrames = _sampleBuild = _sampleRaster = _sampleSlow = _sampleMax = 0;
-    _meshFrames = _meshUs = 0;
+    _meshFrames = _meshUs = _glassFrames = _glassUs = 0;
     _sampleClock.reset();
     return result;
   }
@@ -123,9 +152,11 @@ class PerfLog {
 
 class PerfSample {
   final double fps, meshFps, buildMs, rasterMs, maxMs, meshMs, rssMiB;
+  final double glassFps, glassMs;
   final int slow, meshWidth, meshHeight, level;
   const PerfSample({required this.fps, required this.meshFps,
     required this.buildMs, required this.rasterMs, required this.maxMs,
-    required this.slow, required this.meshMs, required this.meshWidth,
+    required this.slow, required this.meshMs, required this.glassFps,
+    required this.glassMs, required this.meshWidth,
     required this.meshHeight, required this.level, required this.rssMiB});
 }
