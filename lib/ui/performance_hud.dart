@@ -24,6 +24,7 @@ class _PerformanceOverlayHostState extends State<PerformanceOverlayHost> {
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.f12 &&
         keyboard.isControlPressed && keyboard.isShiftPressed) {
       setState(() => _open = !_open);
+      if (!_open) RenderDiagnostics.reset();
       return true;
     }
     return false;
@@ -38,6 +39,7 @@ class _PerformanceOverlayHostState extends State<PerformanceOverlayHost> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
+    RenderDiagnostics.reset();
     super.dispose();
   }
 
@@ -91,7 +93,7 @@ class _PerformanceHudState extends State<_PerformanceHud> {
   Widget build(BuildContext context) {
     final s = _sample;
     String ms(double n) => n.toStringAsFixed(1);
-    return IgnorePointer(
+    return Material(type: MaterialType.transparency,
       child: RepaintBoundary(
         child: DecoratedBox(
           decoration: BoxDecoration(color: const Color(0xF0191B20),
@@ -102,7 +104,7 @@ class _PerformanceHudState extends State<_PerformanceHud> {
             child: DefaultTextStyle(
               style: const TextStyle(color: Colors.white, fontSize: 12,
                   fontFeatures: [FontFeature.tabularFigures()]),
-              child: SizedBox(width: 248, child: Column(
+              child: ConstrainedBox(constraints: BoxConstraints(maxHeight: (MediaQuery.sizeOf(context).height - 90).clamp(100.0, 650.0).toDouble()), child: SingleChildScrollView(child: SizedBox(width: 248, child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -115,20 +117,60 @@ class _PerformanceHudState extends State<_PerformanceHud> {
                     Text('Max frame       ${ms(s.maxMs)} ms'),
                     Text('Frames >20 ms   ${s.slow}'),
                     Text('Ambient FPS     ${ms(s.meshFps)}'),
-                    Text('Mesh latency    ${ms(s.meshMs)} ms'),
+                    Text('Scene latency   ${ms(s.meshMs)} ms'),
+                    Text('Glass FPS       ${ms(s.glassFps)}'),
+                    Text('Glass latency   ${ms(s.glassMs)} ms'),
                     Text('Mesh size       ${s.meshWidth} × ${s.meshHeight}'),
                     Text('Quality level   ${3 - s.level}/3'),
                     Text('Process RSS     ${s.rssMiB.toStringAsFixed(0)} MiB'),
                   ],
+                  const Divider(color: Color(0xFF454952)),
+                  const _RenderSwitches(),
                   const SizedBox(height: 8),
-                  const Text('Ctrl+Shift+F12 • закрыть', style: TextStyle(
+                  const Text('Ctrl+Shift+F12 • закрыть и сбросить', style: TextStyle(
                     color: Color(0xFFB1B6BF), fontSize: 11)),
                 ],
-              )),
+              )))),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+
+class _RenderSwitches extends StatelessWidget {
+  const _RenderSwitches();
+
+  static const labels = <RenderFeature,String>{
+    RenderFeature.backgroundMotion: 'Движение фона',
+    RenderFeature.opticalGlass: 'Оптическое стекло',
+    RenderFeature.grain: 'Зернистость',
+    RenderFeature.backdropBlur: 'Размытие меню',
+    RenderFeature.smoothProgress: 'Плавный прогресс',
+  };
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Set<RenderFeature>>(
+    valueListenable: RenderDiagnostics.disabled,
+    builder: (context, disabled, _) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('A/B диагностика • временно'),
+        for (final item in labels.entries)
+          SizedBox(height: 32, child: Row(children: [
+            Expanded(child: Text(item.value)),
+            Checkbox(
+              value: !disabled.contains(item.key),
+              onChanged: (v) => RenderDiagnostics.setEnabled(item.key, v ?? true),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+          ])),
+        TextButton(onPressed: disabled.isEmpty ? null : RenderDiagnostics.reset,
+          child: const Text('Восстановить эффекты')),
+      ],
+    ),
+  );
 }
