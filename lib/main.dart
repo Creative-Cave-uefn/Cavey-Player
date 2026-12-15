@@ -62,6 +62,8 @@ Future<void> main(List<String> args) async {
     GoogleFonts.config.allowRuntimeFetching = false;
     try {
       await windowManager.ensureInitialized();
+      // Task Manager, Alt+Tab and taskbar always identify the application.
+      await windowManager.setTitle('Cavey Player');
       // Системную шапку прячем: вместо неё своя, прозрачная, поверх стеклянного фона
       if (Platform.isWindows) {
         await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
