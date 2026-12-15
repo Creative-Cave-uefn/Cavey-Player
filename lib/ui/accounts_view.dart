@@ -27,6 +27,7 @@ import 'vps_account_view.dart';
 import 'theme.dart';
 import 'widgets.dart';
 import 'glass_popup.dart';
+export 'glass_popup.dart' show GlassSelect;
 import 'notice_tower.dart' show ToastCard, noticePreviewing;
 
 /// Вкладки настроек: id для ссылок (Nav('accounts', id)) и подпись
@@ -914,14 +915,11 @@ class _CacheSection extends StatelessWidget {
           Row(mainAxisSize: MainAxisSize.min, children: [
             const Text('Предел:', style: TextStyle(color: C.muted)),
             const SizedBox(width: 10),
-            DropdownButton<int>(
+            GlassSelect<int>(
+              width: 140,
               value: limits.contains(cache.settings.cacheLimitMb) ? cache.settings.cacheLimitMb : 2048,
-              dropdownColor: C.raised,
-              underline: const SizedBox.shrink(),
-              items: [for (final l in limits) DropdownMenuItem(value: l, child: Text(_size(l * 1024 * 1024)))],
-              onChanged: (v) {
-                if (v != null) cache.setLimit(v);
-              },
+              options: [for (final l in limits) (l, _size(l * 1024 * 1024))],
+              onChanged: (v) => cache.setLimit(v),
             ),
           ]),
           OutlinedButton(
@@ -1583,10 +1581,9 @@ class _LookSectionState extends State<_LookSection> {
     Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
       Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(color: C.muted)),
-        DropdownButton<String>(key: ValueKey('appearance-dropdown:$title'), isExpanded: true,
-          value: options.any((item) => item.$1 == current) ? current : (options.isEmpty ? null : options.first.$1),
-          items: [for (final (id, label) in options) DropdownMenuItem(value: id, child: Text(label, overflow: TextOverflow.ellipsis))],
-          onChanged: (v) { if (v != null) change(v); }),
+        const SizedBox(height: 6),
+        GlassSelect<String>(key: ValueKey('appearance-dropdown:$title'), width: double.infinity,
+          value: current, options: options, onChanged: change),
       ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -1957,18 +1954,19 @@ class _DownloaderSectionState extends State<_DownloaderSection> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       HintHeading('Загрузчик музыки', 'Deezer загружает через локальную Python-библиотеку. Полный поиск последовательно пробует Deezer → Soulseek → YouTube → Bandcamp для каждого трека. Альбомы обрабатываются параллельно (до 3 треков).'),
       const SizedBox(height: 12),
-      DropdownButtonFormField<String>(
+      const Text('Активный загрузчик', style: TextStyle(color: C.muted)),
+      const SizedBox(height: 6),
+      GlassSelect<String>(
+        width: double.infinity,
         value: app.settings.downloadProvider,
-        decoration: const InputDecoration(labelText: 'Активный загрузчик'),
-        items: const [
-          DropdownMenuItem(value: 'youtube', child: Text('YouTube / YouTube Music')),
-          DropdownMenuItem(value: 'deezer', child: Text('Deezer (локальный модуль)')),
-          DropdownMenuItem(value: 'full', child: Text('Полный поиск (Deezer → Soulseek → YouTube → Bandcamp)')),
-          DropdownMenuItem(value: 'sockseek', child: Text('Sockseek (Soulseek)')),
-          DropdownMenuItem(value: 'bandcamp', child: Text('Bandcamp (ссылки)')),
+        options: const [
+          ('youtube', 'YouTube / YouTube Music'),
+          ('deezer', 'Deezer (локальный модуль)'),
+          ('full', 'Полный поиск (Deezer → Soulseek → YouTube → Bandcamp)'),
+          ('sockseek', 'Sockseek (Soulseek)'),
+          ('bandcamp', 'Bandcamp (ссылки)'),
         ],
         onChanged: _installing || app.downloads.busy ? null : (value) {
-          if (value == null) return;
           setState(() => app.settings.downloadProvider = value);
           app.lib.saveSettings();
         },
@@ -2128,74 +2126,3 @@ class HintSwitch extends StatelessWidget {
   }
 }
 
-/// Выпадающий список в стиле приложения: кнопка со стрелкой и стеклянное меню; после выбора подсветка не остаётся
-class GlassSelect<T> extends StatefulWidget {
-  final T value;
-  final List<(T, String)> options;
-  final ValueChanged<T> onChanged;
-  final double width;
-  const GlassSelect({super.key, required this.value, required this.options, required this.onChanged, this.width = 200});
-
-  @override
-  State<GlassSelect<T>> createState() => _GlassSelectState<T>();
-}
-
-class _GlassSelectState<T> extends State<GlassSelect<T>> {
-  bool _hover = false, _open = false;
-
-  Future<void> _show() async {
-    final box = context.findRenderObject() as RenderBox;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final topLeft = box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay);
-    setState(() => _open = true);
-    final v = await showGlassMenu<T>(
-      context: context,
-      position: RelativeRect.fromLTRB(topLeft.dx, topLeft.dy, overlay.size.width - topLeft.dx - box.size.width, 0),
-      items: [
-        for (final (id, label) in widget.options)
-          PopupMenuItem<T>(
-            value: id,
-            child: Row(children: [
-              Expanded(child: Text(label, style: TextStyle(fontWeight: id == widget.value ? FontWeight.w700 : FontWeight.w400))),
-              if (id == widget.value) Icon(Icons.check_rounded, size: 18, color: C.accent),
-            ]),
-          ),
-      ],
-    );
-    if (!mounted) return;
-    setState(() {
-      _open = false;
-      _hover = false;
-    });
-    if (v != null) widget.onChanged(v);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final label = widget.options.firstWhere((o) => o.$1 == widget.value, orElse: () => widget.options.first).$2;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _show,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: widget.width,
-          height: 42,
-          padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
-          decoration: BoxDecoration(
-            color: _hover || _open ? C.hoverOverlay : C.raised,
-            border: Border.all(color: C.line),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(children: [
-            Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-            Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: C.muted),
-          ]),
-        ),
-      ),
-    );
-  }
-}
