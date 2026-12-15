@@ -496,8 +496,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   }
 
   Future<void> _sync() async {
-    final changed = await _syncSource();
-    if (mounted && changed) unawaited(_retint());
+    final pending = _syncSource();
+    final sourceSeq = _seq;
+    final changed = await pending;
+    if (mounted && changed && sourceSeq == _seq) unawaited(_retint());
   }
 
   Future<bool> _syncSource() async {
