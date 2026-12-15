@@ -282,6 +282,7 @@ class _GlassSurfaceState extends State<_GlassSurface> {
     FieldsEngine.instance.frame, FieldsEngine.instance.appearance,
     FieldsEngine.instance.glassOptics, FieldsLab.instance,
     GlassShader.ready, windowAway, windowFocused, RenderDiagnostics.disabled,
+    RenderDiagnostics.cachedGlass,
   ]);
 
   bool _optical = RenderDiagnostics.enabled(RenderFeature.opticalGlass);
@@ -290,7 +291,8 @@ class _GlassSurfaceState extends State<_GlassSurface> {
     final engine = FieldsEngine.instance;
     // Large, persistently visible glass surfaces are the expensive ones.
     // Keep the original material for high-quality and lab comparisons.
-    return RenderDiagnostics.enabled(RenderFeature.opticalGlass) && widget.useBackground &&
+    return RenderDiagnostics.cachedGlass.value &&
+        RenderDiagnostics.enabled(RenderFeature.opticalGlass) && widget.useBackground &&
         (identical(widget.material, GlassMaterial.sidebar) ||
          identical(widget.material, GlassMaterial.player)) &&
         engine.frame.value != null &&
@@ -348,6 +350,10 @@ class _GlassSurfaceState extends State<_GlassSurface> {
   }
 
   void _request() {
+    // The normal direct painter already listens to the engine. Do not add a
+    // microtask, widget rebuild or texture allocation for its frame updates.
+    if (!_cached && !_eligible &&
+        _optical == RenderDiagnostics.enabled(RenderFeature.opticalGlass)) return;
     _dirty = true;
     if (_queued || !mounted) return;
     _queued = true;
