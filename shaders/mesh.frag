@@ -87,9 +87,13 @@ void main() {
     outc *= uGlow * (1.0 + 0.035 * clamp(uBeat, 0.0, 1.0));
 
     // Зерно и дизеринг
-    vec2 gp = floor(frag * uDpr) + floor(t * 24.0) * vec2(37.0, 17.0);
-    float g = hash12(gp) + hash12(gp + 71.3) - 1.0;
-    outc += g * 0.05 * uGrain;
+    // The downsampled desktop mesh always disables grain. Avoid calculating
+    // two extra hashes per pixel when the effect is disabled.
+    if (uGrain > 0.0) {
+        vec2 gp = floor(frag * uDpr) + floor(t * 24.0) * vec2(37.0, 17.0);
+        float g = hash12(gp) + hash12(gp + 71.3) - 1.0;
+        outc += g * 0.05 * uGrain;
+    }
     outc += (hash12(frag + 13.7) - 0.5) / 255.0;
 
     fragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);
