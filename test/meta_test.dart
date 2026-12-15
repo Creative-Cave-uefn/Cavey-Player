@@ -11,6 +11,15 @@ LibraryData withTrack() => LibraryData()
 
 void main() {
   playlistDateTests();
+  test('playlist description survives round trip and can be cleared', () {
+    final d = LibraryData();
+    d.apply({'op': 'setMeta', 'meta': {'pl:p': {'description': 'Строка 1\nСтрока 2', 'cv': 'cover'}}});
+    final restored = LibraryData.fromJson(d.toJson());
+    expect(restored.edits['pl:p']!['description'], 'Строка 1\nСтрока 2');
+    restored.apply({'op': 'setMeta', 'meta': {'pl:p': {'description': ''}}});
+    expect(LibraryData.fromJson(restored.toJson()).edits['pl:p']!['description'], '');
+    expect(restored.edits['pl:p']!['cv'], 'cover');
+  });
   group('данные беты хранятся в edits', () {
     test('длительность и обложка трека накладываются на трек', () {
       final d = withTrack();

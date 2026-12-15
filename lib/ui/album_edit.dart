@@ -672,6 +672,7 @@ Future<void> editPlaylistDialog(BuildContext context, Playlist p, {Track? coverT
   final lib = Services.of(context).lib;
   final own = lib.playlistCover(p.id);
   final name = TextEditingController(text: p.name);
+  final description = TextEditingController(text: lib.playlistDescription(p.id) ?? '');
   final choice = CoverChoice();
   final ok = await showGlassDialog<bool>(
     context: context,
@@ -692,6 +693,17 @@ Future<void> editPlaylistDialog(BuildContext context, Playlist p, {Track? coverT
             const Text('Название', style: TextStyle(color: C.muted, fontSize: 13)),
             const SizedBox(height: 6),
             TextField(controller: name, autofocus: true),
+            const SizedBox(height: 16),
+            const Text('Описание', style: TextStyle(color: C.muted, fontSize: 13)),
+            const SizedBox(height: 6),
+            TextField(
+              controller: description,
+              minLines: 3,
+              maxLines: 5,
+              maxLength: 1000,
+              keyboardType: TextInputType.multiline,
+              decoration: const InputDecoration(hintText: 'Необязательно'),
+            ),
           ]),
         ),
       ),
@@ -701,8 +713,10 @@ Future<void> editPlaylistDialog(BuildContext context, Playlist p, {Track? coverT
       ],
     ),
   );
-  if (ok != true) return;
   final n = name.text.trim();
+  final desc = description.text.trim();
+  if (ok != true || !context.mounted) return;
+  lib.setPlaylistDescription(p.id, desc);
   if (n.isNotEmpty && n != p.name) lib.renamePlaylist(p.id, n);
   if (!context.mounted || !choice.changed) return;
   choice.save(

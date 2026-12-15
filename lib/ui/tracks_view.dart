@@ -30,7 +30,6 @@ import 'theme.dart';
 import 'wave_view.dart';
 import 'widgets.dart';
 import 'glass_popup.dart';
-import 'desktop_motion.dart';
 
 /// Ctrl+F: каждое увеличение просит открытый список треков поставить курсор в поиск
 final searchRequests = ValueNotifier<int>(0);
@@ -272,6 +271,7 @@ class PlaylistPage extends StatelessWidget {
         final ownCover = lib.playlistCover(playlistId);
         return TracksPage(
           title: p.name,
+          description: lib.playlistDescription(p.id),
           cover: coverTrack,
           coverFileId: ownCover,
           coverLabel: p.name,
@@ -353,6 +353,7 @@ class PlaylistPage extends StatelessWidget {
 class TracksPage extends StatefulWidget {
   final String title;
   final String? subtitle;
+  final String? description;
 
   /// Вместо строки подзаголовка: например, с именем автора, которое открывает его страницу
   final Widget? subtitleWidget;
@@ -398,6 +399,7 @@ class TracksPage extends StatefulWidget {
     required this.empty,
     this.subtitle,
     this.subtitleWidget,
+    this.description,
     this.cover,
     this.coverFileId,
     this.coverLabel,
@@ -435,11 +437,7 @@ class TracksPage extends StatefulWidget {
   State<TracksPage> createState() => _TracksPageState();
 }
 
-class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateMixin {
-  late final AnimationController _headerMotion = AnimationController(
-    vsync: this, duration: desktopRevealDuration,
-    value: widget.numbered || widget.playlistId != null ? 0 : 1,
-  );
+class _TracksPageState extends State<TracksPage> {
   Timer? _warmTimer;
   static const _addedColW = 120.0;
   static const _uploadColW = 110.0;
@@ -494,22 +492,13 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     searchRequests.addListener(_focusSearch);
-    // Prepare the header's initial position before the first paint. Start
-    // motion only once; defer speculative track prefetch until after entrance.
+    // Keep detail headers stationary; defer speculative track prefetch.
     if (widget.numbered || widget.playlistId != null) {
-      // Initialise eagerly: the first rendered frame must be at progress 0.
-      _headerMotion.value = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final nav = NavScope.of(context);
         final owner = nav.value;
-        final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-        if (reduce) {
-          _headerMotion.value = 1;
-        } else {
-          _headerMotion.forward();
-        }
-        _warmTimer = Timer(reduce ? Duration.zero : desktopRevealDuration + const Duration(milliseconds: 80), () {
+        _warmTimer = Timer(const Duration(milliseconds: 320), () {
           if (!mounted || !owner.same(nav.value)) return;
           final player = Services.of(context).player;
           for (final t in widget.tracks.take(2)) {
@@ -523,7 +512,6 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
   @override
   void dispose() {
     _warmTimer?.cancel();
-    _headerMotion.dispose();
     searchRequests.removeListener(_focusSearch);
     HardwareKeyboard.instance.removeHandler(_selectionKey);
     if (_selecting) WidgetsBinding.instance.addPostFrameCallback((_) => selectionBarOpen.value = false);
@@ -1124,6 +1112,10 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
                 child: Text(widget.title,
                     maxLines: 2, overflow: TextOverflow.ellipsis, style: display(widget.compact ? 26 : 36, weight: FontWeight.w700)),
               ),
+            if (widget.description != null && widget.description!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SelectionArea(child: Text(widget.description!, style: const TextStyle(color: C.muted, fontSize: 14, height: 1.35))),
+            ],
             if (widget.subtitleWidget != null) ...[
               const SizedBox(height: 10),
               SelectionArea(child: widget.subtitleWidget!),
@@ -1174,9 +1166,7 @@ class _TracksPageState extends State<TracksPage> with SingleTickerProviderStateM
       ]),
     );
 
-    final header = widget.numbered || widget.playlistId != null
-        ? DesktopDetailHeader(progress: _headerMotion, child: rawHeader)
-        : rawHeader;
+    final header = rawHeader;
     final Widget? bannerChild = widget.banner;
     final banner = bannerChild == null
         ? null

@@ -2119,6 +2119,15 @@ class LibraryController extends ChangeNotifier {
   }
   String? playlistCover(String id) => _metaValue('pl:$id', 'cv');
 
+  String? playlistDescription(String id) => _metaValue('pl:$id', 'description');
+
+  void setPlaylistDescription(String id, String description) {
+    if (playlist(id) == null) return;
+    final value = description.trim();
+    if (value == (playlistDescription(id) ?? '')) return;
+    setMeta({'pl:$id': {'description': value}}, label: 'Описание плейлиста');
+  }
+
   /// [cover]: id картинки, пустая строка — вернуть обложку из файлов
   void setAlbumCover(String albumKey, String cover, {int? token}) {
     final a = album(albumKey);
