@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -267,31 +268,193 @@ class _GlassSurface extends StatefulWidget {
 
 class _GlassSurfaceState extends State<_GlassSurface> {
   ui.FragmentShader? _shader;
+  ui.FragmentShader? _cacheShader;
+  ui.Image? _image;
+  Size _size = Size.zero;
+  bool _enabled = true, _cached = false, _busy = false;
+  bool _queued = false, _dirty = true, _failed = false;
+  int _generation = 0;
+  late final Listenable _changes = Listenable.merge([
+    FieldsEngine.instance.frame, FieldsEngine.instance.appearance,
+    FieldsEngine.instance.glassOptics, FieldsLab.instance,
+    GlassShader.ready, windowAway, windowFocused,
+  ]);
+
+  bool get _eligible {
+    final engine = FieldsEngine.instance;
+    // Large, persistently visible glass surfaces are the expensive ones.
+    // Keep the original material for high-quality and lab comparisons.
+    return widget.useBackground &&
+        (identical(widget.material, GlassMaterial.sidebar) ||
+         identical(widget.material, GlassMaterial.player)) &&
+        engine.frame.value != null &&
+        engine.quality != FieldQuality.high && !engine.lab.enabled && !_failed;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _changes.addListener(_request);
+    _cached = _eligible;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context) && !windowAway.value;
+    if (_enabled != enabled) {
+      _enabled = enabled;
+      if (!enabled) _discard();
+    }
+    _request();
+  }
+
+  @override
+  void didUpdateWidget(covariant _GlassSurface old) {
+    super.didUpdateWidget(old);
+    if (old.material != widget.material || old.radius != widget.radius ||
+        old.useBackground != widget.useBackground) {
+      _failed = false;
+      _discard();
+      _request();
+    }
+  }
+
+  void _discard() {
+    _generation++;
+    _image?.dispose();
+    _image = null;
+    _dirty = true;
+    if (!_busy) {
+      _cacheShader?.dispose();
+      _cacheShader = null;
+    }
+  }
+
+  Offset _origin() {
+    final box = context.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize
+        ? box.localToGlobal(Offset.zero) : Offset.zero;
+  }
+
+  void _request() {
+    _dirty = true;
+    if (_queued || !mounted) return;
+    _queued = true;
+    scheduleMicrotask(() {
+      _queued = false;
+      if (!mounted) return;
+      final cached = _eligible;
+      if (_cached != cached) {
+        setState(() {
+          _discard();
+          _cached = cached;
+        });
+      }
+      if (!_enabled || windowAway.value) {
+        if (_image != null) setState(_discard);
+        return;
+      }
+      if (!_cached || _busy || !_dirty || _size.isEmpty ||
+          !_size.width.isFinite || !_size.height.isFinite ||
+          GlassShader.program == null || GlassShader.blank == null) return;
+      _dirty = false;
+      unawaited(_render());
+    });
+  }
+
+  Future<void> _render() async {
+    final engine = FieldsEngine.instance;
+    final source = engine.frame.value;
+    if (source == null) return;
+    final size = _size, origin = _origin();
+    final generation = _generation;
+    // Render in logical coordinates, but with half the logical pixel
+    // density (at most one quarter of a normal 1x surface's pixels).
+    final factor = engine.quality == FieldQuality.low ? .35 : .5;
+    final w = math.max(1, (size.width * factor).ceil());
+    final h = math.max(1, (size.height * factor).ceil());
+    final snapshot = FieldsFrame(source.image.clone(), source.logical);
+    _busy = true;
+    ui.Picture? picture;
+    try {
+      final shader = _cacheShader ??= GlassShader.program!.fragmentShader();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)
+        ..scale(w / size.width, h / size.height);
+      paintGlass(canvas, size, shader: shader, blank: GlassShader.blank!,
+        material: widget.material, frame: snapshot, origin: origin,
+        radius: widget.radius, dpr: factor,
+        grainGain: 0, optics: engine.glassOptics.value, fast: true);
+      picture = recorder.endRecording();
+      final image = await picture.toImage(w,h);
+      if (!mounted || !_enabled || windowAway.value || !_eligible ||
+          generation != _generation || size != _size) {
+        image.dispose();
+        return;
+      }
+      final previous = _image;
+      setState(() => _image = image);
+      previous?.dispose();
+    } catch (error) {
+      if (mounted) {
+        debugPrint('Стекло: кеш недоступен: $error');
+        _failed = true;
+        _dirty = true;
+      }
+    } finally {
+      picture?.dispose();
+      snapshot.image.dispose();
+      _busy = false;
+      if (!mounted || generation != _generation) {
+        _cacheShader?.dispose();
+        _cacheShader = null;
+      }
+      if (mounted && _dirty && _enabled && !windowAway.value) _request();
+    }
+  }
+
   @override
   void dispose() {
+    _changes.removeListener(_request);
+    _discard();
     _shader?.dispose();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     final engine = FieldsEngine.instance;
-    return RepaintBoundary(
-      child: CustomPaint(
+    return RepaintBoundary(child: LayoutBuilder(builder: (context, box) {
+      if (box.biggest != _size) {
+        _size = box.biggest;
+        _request();
+      }
+      if (_cached) {
+        final image = _image;
+        // The text, icons and native-resolution border are separate.
+        // Clip the upsampled optical surface to the exact panel outline.
+        return ClipRRect(borderRadius: BorderRadius.circular(widget.radius),
+          child: image == null
+            ? ColoredBox(color: widget.material.surfaceTint)
+            : RawImage(image: image, fit: BoxFit.fill,
+                filterQuality: FilterQuality.medium));
+      }
+      return CustomPaint(
         painter: _GlassPainter(
           shaderOf: (program) => _shader ??= program.fragmentShader(),
           material: widget.material,
           radius: widget.radius,
           useBackground: widget.useBackground,
           dpr: MediaQuery.devicePixelRatioOf(context),
-          origin: () {
-            final box = context.findRenderObject();
-            return box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
-          },
-          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, engine.glassOptics, GlassShader.ready, FieldsLab.instance, windowFocused]),
+          origin: _origin,
+          repaint: Listenable.merge([if (widget.useBackground) engine.frame,
+            engine.appearance, engine.glassOptics, GlassShader.ready,
+            FieldsLab.instance, windowFocused]),
         ),
         child: const SizedBox.expand(),
-      ),
-    );
+      );
+    }));
   }
 }
 
