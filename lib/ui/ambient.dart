@@ -372,7 +372,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
       final tempo = bpm == null ? 1.0 : (bpm / 105).clamp(0.55, 2.2).toDouble();
       final target = (p.playing ? tempo : 0.12) * (calm ? 0.5 : 1.0);
       _speed += (target - _speed) * math.min(1.0, dt * 0.8);
-      _clock.value += step * _speed;
+      // A deliberately lower refresh rate must not slow down the motion.
+      _clock.value += math.min(dt, 0.2) * _speed;
       if (!p.playing && (_speed - target).abs() < 0.03 && _speed < 0.2) {
         _settled = true;
       }
@@ -458,7 +459,17 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _sync();
     _trackTempo();
     // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
-    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66))..start();
+    _ticker = CappedTicker(_onTick,
+        interval: const Duration(milliseconds: 66),
+        intervalOf: () {
+          if (_palette.isAnimating && AmbientScope.style.value == 'aura') {
+            return const Duration(milliseconds: 66);
+          }
+          if (!windowFocused.value || AmbientScope.mode.value == 'calm') {
+            return const Duration(milliseconds: 125);
+          }
+          return const Duration(milliseconds: 66);
+        })..start();
     _updateTicker();
     WidgetsBinding.instance.addObserver(this);
   }
