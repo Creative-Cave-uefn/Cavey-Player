@@ -5,19 +5,20 @@ import '../core/lyrics.dart';
 import 'adaptive_lyrics.dart';
 import 'live_lyrics_options.dart';
 
-/// Shape the paragraph once. Timing rectangles control color, never cut or
-/// independently transform glyphs. This preserves kerning and ligatures.
+/// Shape the paragraph once; cache timing and grapheme selection geometry.
+/// Local effects reuse the original shaped paragraph rather than reflow text.
 class KaraokeLayout {
   final TextPainter text;
   final TextPainter? glow;
   final List<List<ui.TextBox>> boxes;
   final Map<int,List<AdaptiveGlyph>> adaptive;
+  final Map<AdaptiveGlyph,List<ui.TextBox>> glyphBoxes;
   final double width,height,fontSize,edgeWidth;
   final Rect inkBounds;
   final Duration finishAt;
   final bool right;
   ui.Picture? finished;
-  KaraokeLayout._(this.text,this.glow,this.boxes,this.adaptive,this.width,
+  KaraokeLayout._(this.text,this.glow,this.boxes,this.adaptive,this.glyphBoxes,this.width,
     this.height,this.fontSize,this.edgeWidth,this.inkBounds,this.finishAt,this.right);
 
   factory KaraokeLayout.build(String value,List<KWord> words,TextStyle style,
@@ -46,13 +47,17 @@ class KaraokeLayout {
     }
     final plan=tuning==null?<int,List<AdaptiveGlyph>>{}:
         planAdaptiveGlyphs(value,words,tuning,background:background);
+    final glyphBoxes = <AdaptiveGlyph,List<ui.TextBox>>{};
+    for (final glyph in plan.values.expand((g) => g)) {
+      glyphBoxes[glyph] = text.getBoxesForSelection(TextSelection(baseOffset:glyph.from,extentOffset:glyph.to));
+    }
     Rect? ink;
     for(final b in text.getBoxesForSelection(TextSelection(baseOffset:0,extentOffset:value.length))){
       final r=b.toRect();
       ink=ink==null?r:ink.expandToInclude(r);
     }
     final settle=plan.isEmpty||tuning==null?Duration.zero:Duration(milliseconds:tuning.release.round());
-    return KaraokeLayout._(text,glow,boxes,plan,width,text.height,fontSize,
+    return KaraokeLayout._(text,glow,boxes,plan,glyphBoxes,width,text.height,fontSize,
       fontSize*(tuning == null ? 0.45 :tuning.get('edge')/100),
       ink??Rect.fromLTWH(0,0,width,text.height),end+settle,right);
   }
@@ -65,8 +70,8 @@ class KaraokeLayout {
   }
 }
 
-/// One coherent transform and one alpha mask. No per-letter clips, no
-/// independently shifted fragments, no rectangular blur cutoffs.
+/// The base paragraph never scales for a word effect. Only timed regions
+/// are moved, with their original positions and shaping preserved.
 class KaraokePainter extends CustomPainter {
   final KaraokeLayout layout;
   final List<KWord> words;
@@ -94,35 +99,72 @@ class KaraokePainter extends CustomPainter {
       WidgetsBinding.instance.addPostFrameCallback((_)=>onDone());
       return;
     }
-    var pulse=0.0,gate=0.0,adaptive=0.0;
-    for(var k=0;k<words.length;k++){
-      final w=words[k],ms=(words[k].end-words[k].start).inMicroseconds/1000;
-      final g=LyricsMotion.wordGate((t-w.start).inMicroseconds/1000,ms);
-      gate=math.max(gate,g);
-      if(ms>=650)pulse=math.max(pulse,g);
-      if(has('adaptive')){
-        final tuning=options!.tuning;
-        for(final glyph in layout.adaptive[k]??const <AdaptiveGlyph>[]){
-          adaptive=math.max(adaptive,glyph.envelopeAt(t,tuning)*tuning.strength(glyph.groupMs));
-        }
+    final regions = <(Rect, double, double, double)>[];
+    final adaptive = has('adaptive');
+    final tuning = options?.tuning;
+    final wave = has('rhythm') ?
+      math.sin(t.inMicroseconds/1000000*2*math.pi*1.2)*
+      (options?.waveAmplitude??2)*strength*waveEnergy().clamp(0.0,1.0) : 0.0;
+    void add(List<ui.TextBox> boxes, double envelope, double rhythm) {
+      final motion = envelope * strength;
+      final requested = adaptive ? tuning!.get('scale') / 100 : .08;
+      final scale = has('scale') ? 1 + requested * motion : 1.0;
+      final liftFactor = adaptive ? tuning!.get('lift') / 100 : .06;
+      final lift = (has('emphasis') ? -layout.fontSize * liftFactor * motion : 0.0) + wave * rhythm;
+      final glow = has('glow') ? motion : 0.0;
+      if ((scale-1).abs()<.001 && lift.abs()<.05 && glow<.001) return;
+      for (final b in boxes) {
+        final r = b.toRect();
+        if (!r.isEmpty) regions.add((r,scale,lift,glow));
       }
     }
-    final motion=(has('adaptive')?adaptive:pulse)*strength;
-    final requested=has('adaptive')?options!.tuning.get('scale')/100:.08;
-    final room=layout.inkBounds.width<=0?1.0:math.max(1.0,layout.width/layout.inkBounds.width);
-    final scale=has('scale')?math.min(room,1+math.min(.045,requested)*motion):1.0;
-    final liftFactor=has('adaptive')?options!.tuning.get('lift')/100:.06;
-    final lift=has('emphasis')?-math.min(3.0,layout.fontSize*liftFactor)*motion:0.0;
-    final wave=has('rhythm')?
-      math.sin(t.inMicroseconds/1000000*2*math.pi*1.2)*
-      (options?.waveAmplitude??2)*strength*waveEnergy().clamp(0.0,1.0)*gate:0.0;
-    final anchor=Offset(layout.right?layout.width:0,layout.height/2);
-    canvas.save();
-    canvas.translate(anchor.dx,anchor.dy+lift+wave);
-    canvas.scale(scale);
-    canvas.translate(-anchor.dx,-anchor.dy);
-    _paintText(canvas,t,motion);
-    canvas.restore();
+    for (var k=0;k<words.length;k++) {
+      final w=words[k], ms=(w.end-w.start).inMicroseconds/1000;
+      final gate=LyricsMotion.wordGate((t-w.start).inMicroseconds/1000,ms);
+      final glyphs=layout.adaptive[k];
+      if (adaptive && glyphs!=null && glyphs.isNotEmpty) {
+        for (final glyph in glyphs) {
+          add(layout.glyphBoxes[glyph]??const <ui.TextBox>[],
+            glyph.envelopeAt(t,tuning!)*tuning.strength(glyph.groupMs),gate);
+        }
+      } else {
+        add(layout.boxes[k],ms>=650?gate:0.0,gate);
+      }
+    }
+    if (regions.isEmpty) {
+      _paintText(canvas,t,0);
+      return;
+    }
+    // Record the shaped color sweep once. Draw the rest in place, then
+    // transform only the active regions; never transform the whole line.
+    final rec=ui.PictureRecorder();
+    _paintText(Canvas(rec),t,0);
+    final picture=rec.endRecording();
+    try {
+      canvas.save();
+      for (final region in regions) {
+        canvas.clipRect(region.$1,clipOp:ClipOp.difference,doAntiAlias:false);
+      }
+      canvas.drawPicture(picture);
+      canvas.restore();
+      for (final (rect,scale,lift,glow) in regions) {
+        final anchor=rect.center;
+        canvas.save();
+        canvas.translate(anchor.dx,anchor.dy+lift);
+        canvas.scale(scale);
+        canvas.translate(-anchor.dx,-anchor.dy);
+        canvas.clipRect(rect,doAntiAlias:false);
+        if (glow>.001 && layout.glow!=null) {
+          canvas.saveLayer(rect,Paint()..color=Colors.white.withValues(alpha:(glow*.45).clamp(0.0,1.0)));
+          layout.glow!.paint(canvas,Offset.zero);
+          canvas.restore();
+        }
+        canvas.drawPicture(picture);
+        canvas.restore();
+      }
+    } finally {
+      picture.dispose();
+    }
   }
 
   /// Render the color sweep, then mask the entire color layer once with the
@@ -137,7 +179,7 @@ class KaraokePainter extends CustomPainter {
     }
     final fraction=total>0?(sung/total).clamp(0.0,1.0).toDouble():0.0;
     final glow=l.glow;
-    if(glow!=null&&fraction>0){
+    if(glow!=null&&fraction>0&&!has('scale')&&!has('emphasis')&&!has('adaptive')){
       final amount=(.22*LyricsMotion.smoothstep(fraction)+.30*motion)*strength;
       if(amount>.001){
         canvas.saveLayer(l.inkBounds.inflate(l.fontSize*.7),
