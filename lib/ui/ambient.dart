@@ -1147,11 +1147,42 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
   @override
   Duration get tickInterval => const Duration(milliseconds: 66);
 
-  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16))
-    ..repeat(reverse: true);
+  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16));
+  PlayerController? _glowPlayer;
+
+  void _syncGlow() {
+    final run = (_glowPlayer?.playing ?? false) && windowFocused.value &&
+        !windowAway.value && AmbientScope.mode.value != 'still';
+    if (run && !_anim.isAnimating) {
+      _anim.repeat(reverse: true);
+    } else if (!run && _anim.isAnimating) {
+      _anim.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final player = Services.of(context).player;
+    if (_glowPlayer != player) {
+      _glowPlayer?.removeListener(_syncGlow);
+      if (_glowPlayer == null) {
+        windowFocused.addListener(_syncGlow);
+        windowAway.addListener(_syncGlow);
+        AmbientScope.mode.addListener(_syncGlow);
+      }
+      _glowPlayer = player;
+      player.addListener(_syncGlow);
+    }
+    _syncGlow();
+  }
 
   @override
   void dispose() {
+    _glowPlayer?.removeListener(_syncGlow);
+    windowFocused.removeListener(_syncGlow);
+    windowAway.removeListener(_syncGlow);
+    AmbientScope.mode.removeListener(_syncGlow);
     _anim.dispose();
     super.dispose();
   }
