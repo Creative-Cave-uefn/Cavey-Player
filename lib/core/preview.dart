@@ -16,6 +16,7 @@ class PreviewPlayer extends ChangeNotifier {
   final List<StreamSubscription<dynamic>> _subs = [];
   Future<void> _tail = Future<void>.value();
   int _generation = 0;
+  int _activeGeneration = -1;
   bool _disposed = false;
 
   int? current;
@@ -27,7 +28,7 @@ class PreviewPlayer extends ChangeNotifier {
   }
 
   void _mainChanged() {
-    if (_disposed || current == null) return;
+    if (_disposed || current == null || _activeGeneration != _generation) return;
     if (main.playing) {
       unawaited(stop());
       return;
@@ -56,13 +57,14 @@ class PreviewPlayer extends ChangeNotifier {
     final existing = _p;
     if (existing != null) return existing;
     final p = _p = Player();
+    final generation = _activeGeneration = _generation;
     _subs.add(p.stream.completed.listen((done) {
-      if (done && identical(_p,p) && current != null && !_disposed) {
+      if (done && identical(_p,p) && current != null && !_disposed && generation == _generation) {
         unawaited(stop());
       }
     }));
     _subs.add(p.stream.position.listen((pos) {
-      if (_disposed || !identical(_p,p) || current == null) return;
+      if (_disposed || !identical(_p,p) || current == null || generation != _generation) return;
       final total = p.state.duration.inMilliseconds;
       final fraction = total > 0 ? (pos.inMilliseconds / total).clamp(0.0,1.0).toDouble() : 0.0;
       if ((fraction - progress).abs() > 0.01) {
@@ -76,6 +78,7 @@ class PreviewPlayer extends ChangeNotifier {
   Future<void> _release() async {
     final p = _p;
     _p = null;
+    _activeGeneration = -1;
     final subscriptions = List<StreamSubscription<dynamic>>.of(_subs);
     _subs.clear();
     try {
