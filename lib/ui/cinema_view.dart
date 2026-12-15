@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -26,12 +28,29 @@ class CinemaPage extends StatefulWidget {
 class _CinemaPageState extends State<CinemaPage> {
   /// Текст включён человеком (кнопка внизу справа)
   bool _lyrics = true;
+  bool _preferenceLoaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_preferenceLoaded) return;
+    _preferenceLoaded = true;
+    _lyrics = Services.of(context).settings.viewOf('cinema.lyrics', '1') != '0';
+  }
+
+  void _toggleLyrics() {
+    final app = Services.of(context);
+    setState(() => _lyrics = !_lyrics);
+    app.settings.view['cinema.lyrics'] = _lyrics ? '1' : '0';
+    unawaited(app.lib.saveSettings());
+  }
 
   /// Есть ли у текущего трека текст, который можно показать. Колонка текста появляется только
   /// когда текст найден; пока он ищется, остаётся прежнее решение (при входе — «нет»), а «не нашёлся»,
   /// «инструментал» и «база не отвечает» не показывают плашку — повторный поиск доступен по кнопке текста
   bool _found = false;
   String? _asked;
+  String? _displayedTrack;
 
   /// 'found' | 'loading' | 'none' | 'failed'
   String _state(Track t) {
@@ -85,7 +104,11 @@ class _CinemaPageState extends State<CinemaPage> {
       listenable: Listenable.merge([p, app.lib, app.lyrics]),
       builder: (context, _) {
         final t = p.current;
-        if (t != null) _ask(t);
+        if (_displayedTrack != t?.id) {
+          _displayedTrack = t?.id;
+          _found = false;
+        }
+        if (t != null && _lyrics) _ask(t);
         final state = t == null ? 'loading' : _state(t);
         final none = state == 'none' || state == 'failed';
         final showLyrics = _lyrics && _found;
@@ -158,13 +181,21 @@ class _CinemaPageState extends State<CinemaPage> {
             right: 23 + 48 + 4,
             bottom: 24,
             child: IconButton(
-              tooltip: none
-                  ? 'Искать текст заново'
-                  : (state == 'loading' && !_found ? 'Ищем текст…' : (_lyrics ? 'Скрыть текст' : 'Показать текст')),
-              onPressed: none && t != null ? () => _ask(t, refresh: true) : () => setState(() => _lyrics = !_lyrics),
-              icon: Icon(Icons.lyrics_outlined, color: showLyrics ? C.text.withValues(alpha: 0.55) : C.text.withValues(alpha: 0.28)),
+              tooltip: _lyrics ? 'Скрыть текст' : 'Показать текст',
+              onPressed: _toggleLyrics,
+              icon: Icon(Icons.lyrics_outlined, color: _lyrics ? C.text.withValues(alpha: 0.55) : C.text.withValues(alpha: 0.28)),
             ),
           ),
+          if (_lyrics && none && t != null)
+            Positioned(
+              right: 23 + 2 * (48 + 4),
+              bottom: 24,
+              child: IconButton(
+                tooltip: 'Искать текст заново',
+                onPressed: () => _ask(t, refresh: true),
+                icon: Icon(Icons.refresh_rounded, color: C.text.withValues(alpha: 0.55)),
+              ),
+            ),
         ]);
       },
     );

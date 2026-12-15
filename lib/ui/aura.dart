@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../core/perf.dart';
 
 /// «Переливы»: GPU-шейдер shaders/aura.frag — размытые радужные дуги на тёмном фоне.
 /// Им рисуется фон Cavey Wrapped и (если выбрано в «Внешнем виде») фон всего плеера.
@@ -288,82 +291,342 @@ Future<MeshColors> meshColorsOf(ui.Image img) async {
   }
 }
 
-class MeshShader {
-  static ui.FragmentProgram? program;
-  static bool _asked = false;
+/// A palette transition advances only by the time actually presented to the
+/// animation. A stalled or hidden window cannot skip straight to the new color.
+class MeshPaletteTransition extends ChangeNotifier {
+  static const duration = 1.2;
+  MeshColors _from = MeshColors.fallback;
+  MeshColors _to = MeshColors.fallback;
+  double _progress = 1;
+  Object? _frameOwner;
 
-  static void ensure() {
-    if (_asked) return;
-    _asked = true;
-    _load();
+  // If rasterization falls behind, do not advance several invisible color
+  // steps and then jump to a later palette on the next displayed frame.
+  void beginFrame(Object owner) => _frameOwner = owner;
+  void endFrame(Object owner) {
+    if (identical(_frameOwner, owner)) _frameOwner = null;
   }
 
-  static Future<void> _load() async {
+  bool get isAnimating => _progress < 1;
+  MeshColors get current => isAnimating
+      ? MeshColors.lerp(_from, _to, Curves.easeInOut.transform(_progress))
+      : _to;
+
+  void retarget(MeshColors target, {bool animate = true}) {
+    if (target.same(_to)) {
+      if (!animate) finish();
+      return;
+    }
+    _from = current;
+    _to = target;
+    _progress = animate ? 0 : 1;
+    notifyListeners();
+  }
+
+  void advance(double seconds) {
+    if (!isAnimating || seconds <= 0 || _frameOwner != null) return;
+    _progress = math.min(1.0, _progress + math.min(seconds, 0.1) / duration);
+    notifyListeners();
+  }
+
+  void finish() {
+    if (!isAnimating) return;
+    _progress = 1;
+    notifyListeners();
+  }
+}
+
+/// Hysteresis prevents quality oscillation due to a single slow frame.
+/// Latency includes queueing and rasterization; it is not GPU utilization.
+class MeshQualityController {
+  static const scales = [0.25, 0.1875, 0.125];
+  static const limits = [640.0, 480.0, 320.0];
+  int _level = 0;
+  int _slow = 0, _fast = 0;
+  int get level => _level;
+
+  (int, int) dimensions(Size size) {
+    final scale = math.min(scales[_level], limits[_level] / size.longestSide);
+    return (math.max(1, (size.width * scale).ceil()),
+        math.max(1, (size.height * scale).ceil()));
+  }
+
+  /// Degrade quickly after sustained pressure; recover much more slowly.
+  bool record(Duration latency) {
+    final us = latency.inMicroseconds;
+    if (us > 24000) {
+      _slow++;
+      _fast = 0;
+    } else if (us < 8000) {
+      _fast++;
+      _slow = 0;
+    } else {
+      _slow = _fast = 0;
+    }
+    if (_slow >= 6 && _level < scales.length - 1) {
+      _level++;
+    } else if (_fast >= 180 && _level > 0) {
+      _level--;
+    } else {
+      return false;
+    }
+    _slow = _fast = 0;
+    return true;
+  }
+}
+
+class MeshShader {
+  static Future<ui.FragmentProgram?>? _loading;
+
+  static Future<ui.FragmentProgram?> load() => _loading ??= _load();
+
+  static Future<ui.FragmentProgram?> _load() async {
     try {
-      program = await ui.FragmentProgram.fromAsset('shaders/mesh.frag');
+      return await ui.FragmentProgram.fromAsset('shaders/mesh.frag');
     } catch (e) {
       debugPrint('Цвета обложки: шейдер не загрузился: $e');
+      return null;
     }
   }
 }
 
-class MeshPainter extends CustomPainter {
+/// Rasterize the soft mesh into a small retained image, outside paint().
+/// At most one asynchronous raster operation is in flight. Updates arriving
+/// during it are coalesced into the latest frame; no queue of obsolete frames.
+class MeshBackground extends StatefulWidget {
   final ValueListenable<double> clock;
-  final MeshColors Function() colors;
+  final MeshPaletteTransition palette;
   final double glow;
-  MeshPainter({required this.clock, required this.colors, this.glow = 1, required Listenable repaint}) : super(repaint: repaint) {
-    MeshShader.ensure();
+
+  const MeshBackground({
+    super.key,
+    required this.clock,
+    required this.palette,
+    required this.glow,
+  });
+
+  @override
+  State<MeshBackground> createState() => _MeshBackgroundState();
+}
+
+class _MeshBackgroundState extends State<MeshBackground> {
+  ui.FragmentProgram? _program;
+  ui.FragmentShader? _shader;
+  ui.Image? _image;
+  Size _size = Size.zero;
+  bool _enabled = true;
+  bool _busy = false;
+  bool _queued = false;
+  bool _dirty = true;
+  bool _reportedError = false;
+  final _quality = MeshQualityController();
+  int _lastWidth = 0, _lastHeight = 0;
+  double? _lastClock, _lastGlow;
+  MeshColors? _lastColors;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.clock.addListener(_requestFrame);
+    widget.palette.addListener(_requestFrame);
+    MeshShader.load().then((program) {
+      if (!mounted) return;
+      _program = program;
+      _requestFrame();
+    });
   }
 
-  ui.FragmentShader? _shader;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context);
+    if (_enabled != enabled) {
+      _enabled = enabled;
+      if (enabled) _requestFrame();
+    }
+  }
 
-  /// Во сколько раз уменьшен кадр шейдера. Фон — крупные мягкие пятна, поэтому разница не видна,
-  /// а видеокарте и процессору работы в 16 раз меньше
-  static const _down = 4.0;
+  @override
+  void didUpdateWidget(covariant MeshBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clock != widget.clock) {
+      oldWidget.clock.removeListener(_requestFrame);
+      widget.clock.addListener(_requestFrame);
+    }
+    if (oldWidget.palette != widget.palette) {
+      oldWidget.palette.removeListener(_requestFrame);
+      oldWidget.palette.endFrame(this);
+      widget.palette.addListener(_requestFrame);
+    }
+    if (oldWidget.glow != widget.glow ||
+        oldWidget.clock != widget.clock ||
+        oldWidget.palette != widget.palette) {
+      _requestFrame();
+    }
+  }
+
+  void _requestFrame() {
+    _dirty = true;
+    if (_queued || _busy || !_enabled || !mounted) return;
+    _queued = true;
+    scheduleMicrotask(() {
+      _queued = false;
+      if (!mounted || !_enabled || _busy || !_dirty ||
+          _size.isEmpty || !_size.width.isFinite || !_size.height.isFinite) return;
+      _dirty = false;
+      if (_program == null) {
+        // Keep palette transitions alive even on devices without the shader.
+        if (_image == null) setState(() {});
+        return;
+      }
+      unawaited(_render());
+    });
+  }
+
+  Future<void> _render() async {
+    // The effect has no fine detail. Keep the existing quarter-resolution
+    // sampling, and bound the surface on very large/high-resolution windows.
+    final (sw, sh) = _quality.dimensions(_size);
+    final level = _quality.level;
+    final time = widget.clock.value;
+    final glow = widget.glow;
+    final palette = widget.palette;
+    final pal = palette.current;
+    if (_image != null && sw == _lastWidth && sh == _lastHeight &&
+        time == _lastClock && glow == _lastGlow &&
+        (_lastColors?.same(pal) ?? false)) return;
+
+    _busy = true;
+    final timer = Stopwatch()..start();
+    palette.beginFrame(this);
+    ui.Picture? picture;
+    try {
+      final s = _shader ??= _program!.fragmentShader();
+      var i = 0;
+      void f(double v) => s.setFloat(i++, v);
+      f(sw.toDouble());
+      f(sh.toDouble());
+      f(time);
+      f(0); // beat
+      for (final col in pal.c) {
+        f(col.r);
+        f(col.g);
+        f(col.b);
+      }
+      f(0); // grain
+      f(1); // dpr
+      f(glow);
+      // These six centers and gaussian radii depend only on time. Compute
+      // them once per frame, rather than evaluating 18 sines per fragment.
+      const homes = [(0.15, 0.2), (0.5, 0.15), (0.85, 0.2),
+        (0.15, 0.8), (0.5, 0.85), (0.85, 0.8)];
+      for (var j = 0; j < homes.length; j++) {
+        final (x, y) = homes[j];
+        f(x + 0.16 * math.sin(time * (0.11 + 0.017 * j) + j * 1.9));
+        f(y + 0.14 * math.sin(time * (0.083 + 0.013 * j) * 2.0 + j * 2.7));
+        final r = 0.42 + 0.05 * math.sin(time * 0.13 + j);
+        f(1 / (r * r));
+      }
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawRect(
+        Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()),
+        Paint()..shader = s,
+      );
+      picture = rec.endRecording();
+      final frame = await picture.toImage(sw, sh);
+      timer.stop();
+      if (!mounted || !_enabled) {
+        frame.dispose();
+        _dirty = true;
+        return;
+      }
+      PerfLog.meshFrame(sw, sh, timer.elapsedMicroseconds, level);
+      // Avoid changing resolution mid-transition; this also keeps isolated
+      // stalls while loading covers from lowering the quality unnecessarily.
+      if (!palette.isAnimating && _quality.record(timer.elapsed)) {
+        _dirty = true;
+      }
+      // RawImage gives its render object its own image handle. Release our
+      // previous handle when replacing the retained frame.
+      final previous = _image;
+      setState(() {
+        _image = frame;
+        _lastWidth = sw;
+        _lastHeight = sh;
+        _lastClock = time;
+        _lastGlow = glow;
+        _lastColors = pal;
+      });
+      previous?.dispose();
+    } catch (e) {
+      if (!_reportedError) {
+        _reportedError = true;
+        debugPrint('Цвета обложки: кадр не создан: $e');
+      }
+      if (mounted && _enabled && _image == null) setState(() {});
+    } finally {
+      picture?.dispose();
+      palette.endFrame(this);
+      _busy = false;
+      if (!mounted) {
+        _shader?.dispose();
+        _shader = null;
+      } else if (_dirty && _enabled) {
+        _requestFrame();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final size = constraints.biggest;
+      if (size != _size) {
+        _size = size;
+        if (size.width.isFinite && size.height.isFinite) _requestFrame();
+      }
+      final image = _image;
+      return RepaintBoundary(
+        child: image == null
+            ? CustomPaint(
+                painter: _MeshFallbackPainter(widget.palette.current),
+                child: const SizedBox.expand(),
+              )
+            : RawImage(image: image, fit: BoxFit.fill,
+                filterQuality: FilterQuality.medium),
+      );
+    },
+  );
+
+  @override
+  void dispose() {
+    widget.clock.removeListener(_requestFrame);
+    widget.palette.removeListener(_requestFrame);
+    widget.palette.endFrame(this);
+    _image?.dispose();
+    // The in-flight picture still uses the shader until its future settles.
+    if (!_busy) _shader?.dispose();
+    super.dispose();
+  }
+}
+
+class _MeshFallbackPainter extends CustomPainter {
+  final MeshColors palette;
+  _MeshFallbackPainter(this.palette);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pal = colors();
-    final program = MeshShader.program;
-    if (program == null || size.isEmpty) {
-      // Пока шейдер грузится — те же цвета простыми градиентами
-      canvas.drawRect(Offset.zero & size, Paint()..color = pal.c[4]);
-      for (var i = 0; i < 6; i++) {
-        final c = Offset(size.width * (0.15 + 0.35 * (i % 3)), size.height * (i < 3 ? 0.2 : 0.8));
-        final r = size.longestSide * 0.45;
-        canvas.drawCircle(c, r, Paint()..shader = ui.Gradient.radial(c, r, [pal.c[i], pal.c[i].withValues(alpha: 0)]));
-      }
-      return;
+    canvas.drawRect(Offset.zero & size, Paint()..color = palette.c[4]);
+    for (var i = 0; i < 6; i++) {
+      final c = Offset(size.width * (0.15 + 0.35 * (i % 3)),
+          size.height * (i < 3 ? 0.2 : 0.8));
+      final r = size.longestSide * 0.45;
+      canvas.drawCircle(c, r, Paint()..shader = ui.Gradient.radial(
+        c, r, [palette.c[i], palette.c[i].withValues(alpha: 0)],
+      ));
     }
-    final sw = math.max(1, (size.width / _down).ceil());
-    final sh = math.max(1, (size.height / _down).ceil());
-    final s = _shader ??= program.fragmentShader();
-    var i = 0;
-    void f(double v) => s.setFloat(i++, v);
-    f(sw.toDouble());
-    f(sh.toDouble());
-    f(clock.value);
-    f(0); // удары не используются
-    for (final col in pal.c) {
-      f(col.r);
-      f(col.g);
-      f(col.b);
-    }
-    f(0); // зерно: при растягивании оно расплылось бы
-    f(1);
-    f(glow);
-    final rec = ui.PictureRecorder();
-    Canvas(rec).drawRect(Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()), Paint()..shader = s);
-    final img = rec.endRecording().toImageSync(sw, sh);
-    canvas.drawImageRect(
-      img,
-      Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()),
-      Offset.zero & size,
-      Paint()..filterQuality = FilterQuality.medium,
-    );
-    img.dispose();
   }
 
   @override
-  bool shouldRepaint(MeshPainter old) => true;
+  bool shouldRepaint(_MeshFallbackPainter old) => !palette.same(old.palette);
 }

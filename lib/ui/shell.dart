@@ -533,7 +533,8 @@ class _ShellState extends State<Shell> {
                       child: MouseRegion(
                         onEnter: (_) => _hover(side: true, inside: true),
                         onExit: (_) => _hover(side: true, inside: false),
-                        child: Padding(padding: const EdgeInsets.fromLTRB(12, 0, 0, 12), child: _SidebarHost(compact: compact)),
+                        child: _SlidingChrome(visible: showSide, duration: dur, retain: true,
+                          child: Padding(padding: const EdgeInsets.fromLTRB(12, 0, 0, 12), child: _SidebarHost(compact: compact))),
                       ),
                     ),
                     AnimatedPositioned(
@@ -546,7 +547,8 @@ class _ShellState extends State<Shell> {
                       child: MouseRegion(
                         onEnter: (_) => _hover(side: false, inside: true),
                         onExit: (_) => _hover(side: false, inside: false),
-                        child: PlayerBar(compact: compact),
+                        child: _SlidingChrome(visible: showBar, duration: dur,
+                          child: PlayerBar(compact: compact)),
                       ),
                     ),
                   ]);
@@ -678,9 +680,9 @@ class _ShellState extends State<Shell> {
   }
 
   Widget _navigationContent(Nav nav, bool compact) {
-    if (isLibraryTab(nav)) {
+    if (isLibraryTab(nav) || nav.kind == 'liked') {
       _lastLibrary = nav;
-    } else if (!const {'album','artist','artistTracks','playlist','tag','user','userLikes','userUploads'}.contains(nav.kind)) {
+    } else if (!const {'album','artist','artistTracks','playlist','tag','user','userLikes','userUploads','cinema'}.contains(nav.kind)) {
       _lastLibrary = null;
     }
     final retained = _lastLibrary;
@@ -1814,5 +1816,51 @@ class _SidePanelSlotState extends State<SidePanelSlot> with SingleTickerProvider
         );
       },
     );
+  }
+}
+
+
+/// Keep the exit animation intact, but stop background work after the panel
+/// has slid off-screen. The sidebar retains navigation/scroll state.
+class _SlidingChrome extends StatefulWidget {
+  final bool visible, retain;
+  final Duration duration;
+  final Widget child;
+  const _SlidingChrome({required this.visible, required this.duration,
+    required this.child, this.retain = false});
+
+  @override
+  State<_SlidingChrome> createState() => _SlidingChromeState();
+}
+
+class _SlidingChromeState extends State<_SlidingChrome> {
+  Timer? _hide;
+  late bool _mountedChrome = widget.visible;
+
+  @override
+  void didUpdateWidget(covariant _SlidingChrome old) {
+    super.didUpdateWidget(old);
+    if (old.visible == widget.visible) return;
+    _hide?.cancel();
+    if (widget.visible) {
+      _mountedChrome = true;
+    } else {
+      _hide = Timer(widget.duration, () {
+        if (mounted && !widget.visible) setState(() => _mountedChrome = false);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _hide?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_mountedChrome && !widget.retain) return const SizedBox.expand();
+    return Offstage(offstage: !_mountedChrome,
+      child: TickerMode(enabled: _mountedChrome, child: widget.child));
   }
 }

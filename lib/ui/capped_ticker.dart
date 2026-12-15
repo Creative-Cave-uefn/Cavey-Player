@@ -13,10 +13,11 @@ import '../core/visibility.dart';
 /// приложение спит. Для медленных и фоновых анимаций (полоса перемотки, текст песни, фон) 20–30 кадров
 /// на глаз не отличить от 144, а процессору и видеокарте работы в разы меньше.
 class CappedTicker extends Ticker {
-  /// Можно менять на ходу: визуализатору нужно 30 кадров, спокойному фону хватает 15
+  /// Mutable to support Living Fields quality settings.
   Duration interval;
+  final Duration Function()? intervalOf;
   final void Function(CappedTicker)? onDispose;
-  CappedTicker(super.onTick, {required this.interval, this.onDispose, super.debugLabel});
+  CappedTicker(super.onTick, {required this.interval, this.intervalOf, this.onDispose, super.debugLabel});
 
   Timer? _wait;
   final Stopwatch _since = Stopwatch();
@@ -32,7 +33,7 @@ class CappedTicker extends Ticker {
   void scheduleTick({bool rescheduling = false}) {
     _wait?.cancel();
     _wait = null;
-    final left = interval - _since.elapsed;
+    final left = (intervalOf?.call() ?? interval) - _since.elapsed;
     // Первый кадр после запуска или снятия паузы — сразу
     if (!rescheduling || !_since.isRunning || left <= Duration.zero) {
       _now(rescheduling);
@@ -183,8 +184,14 @@ class _HiddenFreezeState extends State<HiddenFreeze> with WidgetsBindingObserver
 
   @override
   void onWindowFocus() {
+    windowFocused.value = true;
     _minimized = false;
     _update();
+  }
+
+  @override
+  void onWindowBlur() {
+    windowFocused.value = false;
   }
 
   @override

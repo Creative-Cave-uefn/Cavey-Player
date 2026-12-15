@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'engine.dart';
+import '../../core/visibility.dart';
+import '../../core/perf.dart';
 
 /// Параметры материала «микротравлёное стекло». Один материал — разные профили
 @immutable
@@ -221,11 +224,11 @@ class EtchedGlass extends StatelessWidget {
     Widget surface = _GlassSurface(material: material, radius: radius, useBackground: !overlay);
     if (overlay) {
       surface = ListenableBuilder(
-        listenable: FieldsEngine.instance.glassOptics,
+        listenable: Listenable.merge([FieldsEngine.instance.glassOptics, RenderDiagnostics.disabled]),
         child: surface,
         builder: (context, child) {
           final sigma = (backdropBlur! * FieldsEngine.instance.glassOptics.value.$1).clamp(0.0, 32.0).toDouble();
-          if (sigma < .1) return child!;
+          if (sigma < .1 || !RenderDiagnostics.enabled(RenderFeature.backdropBlur)) return child!;
           return ClipRRect(
             borderRadius: r,
             child: BackdropFilter(
@@ -266,31 +269,242 @@ class _GlassSurface extends StatefulWidget {
 
 class _GlassSurfaceState extends State<_GlassSurface> {
   ui.FragmentShader? _shader;
+  ui.FragmentShader? _cacheShader;
+  ui.Image? _image;
+  Size _size = Size.zero;
+  bool _enabled = true, _cached = false, _busy = false;
+  bool _queued = false, _dirty = true, _failed = false;
+  int _generation = 0;
+  final _cadence = Stopwatch()..start();
+  int? _lastRenderUs;
+  Timer? _nextRender;
+  late final Listenable _changes = Listenable.merge([
+    FieldsEngine.instance.frame, FieldsEngine.instance.appearance,
+    FieldsEngine.instance.glassOptics, FieldsLab.instance,
+    GlassShader.ready, windowAway, windowFocused, RenderDiagnostics.disabled,
+    RenderDiagnostics.cachedGlass,
+  ]);
+
+  bool _optical = RenderDiagnostics.enabled(RenderFeature.opticalGlass);
+
+  bool get _eligible {
+    final engine = FieldsEngine.instance;
+    // Large, persistently visible glass surfaces are the expensive ones.
+    // Keep the original material for high-quality and lab comparisons.
+    return RenderDiagnostics.cachedGlass.value &&
+        RenderDiagnostics.enabled(RenderFeature.opticalGlass) && widget.useBackground &&
+        (identical(widget.material, GlassMaterial.sidebar) ||
+         identical(widget.material, GlassMaterial.player)) &&
+        engine.frame.value != null &&
+        (engine.quality != FieldQuality.high || !windowFocused.value) &&
+        !engine.lab.enabled && !_failed;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _changes.addListener(_request);
+    _cached = _eligible;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context) && !windowAway.value;
+    if (_enabled != enabled) {
+      _enabled = enabled;
+      if (!enabled) _discard();
+    }
+    _request();
+  }
+
+  @override
+  void didUpdateWidget(covariant _GlassSurface old) {
+    super.didUpdateWidget(old);
+    if (old.material != widget.material || old.radius != widget.radius ||
+        old.useBackground != widget.useBackground) {
+      _failed = false;
+      _discard();
+      _request();
+    }
+  }
+
+  void _discard() {
+    _generation++;
+    _nextRender?.cancel();
+    _nextRender = null;
+    _lastRenderUs = null;
+    _image?.dispose();
+    _image = null;
+    _dirty = true;
+    if (!_busy) {
+      _cacheShader?.dispose();
+      _cacheShader = null;
+    }
+  }
+
+  Offset _origin() {
+    final box = context.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize
+        ? box.localToGlobal(Offset.zero) : Offset.zero;
+  }
+
+  void _request() {
+    // The normal direct painter already listens to the engine. Do not add a
+    // microtask, widget rebuild or texture allocation for its frame updates.
+    if (!_cached && !_eligible &&
+        _optical == RenderDiagnostics.enabled(RenderFeature.opticalGlass)) return;
+    _dirty = true;
+    if (_queued || !mounted) return;
+    _queued = true;
+    scheduleMicrotask(() {
+      _queued = false;
+      if (!mounted) return;
+      final cached = _eligible;
+      final optical = RenderDiagnostics.enabled(RenderFeature.opticalGlass);
+      if (_cached != cached || optical != _optical) {
+        setState(() {
+          _discard();
+          _cached = cached;
+          _optical = optical;
+        });
+      }
+      if (!_enabled || windowAway.value) {
+        _nextRender?.cancel();
+        _nextRender = null;
+        if (_image != null) setState(_discard);
+        return;
+      }
+      if (!_cached || _busy || !_dirty || _size.isEmpty ||
+          !_size.width.isFinite || !_size.height.isFinite ||
+          GlassShader.program == null || GlassShader.blank == null) return;
+      // Optical movement is low-frequency: never run the glass raster on
+      // every published background frame. A single trailing request settles
+      // the last scene even when playback stops.
+      final quality = FieldsEngine.instance.quality;
+      final interval = !windowFocused.value ? 200000 :
+          quality == FieldQuality.low ? 166667 : 100000;
+      final last = _lastRenderUs;
+      final remaining = last == null ? 0 : interval - (_cadence.elapsedMicroseconds - last);
+      if (remaining > 0) {
+        _nextRender ??= Timer(Duration(microseconds: remaining), () {
+          _nextRender = null;
+          _request();
+        });
+        return;
+      }
+      _nextRender?.cancel();
+      _nextRender = null;
+      _lastRenderUs = _cadence.elapsedMicroseconds;
+      _dirty = false;
+      unawaited(_render());
+    });
+  }
+
+  Future<void> _render() async {
+    final engine = FieldsEngine.instance;
+    final source = engine.frame.value;
+    if (source == null) return;
+    final size = _size, origin = _origin();
+    final generation = _generation;
+    // Render in logical coordinates, but with half the logical pixel
+    // density (at most one quarter of a normal 1x surface's pixels).
+    final factor = engine.quality == FieldQuality.low ? .35 : .5;
+    final w = math.max(1, (size.width * factor).ceil());
+    final h = math.max(1, (size.height * factor).ceil());
+    final snapshot = FieldsFrame(source.image.clone(), source.logical);
+    _busy = true;
+    final timer = Stopwatch()..start();
+    ui.Picture? picture;
+    try {
+      final shader = _cacheShader ??= GlassShader.program!.fragmentShader();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)
+        ..scale(w / size.width, h / size.height);
+      paintGlass(canvas, size, shader: shader, blank: GlassShader.blank!,
+        material: widget.material, frame: snapshot, origin: origin,
+        radius: widget.radius, dpr: factor,
+        grainGain: 0, optics: engine.glassOptics.value, fast: true);
+      picture = recorder.endRecording();
+      final image = await picture.toImage(w,h);
+      if (!mounted || !_enabled || windowAway.value || !_eligible ||
+          generation != _generation || size != _size) {
+        image.dispose();
+        return;
+      }
+      PerfLog.glassFrame(timer.elapsedMicroseconds);
+      final previous = _image;
+      setState(() => _image = image);
+      previous?.dispose();
+    } catch (error) {
+      if (mounted) {
+        debugPrint('Стекло: кеш недоступен: $error');
+        _failed = true;
+        _dirty = true;
+      }
+    } finally {
+      picture?.dispose();
+      snapshot.image.dispose();
+      _busy = false;
+      if (!mounted || generation != _generation) {
+        _cacheShader?.dispose();
+        _cacheShader = null;
+      }
+      if (mounted && _dirty && _enabled && !windowAway.value) _request();
+    }
+  }
+
   @override
   void dispose() {
+    _changes.removeListener(_request);
+    _discard();
     _shader?.dispose();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     final engine = FieldsEngine.instance;
-    return RepaintBoundary(
-      child: CustomPaint(
+    return RepaintBoundary(child: LayoutBuilder(builder: (context, box) {
+      if (box.biggest != _size) {
+        _size = box.biggest;
+        _request();
+      }
+      if (!_optical) {
+        final m = widget.material;
+        final color = widget.useBackground && engine.frame.value != null
+            ? m.surfaceTint.withValues(alpha: .82)
+            : m.fallbackTint.withValues(alpha: glassFallbackOpacity(
+                m.fallbackOpacity <= .12 ? .24 : m.fallbackOpacity,
+                engine.glassOptics.value.$3));
+        return DecoratedBox(decoration: BoxDecoration(color: color,
+          borderRadius: BorderRadius.circular(widget.radius)));
+      }
+      if (_cached) {
+        final image = _image;
+        // The text, icons and native-resolution border are separate.
+        // Clip the upsampled optical surface to the exact panel outline.
+        return ClipRRect(borderRadius: BorderRadius.circular(widget.radius),
+          child: image == null
+            ? ColoredBox(color: widget.material.surfaceTint)
+            : RawImage(image: image, fit: BoxFit.fill,
+                filterQuality: FilterQuality.medium));
+      }
+      return CustomPaint(
         painter: _GlassPainter(
           shaderOf: (program) => _shader ??= program.fragmentShader(),
           material: widget.material,
           radius: widget.radius,
           useBackground: widget.useBackground,
           dpr: MediaQuery.devicePixelRatioOf(context),
-          origin: () {
-            final box = context.findRenderObject();
-            return box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
-          },
-          repaint: Listenable.merge([if (widget.useBackground) engine.frame, engine.appearance, engine.glassOptics, GlassShader.ready, FieldsLab.instance]),
+          origin: _origin,
+          repaint: Listenable.merge([if (widget.useBackground) engine.frame,
+            engine.appearance, engine.glassOptics, GlassShader.ready,
+            FieldsLab.instance, windowFocused, RenderDiagnostics.disabled]),
         ),
         child: const SizedBox.expand(),
-      ),
-    );
+      );
+    }));
   }
 }
 
@@ -335,8 +549,9 @@ class _GlassPainter extends CustomPainter {
       radius: radius,
       dpr: dpr,
       lab: lab.enabled ? lab : null,
-      grainGain: FieldsEngine.instance.appearance.value.$4,
+      grainGain: RenderDiagnostics.enabled(RenderFeature.grain) ? FieldsEngine.instance.appearance.value.$4 : 0,
       optics: FieldsEngine.instance.glassOptics.value,
+      fast: !lab.enabled && (FieldsEngine.instance.quality != FieldQuality.high || !windowFocused.value),
     );
   }
 
@@ -372,6 +587,7 @@ void paintGlass(
   FieldsLab? lab,
   double grainGain = 1.0,
   (double, double, double) optics = (1.0, 1.0, 1.0),
+  bool fast = false,
 }) {
   final m = material;
   final s = shader;
@@ -411,6 +627,7 @@ void paintGlass(
   f(m.edgeReflection);
   f(grain);
   f(frame != null ? m.contrastProtection : 0);
+  f(fast ? 1 : 0);
   s.setImageSampler(0, img);
   canvas.drawRect(Offset.zero & size, Paint()..shader = s);
 }

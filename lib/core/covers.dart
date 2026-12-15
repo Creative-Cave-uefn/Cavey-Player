@@ -85,12 +85,12 @@ class CoverService extends ChangeNotifier {
 
   final Map<String, Uint8List?> _mem = {};
   int _memoryBytes = 0;
-  static const int _memoryLimitBytes = 24 * 1024 * 1024;
-  static const int _pinnedLimitBytes = 12 * 1024 * 1024;
+  static const int _memoryLimitBytes = 16 * 1024 * 1024;
+  static const int _pinnedLimitBytes = 8 * 1024 * 1024;
   int _pinnedBytes = 0;
   int get memoryBytes => _memoryBytes + _pinnedBytes;
   bool _lowMemory = false;
-  int get _regularBudget => _lowMemory ? 12 * 1024 * 1024 : _memoryLimitBytes;
+  int get _regularBudget => _lowMemory ? 8 * 1024 * 1024 : _memoryLimitBytes;
   int get _originalBudget => _lowMemory ? 4 * 1024 * 1024 : _pinnedLimitBytes;
 
   /// Apply the reduced budget to all future insertions, not only existing entries.

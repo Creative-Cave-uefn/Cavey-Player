@@ -12,6 +12,7 @@ import '../core/beat_map.dart';
 import '../core/player.dart';
 import '../core/store.dart';
 import '../core/visibility.dart';
+import '../core/perf.dart';
 import 'aura.dart';
 import 'capped_ticker.dart';
 import 'fields/engine.dart';
@@ -321,12 +322,11 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   // ---------- цвета обложки ----------
   /// Цвета зон обложки — считаются по исходной картинке до размытия (после размытия они сливаются в серое)
   static final Expando<MeshColors> _meshOf = Expando();
-  MeshColors _auraFrom = MeshColors.fallback;
-  MeshColors _auraTo = MeshColors.fallback;
-  late final AnimationController _auraMix = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200), value: 1);
+  final MeshPaletteTransition _palette = MeshPaletteTransition();
   int _auraSeq = 0;
+  bool get _usesMeshPalette => AmbientScope.style.value == 'aura' ||
+      AmbientScope.style.value == 'prism';
 
-  MeshColors _auraNow() => MeshColors.lerp(_auraFrom, _auraTo, Curves.easeInOut.transform(_auraMix.value));
 
   /// Анализ обложек для «Живого света»: считается один раз на картинку, по исходнику до размытия
   final Map<String, ArtworkInfo> _artCache = {};
@@ -356,6 +356,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   Future<void> _retint() async {
     if (_isFields) { _feedFields(); return; } // No parallel mesh crossfade while rendering Living Fields.
     final seq = ++_auraSeq;
+    final sourceSeq = _seq;
     final img = _image;
     final color = _color;
     MeshColors target;
@@ -367,10 +368,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     } else {
       target = MeshColors.fallback;
     }
-    if (!mounted || _windowHidden || _isFields || seq != _auraSeq || target.same(_auraTo)) return;
-    _auraFrom = _auraNow();
-    _auraTo = target;
-    _auraMix.forward(from: 0);
+    if (!mounted || _windowHidden || _isFields || seq != _auraSeq || sourceSeq != _seq) return;
+    _palette.retarget(target, animate: !_reduceMotion);
+    _updateTicker();
   }
 
   final Map<String, ui.Image> _cache = {};
@@ -383,7 +383,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     image.dispose();
   }
 
-  void _trimBackgroundCache([int limit = 12]) {
+  void _trimBackgroundCache([int limit = 6]) {
     while (_cache.length > limit) {
       final keys = _cache.keys.where((k) => !identical(_cache[k], _image));
       if (keys.isEmpty) break;
@@ -398,7 +398,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   /// Время фона в секундах: идёт быстрее на быстрых треках, медленнее на медленных и на паузе, но всегда идёт
   final ValueNotifier<double> _clock = ValueNotifier(0);
   Ticker? _ticker;
-  Duration _lastTick = Duration.zero;
+  Duration? _lastTick;
   double _speed = 0.8;
   double? _bpm;
   String? _bpmFor;
@@ -414,11 +414,15 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (t == null) return;
     final still = AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
-    final mute = _hidden || _reduceMotion || still || paused || AmbientScope.suspended.value || windowAway.value || (_isFields && (_fields.quality == FieldQuality.still || _fields.quality == FieldQuality.off));
-    if (!mute) _settled = false;
+    final paletteMoving = _usesMeshPalette && _palette.isAnimating;
+    final mute = _windowHidden || _reduceMotion || AmbientScope.suspended.value ||
+        !RenderDiagnostics.enabled(RenderFeature.backgroundMotion) ||
+        ((still || paused) && !paletteMoving) ||
+        (_isFields && (_fields.quality == FieldQuality.still || _fields.quality == FieldQuality.off));
+    if (_player?.playing ?? false) _settled = false;
     if (t.muted != mute) {
       t.muted = mute;
-      if (!mute) _lastTick = Duration.zero;
+      _lastTick = null;
     }
   }
 
@@ -428,6 +432,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   final FieldsEngine _fields = FieldsEngine.instance;
 
   bool get _isFields => AmbientScope.style.value == 'fields';
+  int get _fieldFps => (!windowFocused.value || AmbientScope.mode.value == 'calm')
+      ? math.min(8, _fields.quality.fps) : _fields.quality.fps;
 
   /// «Живой свет»: собственная частота, независимая от анимации интерфейса.
   void _styleChanged() {
@@ -442,7 +448,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     }
     if (_isFields) {
       _auraSeq++;
-      _auraMix.stop();
+      _palette.finish();
     } else {
       unawaited(_retint());
     }
@@ -452,9 +458,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     } else {
       _still?.cancel();
       // Other background or effects disabled: release the shared scene immediately.
-      final old = _fields.frame.value;
-      _fields.frame.value = null;
-      old?.image.dispose();
+      _fields.releaseVisualResources();
     }
   }
 
@@ -468,7 +472,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _updateTicker();
     if (_windowHidden || AmbientScope.suspended.value) {
       _still?.cancel();
-      _trimBackgroundCache(3);
+      _trimBackgroundCache(2);
       _trimArtCache(24);
       if (_windowHidden) {
         // In-flight visual loads may finish, but cannot publish stale results.
@@ -486,7 +490,17 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     }
   }
 
+  void _diagnosticsChanged() {
+    _updateTicker();
+    if (!RenderDiagnostics.enabled(RenderFeature.backgroundMotion)) {
+      _still?.cancel();
+    } else {
+      _kickStill();
+    }
+  }
+
   void _kickStill() {
+    if (!RenderDiagnostics.enabled(RenderFeature.backgroundMotion)) return;
     if (!_isFields || _fields.quality == FieldQuality.off || !mounted || _hidden || windowAway.value || AmbientScope.suspended.value) return;
     final t = _ticker;
     if (t is CappedTicker && !t.muted && _fields.frame.value != null) return;
@@ -519,42 +533,48 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (p == null || box is! RenderBox || !box.hasSize) return;
     _fields.reducedMotion = _reduceMotion || AmbientScope.mode.value == 'still';
     if (_fields.quality == FieldQuality.off) {
-      if (_fields.frame.value != null) {
-        final old = _fields.frame.value;
-        _fields.frame.value = null;
-        old?.image.dispose();
+      if (_fields.frame.value != null || _fields.rendering) {
+        _fields.releaseVisualResources();
       }
       return;
     }
+    // Do not advance the palette/geometry through frames never displayed.
+    if (_fields.rendering) return;
     final react = p.playing && !_fields.reducedMotion && _fields.quality != FieldQuality.still && _fields.musicReaction.value > 0;
     _fields.step(dt, speed: _speed, playing: p.playing, bands: react ? BeatTracker.of(p).bands() : null);
     _fields.render(box.size, dpr: MediaQuery.devicePixelRatioOf(context));
   }
 
   void _onTick(Duration elapsed) {
-    final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
-    // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
-    final calm = AmbientScope.mode.value == 'calm';
-    // «Живой свет» — своя частота по настройке качества
-    final fields = _isFields;
-    final fps = fields ? _fields.quality.fps : 15;
-    // Тикер сам ограничен; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
-    if (dt < (calm ? 1 / 9 : 1 / (fps + 3))) return;
-    _lastTick = elapsed;
-    final p = _player;
-    if (p == null) return;
-    final bpm = _bpm;
-    final tempo = bpm == null ? 1.0 : (bpm / 105).clamp(0.55, 2.2).toDouble();
-    // На паузе фон замедляется почти до нуля и замирает (раньше замедлялся только до 0,4 и не замирал никогда)
-    final target = (p.playing ? tempo : 0.12) * (calm ? 0.5 : 1.0);
-    _speed += (target - _speed) * math.min(1.0, dt * 0.8); // скорость меняется плавно
-    _clock.value += math.min(dt, 0.1) * _speed;
-    if (fields) _fieldsFrame(math.min(dt, 0.1));
-    // На паузе после плавного замедления фон замирает совсем
-    if (!p.playing && (_speed - target).abs() < 0.03 && (_speed < 0.2)) {
-      _settled = true;
-      _updateTicker(settled: true);
+    final last = _lastTick;
+    if (last == null) {
+      _lastTick = elapsed;
+      return;
     }
+    final dt = (elapsed - last).inMicroseconds / 1e6;
+    final calm = AmbientScope.mode.value == 'calm';
+    final fields = _isFields;
+    final paletteMoving = _usesMeshPalette && _palette.isAnimating;
+    final fps = fields ? _fieldFps : 15;
+    if (dt < (calm && !paletteMoving ? 1 / 9 : 1 / (fps + 3))) return;
+    _lastTick = elapsed;
+    final step = math.min(dt, 0.1);
+    if (!fields) _palette.advance(step);
+    final p = _player;
+    if (p != null && AmbientScope.mode.value != 'still' &&
+        (p.playing || !_settled)) {
+      final bpm = _bpm;
+      final tempo = bpm == null ? 1.0 : (bpm / 105).clamp(0.55, 2.2).toDouble();
+      final target = (p.playing ? tempo : 0.12) * (calm ? 0.5 : 1.0);
+      _speed += (target - _speed) * math.min(1.0, dt * 0.8);
+      _clock.value += (fields ? step : math.min(dt, 0.2)) * _speed;
+      if (fields) _fieldsFrame(step);
+      if (!p.playing && (_speed - target).abs() < 0.03 && _speed < 0.2) {
+        _settled = true;
+      }
+    }
+    _updateTicker();
+    if (fields && _settled && !(_player?.playing ?? false)) _kickStill();
   }
 
   void _trackTempo() {
@@ -584,6 +604,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduce != _reduceMotion) {
       _reduceMotion = reduce;
+      if (reduce) _palette.finish();
       _updateTicker();
     }
     if (_unlisten != null) return;
@@ -603,6 +624,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.mode.addListener(_visualVisibilityChanged);
     AmbientScope.suspended.addListener(_visualVisibilityChanged);
     windowAway.addListener(_visualVisibilityChanged);
+    RenderDiagnostics.disabled.addListener(_diagnosticsChanged);
     final covers = Services.of(context).covers;
     String? lastTrack;
     bool? lastPlaying;
@@ -652,7 +674,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _sync();
     _trackTempo();
     // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
-    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66))..start();
+    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66),
+      intervalOf: () {
+        if (_isFields) return Duration(microseconds: (1000000 / _fieldFps).round());
+        if (_usesMeshPalette && _palette.isAnimating) return const Duration(milliseconds: 66);
+        if (!windowFocused.value || AmbientScope.mode.value == 'calm') return const Duration(milliseconds: 125);
+        return const Duration(milliseconds: 66);
+      })..start();
     _styleChanged();
     WidgetsBinding.instance.addObserver(this);
   }
@@ -686,9 +714,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _still?.cancel();
     AmbientScope.suspended.removeListener(_visualVisibilityChanged);
     windowAway.removeListener(_visualVisibilityChanged);
+    RenderDiagnostics.disabled.removeListener(_diagnosticsChanged);
     _unlisten?.call();
     _ticker?.dispose();
-    _auraMix.dispose();
+    _palette.dispose();
     _clock.dispose();
     for (final image in _cache.values) { _releaseImage(image); }
     _cache.clear();
@@ -711,8 +740,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   Future<void> _sync() async {
     if (!mounted || _windowHidden) return;
-    final changed = await _syncSource();
-    if (!mounted || _windowHidden) return;
+    final pending = _syncSource();
+    final sourceSeq = _seq;
+    final changed = await pending;
+    if (!mounted || _windowHidden || sourceSeq != _seq) return;
     if (_isFields) {
       _feedFields(); // No-op when track, palette and profile are unchanged.
     } else if (changed) {
@@ -803,7 +834,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
           _currentArt = null;
           _color = null;
         });
-        _trimBackgroundCache(windowAway.value ? 3 : 12);
+        _trimBackgroundCache(windowAway.value ? 2 : 6);
         _markFallback(primary, !identical(s, primary));
         return true;
       }
@@ -954,30 +985,23 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                   valueListenable: AmbientScope.look,
                   builder: (context, look, _) => ValueListenableBuilder<String>(
                     valueListenable: AmbientScope.prism,
-                    builder: (context, id, _) => CustomPaint(
-                      painter: PrismPainter(
-                        clock: _clock,
-                        palette: () => PrismPalette.fixed(id) ?? PrismPalette.fromMesh(_auraNow()),
-                        glow: look.$1,
-                        dpr: MediaQuery.devicePixelRatioOf(context),
-                        repaint: Listenable.merge([_clock, _auraMix]),
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
+                    builder: (context, id, _) => PrismBackground(
+                       clock: _clock,
+                       transition: _palette,
+                       paletteId: id,
+                       glow: look.$1,
+                       dpr: MediaQuery.devicePixelRatioOf(context),
+                     ),
                   ),
                 )
               : style != 'aura'
               ? cover!
               : ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
-                  builder: (context, look, _) => CustomPaint(
-                    painter: MeshPainter(
-                      clock: _clock,
-                      colors: _auraNow,
-                      glow: look.$1,
-                      repaint: Listenable.merge([_clock, _auraMix]),
-                    ),
-                    child: const SizedBox.expand(),
+                  builder: (context, look, _) => MeshBackground(
+                    clock: _clock,
+                    palette: _palette,
+                    glow: look.$1,
                   ),
                 ),
           child: ValueListenableBuilder<(double, double)>(
@@ -1137,11 +1161,45 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
   @override
   Duration get tickInterval => const Duration(milliseconds: 66);
 
-  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16))
-    ..repeat(reverse: true);
+  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16));
+  PlayerController? _glowPlayer;
+
+  void _syncGlow() {
+    final run = (_glowPlayer?.playing ?? false) && windowFocused.value &&
+        !windowAway.value && AmbientScope.mode.value != 'still' &&
+        RenderDiagnostics.enabled(RenderFeature.backgroundMotion);
+    if (run && !_anim.isAnimating) {
+      _anim.repeat(reverse: true);
+    } else if (!run && _anim.isAnimating) {
+      _anim.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final player = Services.of(context).player;
+    if (_glowPlayer != player) {
+      _glowPlayer?.removeListener(_syncGlow);
+      if (_glowPlayer == null) {
+        windowFocused.addListener(_syncGlow);
+        windowAway.addListener(_syncGlow);
+        AmbientScope.mode.addListener(_syncGlow);
+        RenderDiagnostics.disabled.addListener(_syncGlow);
+      }
+      _glowPlayer = player;
+      player.addListener(_syncGlow);
+    }
+    _syncGlow();
+  }
 
   @override
   void dispose() {
+    _glowPlayer?.removeListener(_syncGlow);
+    windowFocused.removeListener(_syncGlow);
+    windowAway.removeListener(_syncGlow);
+    AmbientScope.mode.removeListener(_syncGlow);
+    RenderDiagnostics.disabled.removeListener(_syncGlow);
     _anim.dispose();
     super.dispose();
   }

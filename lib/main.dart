@@ -30,8 +30,10 @@ Future<void> _hideToTray(AppServices app) async {
     return;
   }
   try {
+    trayHidden.value = true;
     await windowManager.hide();
   } catch (e) {
+    trayHidden.value = false;
     AppLog.warn('Автозапуск в трей: окно не спряталось', e);
   }
 }
@@ -62,6 +64,8 @@ Future<void> main(List<String> args) async {
     GoogleFonts.config.allowRuntimeFetching = false;
     try {
       await windowManager.ensureInitialized();
+      // Task Manager, Alt+Tab and taskbar always identify the application.
+      await windowManager.setTitle('Cavey Player');
       // Системную шапку прячем: вместо неё своя, прозрачная, поверх стеклянного фона
       if (Platform.isWindows) {
         await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);

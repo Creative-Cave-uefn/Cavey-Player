@@ -314,6 +314,10 @@ class _CoverImageState extends State<CoverImage> {
     final placeholder = _Placeholder(label: widget.label ?? t?.displayAlbum ?? '', size: widget.size);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final bytes = _bytes;
+    // JPEG is opaque, and BoxFit.cover fills the entire destination. Its
+    // blurred underlay is completely covered: skip an extra decode and blur.
+    final opaqueJpeg = bytes != null && bytes.length >= 3 &&
+        bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff;
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.radius),
       child: SizedBox(
@@ -323,7 +327,7 @@ class _CoverImageState extends State<CoverImage> {
             ? placeholder
             : widget.fill
                 ? Stack(fit: StackFit.expand, children: [
-                    ImageFiltered(
+                    if (!opaqueJpeg) ImageFiltered(
                       imageFilter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14, tileMode: ui.TileMode.clamp),
                       child: Transform.scale(
                         scale: 1.3,

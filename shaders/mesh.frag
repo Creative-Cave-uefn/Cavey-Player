@@ -21,6 +21,13 @@ uniform vec3 uP5;
 uniform float uGrain;
 uniform float uDpr;
 uniform float uGlow;    // яркость (ползунок «Яркость»)
+// xy: animated center, z: inverse squared radius (calculated once on CPU).
+uniform vec3 uSpot0;
+uniform vec3 uSpot1;
+uniform vec3 uSpot2;
+uniform vec3 uSpot3;
+uniform vec3 uSpot4;
+uniform vec3 uSpot5;
 
 out vec4 fragColor;
 
@@ -48,16 +55,10 @@ float fbm(vec2 p) {
     return v;
 }
 
-// Центр пятна: своё место в сетке плюс медленная «восьмёрка»
-vec2 spot(vec2 home, float i, float t) {
-    return home + vec2(0.16 * sin(t * (0.11 + 0.017 * i) + i * 1.9), 0.14 * sin(t * (0.083 + 0.013 * i) * 2.0 + i * 2.7));
-}
-
 // Вклад одного пятна: цвет × вес и сам вес (гауссиана)
-vec4 blob(vec2 p, vec2 c, vec3 col, float i, float t, float aspect) {
-    vec2 d = (p - c) * vec2(aspect, 1.0);
-    float r = 0.42 + 0.05 * sin(t * 0.13 + i);
-    float w = exp(-dot(d, d) / (r * r));
+vec4 blob(vec2 p, vec3 spot, vec3 col, float aspect) {
+    vec2 d = (p - spot.xy) * vec2(aspect, 1.0);
+    float w = exp(-dot(d, d) * spot.z);
     return vec4(col * w, w);
 }
 
@@ -72,12 +73,12 @@ void main() {
     vec2 p = uv + warp * 0.22;
 
     vec4 acc = vec4(0.0);
-    acc += blob(p, spot(vec2(0.15, 0.2), 0.0, t), uP0, 0.0, t, aspect);
-    acc += blob(p, spot(vec2(0.5, 0.15), 1.0, t), uP1, 1.0, t, aspect);
-    acc += blob(p, spot(vec2(0.85, 0.2), 2.0, t), uP2, 2.0, t, aspect);
-    acc += blob(p, spot(vec2(0.15, 0.8), 3.0, t), uP3, 3.0, t, aspect);
-    acc += blob(p, spot(vec2(0.5, 0.85), 4.0, t), uP4, 4.0, t, aspect);
-    acc += blob(p, spot(vec2(0.85, 0.8), 5.0, t), uP5, 5.0, t, aspect);
+    acc += blob(p, uSpot0, uP0, aspect);
+    acc += blob(p, uSpot1, uP1, aspect);
+    acc += blob(p, uSpot2, uP2, aspect);
+    acc += blob(p, uSpot3, uP3, aspect);
+    acc += blob(p, uSpot4, uP4, aspect);
+    acc += blob(p, uSpot5, uP5, aspect);
     vec3 sum = acc.rgb;
     float wsum = acc.a;
     vec3 outc = sum / max(wsum, 1e-4);
@@ -86,9 +87,13 @@ void main() {
     outc *= uGlow * (1.0 + 0.035 * clamp(uBeat, 0.0, 1.0));
 
     // Зерно и дизеринг
-    vec2 gp = floor(frag * uDpr) + floor(t * 24.0) * vec2(37.0, 17.0);
-    float g = hash12(gp) + hash12(gp + 71.3) - 1.0;
-    outc += g * 0.05 * uGrain;
+    // The downsampled desktop mesh always disables grain. Avoid calculating
+    // two extra hashes per pixel when the effect is disabled.
+    if (uGrain > 0.0) {
+        vec2 gp = floor(frag * uDpr) + floor(t * 24.0) * vec2(37.0, 17.0);
+        float g = hash12(gp) + hash12(gp + 71.3) - 1.0;
+        outc += g * 0.05 * uGrain;
+    }
     outc += (hash12(frag + 13.7) - 0.5) / 255.0;
 
     fragColor = vec4(clamp(outc, 0.0, 1.0), 1.0);

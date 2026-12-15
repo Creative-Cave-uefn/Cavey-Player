@@ -181,15 +181,17 @@ class PlayerController extends ChangeNotifier {
     });
   }
 
-  /// Телефон: движок присылает позицию десятки раз в секунду, и каждое сообщение будило всех слушателей
+  /// Движок присылает позицию десятки раз в секунду, и каждое сообщение будило всех слушателей
   /// (статус друзьям, уведомление, полоска). Время для текстов и караоке всё равно досчитывает [now] по часам,
-  /// поэтому хватает пяти обновлений в секунду; перемотку, смену трека и паузу пропускаем сразу
+  /// поэтому хватает пяти обновлений в секунду на Android и десяти на ПК;
+  /// большие скачки, буферизацию и паузу пропускаем сразу. Кроссфейд получает исходные события.
   final Stopwatch _positionGap = Stopwatch()..start();
 
   bool _takePosition(Duration d) {
-    if (!Platform.isAndroid || !playing) return true;
+    if (!playing || buffering) return true;
+    final interval = Platform.isAndroid ? 200 : 100;
     final step = (d - position.value).inMilliseconds;
-    if (step < 0 || step > 1000 || _positionGap.elapsedMilliseconds >= 200) {
+    if (step < 0 || step > 1000 || _positionGap.elapsedMilliseconds >= interval) {
       _positionGap.reset();
       return true;
     }

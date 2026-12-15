@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'player.dart';
 import 'visibility.dart';
+import 'perf.dart';
 
 /// Позиция воспроизведения для полосы перемотки без рывков.
 /// Движок присылает позицию несколько раз в секунду, и полоса прыгает; здесь между такими сообщениями
@@ -15,6 +16,8 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   int _anchorMs = 0;
   int _stampMs = 0;
   bool _running = false;
+  bool get _enabled => !windowAway.value &&
+      RenderDiagnostics.enabled(RenderFeature.smoothProgress);
 
   SmoothPosition(this.player) {
     _anchorMs = player.position.value.inMilliseconds;
@@ -39,7 +42,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   }
 
   @override
-  Duration get value => Duration(milliseconds: _predictedMs());
+  Duration get value => _enabled ? Duration(milliseconds: _predictedMs()) : player.position.value;
 
   void _onReal() {
     final real = player.position.value.inMilliseconds;
@@ -48,7 +51,11 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     // Небольшое расхождение гасим плавно; перемотка или новый трек — прыжок сразу
     _anchorMs = (diff.abs() < 350 && player.playing) ? predicted + (diff * 0.25).round() : real;
     _stampMs = _nowMs;
-    notifyListeners();
+    // Native position events correct the clock, but do not schedule an
+    // additional visual frame between periodic ticks unless a seek occurred.
+    if (!windowAway.value && (!_running || !player.playing || diff.abs() >= 350)) {
+      notifyListeners();
+    }
     _wake();
   }
 
@@ -57,29 +64,76 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   Timer? _timer;
 
   void _wake() {
-    if (_running || !player.playing || !hasListeners) return;
+    if (_running || !player.playing || !hasListeners || !_enabled) return;
     // После паузы или перемотки отсчёт идёт от свежей позиции
     _anchorMs = player.position.value.inMilliseconds;
     _stampMs = _nowMs;
     _running = true;
-    _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
+    _timer = Timer.periodic(Duration(milliseconds: windowFocused.value ? 33 : 100), (_) => _tick());
+  }
+
+  void _focusChanged() {
+    if (!_running) return;
+    _timer?.cancel();
+    _timer = null;
+    _running = false;
+    _wake();
+  }
+
+  void _visibility() {
+    if (!_enabled) {
+      _timer?.cancel();
+      _timer = null;
+      _running = false;
+    } else {
+      _wake();
+      if (hasListeners) notifyListeners();
+    }
   }
 
   void _tick() {
-    if (!player.playing || !hasListeners) {
+    if (!player.playing || !hasListeners || !_enabled) {
       _timer?.cancel();
       _timer = null;
       _running = false;
       return;
     }
-    // Окна не видно — полосу рисовать некому
-    if (windowAway.value) return;
     notifyListeners();
   }
 
   @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      windowAway.removeListener(_visibility);
+      windowFocused.removeListener(_focusChanged);
+      RenderDiagnostics.disabled.removeListener(_visibility);
+      _timer?.cancel();
+      _timer = null;
+      _running = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    player.position.removeListener(_onReal);
+    player.removeListener(_wake);
+    windowAway.removeListener(_visibility);
+    windowFocused.removeListener(_focusChanged);
+    RenderDiagnostics.disabled.removeListener(_visibility);
+    super.dispose();
+  }
+
+  @override
   void addListener(VoidCallback listener) {
+    final first = !hasListeners;
     super.addListener(listener);
+    if (first) {
+      windowAway.addListener(_visibility);
+      windowFocused.addListener(_focusChanged);
+      RenderDiagnostics.disabled.addListener(_visibility);
+    }
     _wake();
   }
 }

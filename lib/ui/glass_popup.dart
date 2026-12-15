@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'fields/glass.dart';
+import '../core/perf.dart';
 import 'theme.dart';
 
 /// Матовое стекло для всего, что всплывает поверх страниц: окна, меню, уведомления.
@@ -53,9 +54,14 @@ Future<T?> showGlassDialog<T>({
       context: context,
       barrierDismissible: barrierDismissible,
       barrierColor: const Color(0x33000000),
-      builder: (ctx) => BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16, tileMode: TileMode.mirror),
-        child: builder(ctx),
+      builder: (ctx) => ListenableBuilder(
+        listenable: RenderDiagnostics.disabled,
+        child: Builder(builder: builder),
+        builder: (context, child) => !RenderDiagnostics.enabled(RenderFeature.backdropBlur)
+            ? child! : BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16, tileMode: TileMode.mirror),
+                child: child,
+              ),
       ),
     );
 
@@ -65,15 +71,17 @@ Future<T?> showGlassMenu<T>({
   required BuildContext context,
   required RelativeRect position,
   required List<PopupMenuEntry<T>> items,
+  double? menuWidth,
 }) {
   if (items.isEmpty) return Future.value(null);
-  return Navigator.of(context).push(_GlassMenuRoute<T>(position: position, items: items));
+  return Navigator.of(context).push(_GlassMenuRoute<T>(position: position, items: items, menuWidth: menuWidth));
 }
 
 class _GlassMenuRoute<T> extends PopupRoute<T> {
   final RelativeRect position;
   final List<PopupMenuEntry<T>> items;
-  _GlassMenuRoute({required this.position, required this.items});
+  final double? menuWidth;
+  _GlassMenuRoute({required this.position, required this.items, this.menuWidth});
 
   @override
   Color? get barrierColor => null;
@@ -87,6 +95,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
     final size = MediaQuery.sizeOf(context);
+    final maxWidth = (size.width - 16).clamp(0.0, 340.0).toDouble();
+    final width = (menuWidth ?? 200).clamp(0.0, maxWidth).toDouble();
     return CustomSingleChildLayout(
       delegate: _MenuLayout(position, size),
       child: FadeTransition(
@@ -95,7 +105,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
           alignment: Alignment.topLeft,
           scale: Tween(begin: 0.96, end: 1.0).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
           child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: 200, maxWidth: 340, maxHeight: size.height - 24),
+            constraints: BoxConstraints(minWidth: width, maxWidth: maxWidth, maxHeight: (size.height - 24).clamp(0.0, double.infinity).toDouble()),
             child: IntrinsicWidth(
               child: GlassPanel(
                 radius: 16,
@@ -172,7 +182,7 @@ class _MenuLayout extends SingleChildLayoutDelegate {
     var y = position.top;
     if (x + child.width > size.width - m) x = size.width - position.right - child.width; // справа места нет — к правому краю якоря
     if (y + child.height > size.height - m) y = size.height - position.bottom - child.height; // снизу места нет — вверх
-    return Offset(x.clamp(m, size.width - child.width - m).toDouble(), y.clamp(m, size.height - child.height - m).toDouble());
+    return Offset(x.clamp(m, (size.width - child.width - m).clamp(m, double.infinity)).toDouble(), y.clamp(m, (size.height - child.height - m).clamp(m, double.infinity)).toDouble());
   }
 
   @override
@@ -296,6 +306,81 @@ class _GlassPopoverRoute extends PopupRoute<void> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Выпадающий список в стиле приложения: кнопка со стрелкой и стеклянное меню; после выбора подсветка не остаётся
+class GlassSelect<T> extends StatefulWidget {
+  final T value;
+  final List<(T, String)> options;
+  final ValueChanged<T>? onChanged;
+  final double width;
+  const GlassSelect({super.key, required this.value, required this.options, required this.onChanged, this.width = 200});
+
+  @override
+  State<GlassSelect<T>> createState() => _GlassSelectState<T>();
+}
+
+class _GlassSelectState<T> extends State<GlassSelect<T>> {
+  bool _hover = false, _open = false;
+
+  Future<void> _show() async {
+    if (_open || widget.onChanged == null || widget.options.isEmpty) return;
+    final box = context.findRenderObject() as RenderBox;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final topLeft = box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay);
+    setState(() => _open = true);
+    final v = await showGlassMenu<T>(
+      context: context,
+      position: RelativeRect.fromLTRB(topLeft.dx, topLeft.dy, overlay.size.width - topLeft.dx - box.size.width, overlay.size.height - topLeft.dy + box.size.height + 8),
+      menuWidth: box.size.width,
+      items: [
+        for (final (id, label) in widget.options)
+          PopupMenuItem<T>(
+            value: id,
+            child: Row(children: [
+              Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: id == widget.value ? FontWeight.w700 : FontWeight.w400))),
+              if (id == widget.value) Icon(Icons.check_rounded, size: 18, color: C.accent),
+            ]),
+          ),
+      ],
+    );
+    if (!mounted) return;
+    setState(() {
+      _open = false;
+      _hover = false;
+    });
+    if (v != null) widget.onChanged?.call(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onChanged != null && widget.options.isNotEmpty;
+    final label = widget.options.isEmpty ? '—' : widget.options.firstWhere((o) => o.$1 == widget.value, orElse: () => widget.options.first).$2;
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Material(type: MaterialType.transparency, child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: enabled ? _show : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: widget.width,
+          height: 42,
+          padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
+          decoration: BoxDecoration(
+            color: enabled && (_hover || _open) ? C.hoverOverlay : C.raised,
+            border: Border.all(color: C.line),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(children: [
+            Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: enabled ? C.text : C.faint))),
+            Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: C.muted),
+          ]),
+        ),
+      )),
     );
   }
 }
