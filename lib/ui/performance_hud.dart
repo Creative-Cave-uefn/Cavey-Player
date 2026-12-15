@@ -161,6 +161,15 @@ class _RenderSwitches extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         const Text('A/B диагностика • временно'),
+        ValueListenableBuilder<bool>(
+          valueListenable: RenderDiagnostics.cachedGlass,
+          builder: (context, cached, _) => SizedBox(height: 32, child: Row(children: [
+            const Expanded(child: Text('Кеш стекла (эксперимент)')),
+            Checkbox(value: cached, onChanged: (v) => RenderDiagnostics.cachedGlass.value = v ?? false,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact),
+          ])),
+        ),
         for (final item in labels.entries)
           SizedBox(height: 32, child: Row(children: [
             Expanded(child: Text(item.value)),
@@ -171,8 +180,12 @@ class _RenderSwitches extends StatelessWidget {
               visualDensity: VisualDensity.compact,
             ),
           ])),
-        TextButton(onPressed: disabled.isEmpty ? null : RenderDiagnostics.reset,
-          child: const Text('Восстановить эффекты')),
+        ValueListenableBuilder<bool>(
+          valueListenable: RenderDiagnostics.cachedGlass,
+          builder: (context, cached, _) => TextButton(
+            onPressed: disabled.isEmpty && !cached ? null : RenderDiagnostics.reset,
+            child: const Text('Восстановить эффекты')),
+        ),
       ],
     ),
   );
