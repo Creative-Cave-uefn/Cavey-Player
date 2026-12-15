@@ -180,7 +180,7 @@ Future<BeatMap?> _readBandMap(String path) => Isolate.run(() => BeatMap.fromBand
 class BeatTracker {
   final PlayerController player;
   final Map<String, BeatMap> _maps = {};
-  static const _budget = 8 * 1024 * 1024;
+  static const _budget = 4 * 1024 * 1024;
   int get memoryBytes => _maps.values.fold<int>(0, (n, m) => n + m.memoryBytes);
   BeatMap? _touch(String id) {
     final m = _maps.remove(id);
@@ -307,7 +307,7 @@ class BeatTracker {
         return;
       }
       _maps[id] = m;
-      while ((_maps.length > 40 || memoryBytes > _budget) && _maps.length > 1) {
+      while ((_maps.length > 20 || memoryBytes > _budget) && _maps.length > 1) {
         _maps.remove(_maps.keys.first);
       }
     } catch (e) {
