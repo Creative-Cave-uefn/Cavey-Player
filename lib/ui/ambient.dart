@@ -12,6 +12,7 @@ import '../core/beat_map.dart';
 import '../core/player.dart';
 import '../core/store.dart';
 import '../core/visibility.dart';
+import '../core/perf.dart';
 import 'aura.dart';
 import 'capped_ticker.dart';
 import 'fields/engine.dart';
@@ -415,6 +416,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final paused = !(_player?.playing ?? true) && (settled || _settled);
     final paletteMoving = _usesMeshPalette && _palette.isAnimating;
     final mute = _windowHidden || _reduceMotion || AmbientScope.suspended.value ||
+        !RenderDiagnostics.enabled(RenderFeature.backgroundMotion) ||
         ((still || paused) && !paletteMoving) ||
         (_isFields && (_fields.quality == FieldQuality.still || _fields.quality == FieldQuality.off));
     if (_player?.playing ?? false) _settled = false;
@@ -488,7 +490,17 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     }
   }
 
+  void _diagnosticsChanged() {
+    _updateTicker();
+    if (!RenderDiagnostics.enabled(RenderFeature.backgroundMotion)) {
+      _still?.cancel();
+    } else {
+      _kickStill();
+    }
+  }
+
   void _kickStill() {
+    if (!RenderDiagnostics.enabled(RenderFeature.backgroundMotion)) return;
     if (!_isFields || _fields.quality == FieldQuality.off || !mounted || _hidden || windowAway.value || AmbientScope.suspended.value) return;
     final t = _ticker;
     if (t is CappedTicker && !t.muted && _fields.frame.value != null) return;
@@ -612,6 +624,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     AmbientScope.mode.addListener(_visualVisibilityChanged);
     AmbientScope.suspended.addListener(_visualVisibilityChanged);
     windowAway.addListener(_visualVisibilityChanged);
+    RenderDiagnostics.disabled.addListener(_diagnosticsChanged);
     final covers = Services.of(context).covers;
     String? lastTrack;
     bool? lastPlaying;
@@ -701,6 +714,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _still?.cancel();
     AmbientScope.suspended.removeListener(_visualVisibilityChanged);
     windowAway.removeListener(_visualVisibilityChanged);
+    RenderDiagnostics.disabled.removeListener(_diagnosticsChanged);
     _unlisten?.call();
     _ticker?.dispose();
     _palette.dispose();
@@ -1152,7 +1166,8 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
 
   void _syncGlow() {
     final run = (_glowPlayer?.playing ?? false) && windowFocused.value &&
-        !windowAway.value && AmbientScope.mode.value != 'still';
+        !windowAway.value && AmbientScope.mode.value != 'still' &&
+        RenderDiagnostics.enabled(RenderFeature.backgroundMotion);
     if (run && !_anim.isAnimating) {
       _anim.repeat(reverse: true);
     } else if (!run && _anim.isAnimating) {
@@ -1170,6 +1185,7 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
         windowFocused.addListener(_syncGlow);
         windowAway.addListener(_syncGlow);
         AmbientScope.mode.addListener(_syncGlow);
+        RenderDiagnostics.disabled.addListener(_syncGlow);
       }
       _glowPlayer = player;
       player.addListener(_syncGlow);
@@ -1183,6 +1199,7 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
     windowFocused.removeListener(_syncGlow);
     windowAway.removeListener(_syncGlow);
     AmbientScope.mode.removeListener(_syncGlow);
+    RenderDiagnostics.disabled.removeListener(_syncGlow);
     _anim.dispose();
     super.dispose();
   }
