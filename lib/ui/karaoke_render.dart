@@ -80,6 +80,7 @@ class KaraokePainter extends CustomPainter {
   double get strength=>options?.intensity??0;
   bool get soft=>has('fluid')||options?.enabled!=true;
   double progress(KWord w,Duration t){
+    if(!soft)return t>=w.start?1.0:0.0;
     final us=(w.end-w.start).inMicroseconds;
     return us<=0?(t>=w.start?1.0:0.0):
       ((t-w.start).inMicroseconds/us).clamp(0.0,1.0).toDouble();

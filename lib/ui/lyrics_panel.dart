@@ -18,12 +18,19 @@ import 'capped_ticker.dart';
 import 'live_lyrics_options.dart';
 import 'adaptive_lyrics.dart';
 import 'karaoke_render.dart';
+import 'accounts_view.dart' show GlassSelect;
+import 'glass_popup.dart';
 import 'theme.dart';
 
 /// Панель справа с текстом песни. Синхронный текст подсвечивается по ходу трека,
 /// клик по строке перематывает к ней.
-class LyricsPanel extends StatelessWidget {
+class LyricsPanel extends StatefulWidget {
   const LyricsPanel({super.key});
+  @override
+  State<LyricsPanel> createState()=>_LyricsPanelState();
+}
+class _LyricsPanelState extends State<LyricsPanel>{
+  var body=GlobalKey<_LyricsBodyState>(); String? bodyId;
 
   @override
   Widget build(BuildContext context) {
@@ -37,11 +44,13 @@ class LyricsPanel extends StatelessWidget {
         listenable: app.player,
         builder: (context, _) {
           final t = app.player.current;
+          if(bodyId!=t?.id){bodyId=t?.id;body=GlobalKey<_LyricsBodyState>();}
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 18, 8, 8),
               child: Row(children: [
                 Expanded(child: Text('Текст песни', style: display(16))),
+                if(t!=null)Builder(builder:(anchor)=>IconButton(tooltip:'Настройки текста',icon:const Icon(Icons.more_horiz_rounded),onPressed:()=>body.currentState?._openLyricsMenu(anchor))),
                 IconButton(
                   tooltip: 'Закрыть',
                   onPressed: () => app.player.lyricsOpen.value = false,
@@ -52,7 +61,7 @@ class LyricsPanel extends StatelessWidget {
             Expanded(
               child: t == null
                   ? const _Note('Включите трек, и здесь появится его текст.')
-                  : LyricsBody(key: ValueKey(t.id), track: t),
+                  : KeyedSubtree(key:ValueKey(t.id),child:LyricsBody(key:body,track:t,inPanel:true)),
             ),
           ]);
         },
@@ -111,7 +120,8 @@ class LyricsBody extends StatefulWidget {
 
   /// Караоке: текущая строка заливается цветом по мере того, как её поют
   final bool karaoke;
-  const LyricsBody({super.key, required this.track, this.big = false, this.karaoke = false});
+  final bool inPanel;
+  const LyricsBody({super.key, required this.track,this.inPanel=false, this.big = false, this.karaoke = false});
   @override
   State<LyricsBody> createState() => _LyricsBodyState();
 }
@@ -297,6 +307,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
   Future<void> _configure() async {
     final app = Services.of(context);
     var draft = LiveLyricsOptions.read(app.settings.view);
+    var custom=LiveLyricsOptions.read({...app.settings.view,'lyrics.preset':'custom'}).selected;
     final value = await showDialog<LiveLyricsOptions>(
       context: context,
       builder: (context) => StatefulBuilder(builder: (context, change) {
@@ -306,30 +317,21 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
               waveSmoothing: waveSmoothing ?? draft.waveSmoothing));
         }
         return AlertDialog(
-          title: const Text('Cavey Live Lyrics'),
+          backgroundColor:const Color(0xfa202029),title: const Text('Cavey Live Lyrics'),
           content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Живые тексты'),
                   value: draft.enabled, onChanged: (v) => set(enabled: v)),
               const SizedBox(height: 8),
-              DropdownButton<String>(isExpanded: true, value: draft.preset,
-                items: const [
-                  DropdownMenuItem(value: 'classic', child: Text('Classic')),
-                  DropdownMenuItem(value: 'fluid', child: Text('Fluid')),
-                  DropdownMenuItem(value: 'cavey', child: Text('Cavey Live')),
-                  DropdownMenuItem(value: 'cinema', child: Text('Cinema')),
-                  DropdownMenuItem(value: 'pulse', child: Text('Pulse')),
-                  DropdownMenuItem(value: 'bloom', child: Text('Adaptive Bloom')),
-                  DropdownMenuItem(value: 'custom', child: Text('Custom')),
-                ],
-                onChanged: !draft.enabled ? null : (v) {
-                  if (v != null) set(preset: v, selected: v == 'custom' ? draft.selected : LiveLyricsOptions.defaults(v));
-                }),
+              IgnorePointer(ignoring:!draft.enabled,child:GlassSelect<String>(width:360,value:draft.preset,
+                options:const [('classic','Classic'),('fluid','Fluid'),('cavey','Cavey Live'),('cinema','Cinema'),('pulse','Pulse'),('bloom','Adaptive Bloom'),('custom','Custom')],
+                onChanged:(v){if(draft.preset=='custom')custom=draft.selected;set(preset:v,selected:v=='custom'?custom:LiveLyricsOptions.defaults(v));})),
               Text('Интенсивность: ${(draft.intensity * 100).round()}%'),
               Slider(value: draft.intensity, onChanged: draft.enabled ? (v) => set(intensity: v) : null),
+              const Text('Наведите на текст для демонстрации эффекта',style:TextStyle(color:C.muted,fontSize:12)),
               for (final effect in LiveLyricsOptions.effects.entries)
                 CheckboxListTile(contentPadding: EdgeInsets.zero, dense: true,
-                  title: Text(effect.value), value: draft.selected.contains(effect.key),
+                  title: _EffectDemo(effect.key,effect.value), value: draft.selected.contains(effect.key),
                   onChanged: !draft.enabled ? null : (v) {
                     final selected = {...draft.selected};
                     if (v == true) { selected.add(effect.key); } else { selected.remove(effect.key); }
@@ -374,6 +376,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     );
     if (!mounted || value == null) return;
     value.write(app.settings.view);
+    if(value.preset!='custom')app.settings.view['lyrics.effects']=custom.join(',');
     app.lib.viewChanged();
     setState(() {});
   }
@@ -386,35 +389,23 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     ).createShader(r), blendMode: BlendMode.dstIn, child: child,
   );
 
-  Widget _again() {
-    final app = Services.of(context);
-    final live = app.settings.viewOf('lyrics.live', '0') == '1';
-    final ly = _synced;
-    final note = ly?.approx == true
-        ? 'Версия текста может отличаться: длительность в базе не совпадает с треком'
-        : null;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: PopupMenuButton<String>(
-        tooltip: 'Настройки текста',
-        icon: const Icon(Icons.more_horiz, color: C.faint),
-        onSelected: (value) {
-          if (value == 'retry') _retry();
-          if (value == 'settings') unawaited(_configure());
-          if (value == 'live') {
-            app.settings.view['lyrics.live'] = live ? '0' : '1';
-            app.lib.viewChanged();
-            setState(() {});
-          }
-        },
-        itemBuilder: (_) => [
-          CheckedPopupMenuItem(value: 'live', checked: live, child: const Text('Живые тексты')),
-          const PopupMenuItem(value: 'settings', child: Text('Настроить эффекты…')),
-          const PopupMenuItem(value: 'retry', child: Text('Искать текст заново')),
-          if (note != null) PopupMenuItem<String>(enabled: false, child: Text(note)),
-        ],
-      ),
-    );
+  Widget _again()=>widget.inPanel?const SizedBox.shrink():Align(alignment:Alignment.centerRight,child:Builder(builder:(anchor)=>IconButton(
+    tooltip:'Настройки текста',icon:const Icon(Icons.more_horiz,color:C.faint),onPressed:()=>_openLyricsMenu(anchor))));
+  Future<void> _openLyricsMenu(BuildContext anchor)async{
+    final app=Services.of(context);
+    final live=app.settings.viewOf('lyrics.live','0')=='1';
+    final box=anchor.findRenderObject() as RenderBox;
+    final overlay=Overlay.of(anchor).context.findRenderObject() as RenderBox;
+    final result=await showGlassMenu<String>(context:anchor,position:RelativeRect.fromRect(box.localToGlobal(Offset.zero,ancestor:overlay)&box.size,Offset.zero&overlay.size),items:[
+      PopupMenuItem(value:'live',child:Row(children:[const Expanded(child:Text('Живые тексты')),if(live)Icon(Icons.check_rounded,color:C.accent,size:18)])),
+      const PopupMenuItem(value:'settings',child:Text('Настроить эффекты…')),
+      const PopupMenuItem(value:'retry',child:Text('Искать текст заново')),
+      if(_synced?.approx==true)const PopupMenuItem(enabled:false,child:Text('Версия текста может отличаться')),
+    ]);
+    if(!mounted)return;
+    if(result=='retry')_retry();
+    if(result=='settings')await _configure();
+    if(result=='live'){app.settings.view['lyrics.live']=live?'0':'1';app.lib.viewChanged();setState((){});}
   }
 
   @override
@@ -905,3 +896,33 @@ class _PlainTimingState extends State<_PlainTiming> {
   }
 }
 
+
+class _EffectDemo extends StatefulWidget {
+  final String effect,label;
+  const _EffectDemo(this.effect,this.label);
+  @override
+  State<_EffectDemo> createState()=>_EffectDemoState();
+}
+class _EffectDemoState extends State<_EffectDemo> with SingleTickerProviderStateMixin {
+  late final anim=AnimationController(vsync:this,duration:const Duration(milliseconds:1500));
+  @override
+  void dispose(){anim.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context)=>MouseRegion(
+    onEnter:(_){if(!MediaQuery.of(context).disableAnimations)anim.repeat();},
+    onExit:(_)=>anim.reset(),child:AnimatedBuilder(animation:anim,builder:(_,__){
+      final v=anim.value;final k=widget.effect;final label=widget.label;
+      if(v==0)return Text(label);
+      final pulse=1-(2*v-1).abs();
+      if(k=='fluid')return ShaderMask(blendMode:BlendMode.srcIn,shaderCallback:(r)=>LinearGradient(colors:[C.accent,C.text],stops:[v,v]).createShader(r),child:Text(label));
+      if(k=='spring')return Transform.translate(offset:Offset(0,5*Curves.elasticOut.transform(v)-5),child:Text(label));
+      if(k=='breaks')return Text(label+'.'*(1+(v*3).floor()));
+      if(k=='glow')return Text(label,style:TextStyle(shadows:[Shadow(color:C.accent,blurRadius:18*pulse)]));
+      if(k=='depth')return Opacity(opacity:1-.6*pulse,child:Text(label));
+      final parts=k=='rhythm'||k=='adaptive'?label.split(''):label.split(' ');
+      return Wrap(spacing:parts.length==label.length?0:4,children:[for(var i=0;i<parts.length;i++)
+        Transform.translate(offset:Offset(0,k=='rhythm'?-5*(1-((v*2+i*.18)%2-1).abs()):0),
+          child:Text(parts[i],style:TextStyle(color:(k=='duet'?i.isEven:i==(v*parts.length).floor())?C.accent:null,
+            fontSize:k=='scale'&&i==(v*parts.length).floor()?16:null,fontWeight:k=='emphasis'&&i==parts.length-1?FontWeight.bold:null)))]);
+    }));
+}

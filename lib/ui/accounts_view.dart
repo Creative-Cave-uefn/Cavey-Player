@@ -1957,22 +1957,10 @@ class _DownloaderSectionState extends State<_DownloaderSection> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       HintHeading('Загрузчик музыки', 'Deezer загружает через локальную Python-библиотеку. Полный поиск последовательно пробует Deezer → Soulseek → YouTube → Bandcamp для каждого трека. Альбомы обрабатываются параллельно (до 3 треков).'),
       const SizedBox(height: 12),
-      DropdownButtonFormField<String>(
-        value: app.settings.downloadProvider,
-        decoration: const InputDecoration(labelText: 'Активный загрузчик'),
-        items: const [
-          DropdownMenuItem(value: 'youtube', child: Text('YouTube / YouTube Music')),
-          DropdownMenuItem(value: 'deezer', child: Text('Deezer (локальный модуль)')),
-          DropdownMenuItem(value: 'full', child: Text('Полный поиск (Deezer → Soulseek → YouTube → Bandcamp)')),
-          DropdownMenuItem(value: 'sockseek', child: Text('Sockseek (Soulseek)')),
-          DropdownMenuItem(value: 'bandcamp', child: Text('Bandcamp (ссылки)')),
-        ],
-        onChanged: _installing || app.downloads.busy ? null : (value) {
-          if (value == null) return;
-          setState(() => app.settings.downloadProvider = value);
-          app.lib.saveSettings();
-        },
-      ),
+      Row(children:[const Expanded(child:Text('Источник музыки',style:TextStyle(fontSize:16))),
+        IgnorePointer(ignoring:_installing||app.downloads.busy,child:GlassSelect<String>(width:250,value:app.settings.downloadProvider,
+          options:const [('youtube','YouTube'),('deezer','Deezer'),('full','Универсальный поиск и ссылки'),('sockseek','Soulseek / Sockseek'),('bandcamp','Bandcamp')],
+          onChanged:(value){setState(()=>app.settings.downloadProvider=value);app.lib.saveSettings();}))]),
       if (_installLog.isNotEmpty)
         ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180),
           child: SingleChildScrollView(child: SelectableText(_installLog, style: const TextStyle(fontSize: 12)))),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -118,6 +119,32 @@ class PlayerController extends ChangeNotifier {
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
   Duration duration = Duration.zero;
   bool playing = false;
+  int _heardMs=0;
+  Duration? _historyPosition;
+  String? _historyTrack;
+  String get _historyKey=>'recent24.${lib.me??"local"}';
+  List<(String,int)> get recent24 {
+    final cutoff=DateTime.now().millisecondsSinceEpoch-86400000;
+    try{
+      final rows=jsonDecode(settings.viewOf(_historyKey,'[]')) as List;
+      return [for(final row in rows)if(row is List&&row.length==2&&row.first is String&&row.last is int&&row.last>cutoff)(row.first as String,row.last as int)];
+    }catch(_){return [];}
+  }
+  void _countHistory(Duration pos){
+    final id=current?.id;
+    if(id==null)return;
+    if(_historyTrack!=id){_historyTrack=id;_heardMs=0;_historyPosition=null;}
+    final before=_historyPosition;
+    _historyPosition=pos;
+    if(before==null||!playing||_heardMs>=10000)return;
+    final delta=(pos-before).inMilliseconds;
+    if(delta<=0||delta>1500)return;
+    _heardMs+=delta;
+    if(_heardMs<10000)return;
+    settings.view[_historyKey]=jsonEncode([[id,DateTime.now().millisecondsSinceEpoch],for(final row in recent24)[row.$1,row.$2]]);
+    unawaited(lib.saveSettings());
+    notifyListeners();
+  }
   bool buffering = false;
   bool shuffle = false;
   RepeatSetting repeat = RepeatSetting.off;
@@ -250,7 +277,7 @@ class PlayerController extends ChangeNotifier {
     }
     _subs.clear();
     _subs.add(p.stream.position.listen((d) {
-      if (_resumeAt == null && _takePosition(d)) position.value = d;
+      if (_resumeAt == null && _takePosition(d)) {position.value=d;_countHistory(d);}
       if (d > Duration.zero && duration > Duration.zero) _lastFrac = (d.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0).toDouble();
       _maybeCrossfade(d);
     }));
@@ -1055,6 +1082,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _open({Duration? at, bool play = true}) async {
     final t = current;
     if (t == null) return;
+    if(at==null){_heardMs=0;_historyPosition=Duration.zero;_historyTrack=t.id;}
     final seq = ++_openSeq;
     jamLeadTrack = null;
     jamLead = Duration.zero;

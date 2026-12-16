@@ -4,12 +4,30 @@ import '../app.dart';
 import '../core/models.dart';
 import 'shell.dart' show SidePanelSlot;
 import 'theme.dart';
+import 'tracks_view.dart' show showTrackMenu;
 import 'widgets.dart';
 
 /// Панель очереди справа, как панель с текстом песни: сначала то, что человек добавил сам
 /// («Добавить в очередь»), потом то, что подобрал плеер
-class QueuePanel extends StatelessWidget {
+class QueuePanel extends StatefulWidget {
   const QueuePanel({super.key});
+  @override
+  State<QueuePanel> createState()=>_PanelState();
+}
+class _PanelState extends State<QueuePanel>{
+  bool history=false;
+  Widget _history(AppServices app)=>StreamBuilder<int>(
+    stream:Stream<int>.periodic(const Duration(minutes:1),(i)=>i),builder:(_,__){
+      final rows=app.player.recent24.where((r)=>app.lib.data.tracks.containsKey(r.$1)).toList();
+      if(rows.isEmpty)return const Center(child:Text('За последние 24 часа прослушиваний нет'));
+      return ListView.builder(itemCount:rows.length,itemBuilder:(context,i){
+        final row=rows[i];final t=app.lib.data.tracks[row.$1]!;
+        final time=DateTime.fromMillisecondsSinceEpoch(row.$2);
+        return GestureDetector(onSecondaryTapUp:(d)=>showTrackMenu(context,t,null,d.globalPosition),
+          child:Row(children:[Expanded(child:_QueueRow(track:t,onTap:()=>app.player.playTracks([t],0))),
+            Text('${time.hour.toString().padLeft(2,"0")}:${time.minute.toString().padLeft(2,"0")}',style:const TextStyle(color:C.muted,fontSize:12)),const SizedBox(width:12)]));
+      });
+    });
 
   /// Сколько подобранных плеером треков показываем сразу: длинный список на весь альбом не нужен
   static const _shown = 100;
@@ -26,7 +44,7 @@ class QueuePanel extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(22, 18, 8, 8),
           child: Row(children: [
-            Expanded(child: Text('Очередь', style: display(16))),
+            for(final h in [false,true])TextButton(onPressed:()=>setState(()=>history=h),child:Text(h?'История':'Очередь',style:display(16).copyWith(color:h==history?C.accent:C.muted))),const Spacer(),
             IconButton(
               tooltip: 'Закрыть',
               onPressed: () => app.player.queueOpen.value = false,
@@ -37,7 +55,7 @@ class QueuePanel extends StatelessWidget {
         Expanded(
           child: ListenableBuilder(
             listenable: Listenable.merge([app.player, app.lib, app.jam]),
-            builder: (context, _) => _body(context, app),
+            builder: (context, _) => history?_history(app):_body(context, app),
           ),
         ),
       ]),
