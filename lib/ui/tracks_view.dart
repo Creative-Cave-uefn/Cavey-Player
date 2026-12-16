@@ -1289,6 +1289,26 @@ class _TracksPageState extends State<TracksPage> {
   }
 }
 
+/// Row-local highlight: duplicate occurrences of a track must not all light up.
+class TrackMenuHighlight extends StatefulWidget {
+  final Widget Function(BuildContext, bool, ValueChanged<bool>) builder;
+  const TrackMenuHighlight({super.key, required this.builder});
+
+  @override
+  State<TrackMenuHighlight> createState() => _TrackMenuHighlightState();
+}
+
+class _TrackMenuHighlightState extends State<TrackMenuHighlight> {
+  bool _open = false;
+
+  void _changed(bool open) {
+    if (mounted && _open != open) setState(() => _open = open);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _open, _changed);
+}
+
 class TrackRow extends StatelessWidget {
   final Track track;
   final int index;
@@ -1338,7 +1358,7 @@ class TrackRow extends StatelessWidget {
     final app = Services.of(context);
     TrackColumns.ensure(app);
     final titleColor = current ? C.accent : C.text;
-    return InkWell(
+    return TrackMenuHighlight(key: ValueKey(track.id), builder: (context, menuOpen, changed) => InkWell(
       onTap: () {
         // Shift + клик включает выделение, в самом режиме клик выделяет трек
         final shift = HardwareKeyboard.instance.isShiftPressed;
@@ -1355,11 +1375,11 @@ class TrackRow extends StatelessWidget {
       onHover: (inside) => app.player.hover(track, inside),
       // Правый клик — то же меню, что под «…»
       onSecondaryTapUp: (d) => showTrackMenu(context, track, playlistId, d.globalPosition,
-          onSelect: onSelect == null ? null : () => onSelect!(false), selected: selected, group: selecting && selected ? group : null),
+          onSelect: onSelect == null ? null : () => onSelect!(false), selected: selected, group: selecting && selected ? group : null, onMenuOpenChanged: changed),
       borderRadius: BorderRadius.circular(8),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: selected ? C.accent.withValues(alpha: 0.14) : null,
+          color: selected ? C.accent.withValues(alpha: 0.14) : menuOpen ? C.hoverOverlay : null,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Padding(
@@ -1451,6 +1471,7 @@ class TrackRow extends StatelessWidget {
                   playlistId: playlistId,
                   onSelect: onSelect == null ? null : () => onSelect!(false),
                   selected: selected,
+                  onMenuOpenChanged: changed,
                   group: selecting && selected ? group : null),
             ),
           ),
@@ -1468,7 +1489,7 @@ class TrackRow extends StatelessWidget {
         ]),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -1651,13 +1672,15 @@ class TrackMenu extends StatelessWidget {
 
   /// Весь групповой выбор, если трек в нём: «Теги…» применится ко всем
   final List<Track> Function()? group;
-  const TrackMenu({super.key, required this.track, this.playlistId, this.onSelect, this.selected = false, this.openPlaylist, this.group});
+  final ValueChanged<bool>? onMenuOpenChanged;
+  const TrackMenu({super.key, required this.track, this.playlistId, this.onSelect, this.selected = false, this.openPlaylist, this.group, this.onMenuOpenChanged});
 
   @override
   Widget build(BuildContext context) {
     return GlassMenuButton<String>(
       tooltip: 'Действия',
       icon: const Icon(Icons.more_horiz_rounded, size: 20),
+      onMenuOpenChanged: onMenuOpenChanged,
       onSelected: (v) => onTrackMenu(context, v, track, playlistId, onSelect: onSelect, group: group),
       itemBuilder: (ctx) =>
           trackMenuItems(ctx, track, playlistId, canSelect: onSelect != null, selected: selected, openPlaylist: openPlaylist, group: group),
@@ -1667,13 +1690,20 @@ class TrackMenu extends StatelessWidget {
 
 /// Меню трека по правому клику, в точке клика
 Future<void> showTrackMenu(BuildContext context, Track track, String? playlistId, Offset at,
-    {VoidCallback? onSelect, bool selected = false, String? openPlaylist, List<Track> Function()? group}) async {
+    {VoidCallback? onSelect, bool selected = false, String? openPlaylist, List<Track> Function()? group,
+      ValueChanged<bool>? onMenuOpenChanged}) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-  final v = await showGlassMenu<String>(
-    context: context,
-    position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
-    items: trackMenuItems(context, track, playlistId, canSelect: onSelect != null, selected: selected, openPlaylist: openPlaylist, group: group),
-  );
+  String? v;
+  onMenuOpenChanged?.call(true);
+  try {
+    v = await showGlassMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
+      items: trackMenuItems(context, track, playlistId, canSelect: onSelect != null, selected: selected, openPlaylist: openPlaylist, group: group),
+    );
+  } finally {
+    onMenuOpenChanged?.call(false);
+  }
   if (v != null && context.mounted) await onTrackMenu(context, v, track, playlistId, onSelect: onSelect, group: group);
 }
 

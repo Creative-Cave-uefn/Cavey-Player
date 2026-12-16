@@ -215,7 +215,8 @@ class GlassMenuButton<T> extends StatelessWidget {
   final Widget icon;
   final List<PopupMenuEntry<T>> Function(BuildContext) itemBuilder;
   final void Function(T value)? onSelected;
-  const GlassMenuButton({super.key, this.tooltip, required this.icon, required this.itemBuilder, this.onSelected});
+  final ValueChanged<bool>? onMenuOpenChanged;
+  const GlassMenuButton({super.key, this.tooltip, required this.icon, required this.itemBuilder, this.onSelected, this.onMenuOpenChanged});
 
   Future<void> _open(BuildContext context) async {
     final box = context.findRenderObject() as RenderBox;
@@ -224,11 +225,17 @@ class GlassMenuButton<T> extends StatelessWidget {
       box.localToGlobal(box.size.bottomLeft(Offset.zero), ancestor: overlay),
       box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
     );
-    final v = await showGlassMenu<T>(
-      context: context,
-      position: RelativeRect.fromRect(rect, Offset.zero & overlay.size),
-      items: itemBuilder(context),
-    );
+    T? v;
+    onMenuOpenChanged?.call(true);
+    try {
+      v = await showGlassMenu<T>(
+        context: context,
+        position: RelativeRect.fromRect(rect, Offset.zero & overlay.size),
+        items: itemBuilder(context),
+      );
+    } finally {
+      onMenuOpenChanged?.call(false);
+    }
     if (v != null && context.mounted) onSelected?.call(v);
   }
 

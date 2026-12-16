@@ -20,12 +20,18 @@ class _PanelState extends State<QueuePanel>{
     stream:Stream<int>.periodic(const Duration(minutes:1),(i)=>i),builder:(_,__){
       final rows=app.player.recent24.where((r)=>app.lib.data.tracks.containsKey(r.$1)).toList();
       if(rows.isEmpty)return const Center(child:Text('За последние 24 часа прослушиваний нет'));
-      return ListView.builder(itemCount:rows.length,itemBuilder:(context,i){
+      return ListView.builder(
+        key: const PageStorageKey('queue:history'),
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 24),
+        itemCount: rows.length, itemBuilder: (context, i) {
         final row=rows[i];final t=app.lib.data.tracks[row.$1]!;
         final time=DateTime.fromMillisecondsSinceEpoch(row.$2);
-        return GestureDetector(onSecondaryTapUp:(d)=>showTrackMenu(context,t,null,d.globalPosition),
-          child:Row(children:[Expanded(child:_QueueRow(track:t,onTap:()=>app.player.playTracks([t],0))),
-            Text('${time.hour.toString().padLeft(2,"0")}:${time.minute.toString().padLeft(2,"0")}',style:const TextStyle(color:C.muted,fontSize:12)),const SizedBox(width:12)]));
+        return _QueueRow(
+          key: ValueKey('history:${row.$1}:${row.$2}'),
+          track: t,
+          onTap: () => app.player.playTracks([t], 0),
+          historyTime: '${time.hour.toString().padLeft(2, "0")}:${time.minute.toString().padLeft(2, "0")}',
+        );
       });
     });
 
@@ -198,10 +204,11 @@ class _QueueRow extends StatefulWidget {
   final bool playing;
   final VoidCallback? onTap;
   final VoidCallback? onRemove;
+  final String? historyTime;
 
   /// В джеме: кто добавил трек в очередь (почта); аватарка стоит справа от трека
   final String? adder;
-  const _QueueRow({required this.track, this.current = false, this.playing = false, this.onTap, this.onRemove, this.adder});
+  const _QueueRow({super.key, required this.track, this.current = false, this.playing = false, this.onTap, this.onRemove, this.adder, this.historyTime});
 
   @override
   State<_QueueRow> createState() => _QueueRowState();
@@ -209,6 +216,7 @@ class _QueueRow extends StatefulWidget {
 
 class _QueueRowState extends State<_QueueRow> {
   bool _hover = false;
+  bool _menuOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -219,10 +227,16 @@ class _QueueRowState extends State<_QueueRow> {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: widget.onTap,
+        onSecondaryTapUp: widget.historyTime == null ? null : (d) => showTrackMenu(
+          context, t, null, d.globalPosition,
+          onMenuOpenChanged: (open) {
+            if (mounted) setState(() => _menuOpen = open);
+          },
+        ),
         child: Container(
           height: 56,
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(color: _hover ? C.hoverOverlay : null, borderRadius: BorderRadius.circular(10)),
+          decoration: BoxDecoration(color: _hover || _menuOpen ? C.hoverOverlay : null, borderRadius: BorderRadius.circular(10)),
           child: Row(children: [
             CoverImage(track: t, size: 40, radius: 6),
             const SizedBox(width: 12),
@@ -236,6 +250,10 @@ class _QueueRowState extends State<_QueueRow> {
                 Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13)),
               ]),
             ),
+            if (widget.historyTime != null) ...[
+              const SizedBox(width: 8),
+              Text(widget.historyTime!, style: const TextStyle(color: C.muted, fontSize: 12)),
+            ],
             if (widget.adder != null)
               Tooltip(
                 message: 'Кто добавил: ${Services.of(context).lib.firstNameOf(widget.adder!)}',

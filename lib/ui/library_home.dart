@@ -110,11 +110,11 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
     return [
       if (foundArtists.isNotEmpty) ...[
         const SizedBox(height: 32),
-        TileRow(title: 'Исполнители', tileWidth: 140, height: 184, tiles: [for (final a in foundArtists.take(30)) _ArtistTile(a)]),
+        TileRow(storageId: 'home:search:artists', title: 'Исполнители', tileWidth: 140, height: 184, tiles: [for (final a in foundArtists.take(30)) _ArtistTile(a)]),
       ],
       if (foundAlbums.isNotEmpty) ...[
         const SizedBox(height: 28),
-        TileRow(title: 'Альбомы', tileWidth: 176, height: 236, tiles: [for (final a in foundAlbums.take(40)) _AlbumTile(a)]),
+        TileRow(storageId: 'home:search:albums', title: 'Альбомы', tileWidth: 176, height: 236, tiles: [for (final a in foundAlbums.take(40)) _AlbumTile(a)]),
       ],
       if (shown.isNotEmpty) ...[
         const SizedBox(height: 28),
@@ -259,7 +259,7 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
         final prefs = HomeSections.read(app.settings.view);
         Widget? section(String id) {
           Widget? albumsRow(List<Album> list, {VoidCallback? more}) => list.isEmpty ? null : TileRow(
-            updating: updating, title: HomeSections.labels[id]!, onMore: more,
+            storageId: 'home:$id', updating: updating, title: HomeSections.labels[id]!, onMore: more,
             tileWidth: 176, height: 236, tiles: [for (final a in list) _AlbumTile(a)],
           );
           return switch (id) {
@@ -270,7 +270,7 @@ class _LibraryHomePageState extends State<LibraryHomePage> {
             'rediscover' => albumsRow(shelves.rediscover),
             'daily' => albumsRow(shelves.daily),
             'short' => albumsRow(shelves.short, more: () => nav.go(const Nav('albums', 'ep'))),
-            'artists' => shelves.artists.isEmpty ? null : TileRow(updating: updating,
+            'artists' => shelves.artists.isEmpty ? null : TileRow(storageId: 'home:artists', updating: updating,
               title: HomeSections.labels[id]!, onMore: () => nav.go(const Nav('artists')),
               tileWidth: 140, height: 184, tiles: [for (final a in shelves.artists.take(20)) _ArtistTile(a)]),
             _ => null,

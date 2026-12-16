@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../app.dart';
 import 'theme.dart';
@@ -26,6 +27,26 @@ class MenuLayout {
     for(final id in (v['ctx.main']??'').split(',')){if(rest.remove(id))main.add(id);}
     main.addAll(rest);
   }
+  List<List<String>> get groups => [top, main, hidden];
+
+  bool canMove(String id, int group) => actionsMap.containsKey(id) &&
+      group >= 0 && group < groups.length &&
+      (group != 0 || top.length < 5 || top.contains(id));
+
+  /// Drop before [at] in the destination (or at its end). The action has
+  /// exactly one home, even when reordering within a full quick-action bar.
+  bool move(String id, int group, int at) {
+    if (!canMove(id, group)) return false;
+    final destination = groups[group];
+    final old = destination.indexOf(id);
+    if (old >= 0 && old < at) at--;
+    for (final list in groups) {
+      list.remove(id);
+    }
+    destination.insert(at.clamp(0, destination.length).toInt(), id);
+    return true;
+  }
+
   Map<String,String> get values=>{'ctx.top':top.join(','),'ctx.main':main.join(','),'ctx.hidden':hidden.join(','),
     'ctx.icons':icons?'1':'0','ctx.win':win?'1':'0','ctx.bar':bar?'1':'0'};
 }
@@ -58,6 +79,11 @@ class BranchButton extends StatelessWidget{
   },child:child);
 }
 
+Widget _quickDivider() => const Padding(
+  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  child: Divider(height: 1, color: C.divider),
+);
+
 List<PopupMenuEntry<String>> arrangeMenu(BuildContext context,List<PopupMenuEntry<String>> raw,List<String> names,bool liked){
   final prefs=MenuLayout(Services.of(context).settings.view);
   final entries=<String,PopupMenuItem<String>>{
@@ -88,52 +114,234 @@ List<PopupMenuEntry<String>> arrangeMenu(BuildContext context,List<PopupMenuEntr
           onPressed:()=>Navigator.pop(ctx,entries[k]!.value));
       })
     ])),
+    if (quick.isNotEmpty && (prefs.main.any(entries.containsKey) || hidden.isNotEmpty))
+      MenuBlock(_quickDivider()),
     for(final k in [if(!prefs.bar)...prefs.top,...prefs.main])if(entries.containsKey(k))line(k),
     if(hidden.isNotEmpty)MenuBlock(branch('Скрыто',hidden))
   ];
 }
 
-Future<void> editMenuLayout(BuildContext context)async{
-  final app=Services.of(context);
-  var prefs=MenuLayout(app.settings.view);
-  final result=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(_,update){
-    final groups=[prefs.top,prefs.main,prefs.hidden];
-    Widget zone(int i,int at,Widget child)=>DragTarget<String>(
-      onWillAcceptWithDetails:(d)=>i!=0||prefs.top.length<5||prefs.top.contains(d.data),
-      onAcceptWithDetails:(d)=>update((){
-        final old=groups[i].indexOf(d.data);
-        for(final g in groups){g.remove(d.data);}
-        groups[i].insert(old>=0&&old<at?at-1:at,d.data);
+/// Inline settings: the preview itself is the drag-and-drop editor. Hidden
+/// actions keep their existing meaning (available in the "Скрыто" submenu).
+class MenuLayoutSettings extends StatefulWidget {
+  const MenuLayoutSettings({super.key});
+
+  @override
+  State<MenuLayoutSettings> createState() => _MenuLayoutSettingsState();
+}
+
+class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
+  MenuLayout? _layout;
+  Timer? _dragScroll;
+  ScrollPosition? _dragPosition;
+  double _dragDelta = 0;
+
+  // A full track menu is taller than a small window. Keep drag-and-drop
+  // usable between the top bar and the bottom even when either is offscreen.
+  void _trackDrag(DragUpdateDetails details) {
+    final scroll = Scrollable.maybeOf(context);
+    final box = scroll?.context.findRenderObject();
+    if (scroll == null || box is! RenderBox || !box.hasSize) {
+      _stopDragScroll();
+      return;
+    }
+    final local = box.globalToLocal(details.globalPosition);
+    const edge = 56.0;
+    final step = local.dy < edge
+        ? -((edge - local.dy) / edge).clamp(0.0, 1.0).toDouble() * 12
+        : local.dy > box.size.height - edge
+            ? ((local.dy - box.size.height + edge) / edge).clamp(0.0, 1.0).toDouble() * 12
+            : 0.0;
+    if (step == 0) {
+      _stopDragScroll();
+      return;
+    }
+    _dragPosition = scroll.position;
+    _dragDelta = step;
+    _dragScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final pos = _dragPosition;
+      if (!mounted || pos == null || !pos.hasContentDimensions || !pos.context.storageContext.mounted) {
+        _stopDragScroll();
+        return;
+      }
+      final next = (pos.pixels + _dragDelta).clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
+      if (next != pos.pixels) pos.jumpTo(next);
+    });
+  }
+
+  void _stopDragScroll() {
+    _dragScroll?.cancel();
+    _dragScroll = null;
+    _dragPosition = null;
+  }
+
+  @override
+  void dispose() {
+    _stopDragScroll();
+    super.dispose();
+  }
+
+  void _save() {
+    final app = Services.of(context);
+    setState(() {});
+    app.settings.view.addAll(_layout!.values);
+    app.lib.viewChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prefs = _layout ??= MenuLayout(Services.of(context).settings.view);
+    final groups = prefs.groups;
+
+    Widget drag(String id, Widget child) => Draggable<String>(
+      data: id,
+      maxSimultaneousDrags: 1,
+      onDragUpdate: _trackDrag,
+      onDragEnd: (_) => _stopDragScroll(),
+      onDragCompleted: _stopDragScroll,
+      onDraggableCanceled: (_, __) => _stopDragScroll(),
+      feedback: Material(
+        color: C.panelRaised,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            actionIcon(id), const SizedBox(width: 8), Text(actionsMap[id]!.$1),
+          ]),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: .32, child: child),
+      child: MouseRegion(cursor: SystemMouseCursors.grab, child: child),
+    );
+
+    Widget target(int group, int at, Widget child, {bool horizontal = false}) =>
+        DragTarget<String>(
+          onWillAcceptWithDetails: (d) => prefs.canMove(d.data, group),
+          onAcceptWithDetails: (d) {
+            _stopDragScroll();
+            if (prefs.move(d.data, group, at)) _save();
+          },
+          builder: (_, candidates, __) {
+            final color = candidates.isEmpty ? Colors.transparent : C.accent;
+            final edge = BorderSide(color: color, width: 2);
+            return Container(
+              decoration: BoxDecoration(
+                color: candidates.isEmpty ? null : C.accent.withValues(alpha: .10),
+                border: horizontal ? Border(left: edge) : Border(top: edge),
+              ),
+              child: child,
+            );
+          },
+        );
+
+    Widget row(String id, {bool available = false}) => Padding(
+      padding: EdgeInsets.symmetric(horizontal: available ? 8 : 10, vertical: prefs.win ? 5 : 8),
+      child: Row(children: [
+        if (prefs.icons || available) ...[actionIcon(id), const SizedBox(width: 10)],
+        Expanded(child: Text(actionsMap[id]!.$1,
+          style: TextStyle(color: id == 'delete' ? C.danger : C.text, fontSize: 14))),
+        if (available) const Icon(Icons.drag_handle_rounded, size: 16, color: C.faint),
+      ]),
+    );
+
+    Widget end(int group, String label) => target(group, groups[group].length,
+      Container(
+        alignment: Alignment.center,
+        constraints: const BoxConstraints(minHeight: 34),
+        margin: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(8)),
+        child: Text(label, textAlign: TextAlign.center, style: const TextStyle(color: C.faint, fontSize: 12)),
+      ),
+    );
+
+    final preview = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Предварительный просмотр', style: display(18)),
+      const SizedBox(height: 8),
+      GlassPanel(
+        radius: prefs.win ? 9 : 16,
+        tint: prefs.win ? const Color(0xed262629) : C.glassLight,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Material(type: MaterialType.transparency, child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (prefs.bar) ...[
+              Wrap(alignment: WrapAlignment.spaceEvenly, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                for (var i = 0; i < prefs.top.length; i++)
+                  target(0, i, drag(prefs.top[i], Tooltip(
+                    message: actionsMap[prefs.top[i]]!.$1,
+                    child: SizedBox(width: 36, height: 36, child: Center(child: actionIcon(prefs.top[i]))),
+                  )), horizontal: true),
+                target(0, prefs.top.length, const SizedBox(width: 20, height: 36,
+                  child: Icon(Icons.add_rounded, size: 16, color: C.faint)), horizontal: true),
+              ]),
+              _quickDivider(),
+            ] else ...[
+              for (var i = 0; i < prefs.top.length; i++)
+                target(0, i, drag(prefs.top[i], row(prefs.top[i]))),
+              end(0, 'Быстрые действия (панель выключена)'),
+            ],
+            for (var i = 0; i < prefs.main.length; i++)
+              target(1, i, drag(prefs.main[i], row(prefs.main[i]))),
+            end(1, 'Добавить действие сюда'),
+            if (prefs.hidden.isNotEmpty)
+              const Padding(padding: EdgeInsets.all(10), child: Row(children: [
+                Expanded(child: Text('Скрыто')), Icon(Icons.chevron_right_rounded, size: 16),
+              ])),
+          ],
+        )),
+      ),
+      const SizedBox(height: 8),
+      const Text('Пункты предпросмотра не выполняют действия. Некоторые действия доступны только в подходящем списке треков.', style: TextStyle(color: C.faint, fontSize: 12)),
+    ]);
+    final available = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Доступные действия', style: display(18)),
+      const SizedBox(height: 8),
+      const Text('Убраны из основного меню и доступны в подменю «Скрыто».',
+        style: TextStyle(color: C.muted, fontSize: 13)),
+      const SizedBox(height: 8),
+      Container(
+        decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(16)),
+        padding: const EdgeInsets.all(8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var i = 0; i < prefs.hidden.length; i++)
+            target(2, i, drag(prefs.hidden[i], row(prefs.hidden[i], available: true))),
+          end(2, 'Перетащите сюда, чтобы убрать из меню'),
+        ]),
+      ),
+    ]);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text('Контекстное меню', style: display(24))),
+        TextButton.icon(
+          onPressed: () { _layout = MenuLayout({}); _save(); },
+          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+          label: const Text('Сбросить'),
+        ),
+      ]),
+      const Text('Изменения сохраняются автоматически.', style: TextStyle(color: C.muted)),
+      const SizedBox(height: 12),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Стиль Windows 11 для меню и списков'),
+        value: prefs.win, onChanged: (v) { prefs.win = v; _save(); }),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Иконки действий'),
+        value: prefs.icons, onChanged: (v) { prefs.icons = v; _save(); }),
+      SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Быстрые действия для треков'),
+        value: prefs.bar, onChanged: (v) { prefs.bar = v; _save(); }),
+      const SizedBox(height: 12),
+      const Text('Перетаскивайте пункты внутри меню или между областями. На панели быстрых действий — до пяти кнопок.'),
+      const SizedBox(height: 14),
+      LayoutBuilder(builder: (context, box) {
+        if (box.maxWidth < 610) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [preview, const SizedBox(height: 20), available]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 300, child: preview),
+          const SizedBox(width: 20),
+          Expanded(child: available),
+        ]);
       }),
-      builder:(_,c,__)=>Container(decoration:BoxDecoration(border:Border(top:BorderSide(color:c.isEmpty?Colors.transparent:C.accent,width:2))),child:child));
-    return AlertDialog(backgroundColor:const Color(0xfa202029),title:const Text('Контекстное меню'),content:SizedBox(width:700,height:560,child:ListView(children:[
-      SwitchListTile(title:const Text('Стиль Windows 11 для меню и списков'),value:prefs.win,onChanged:(v)=>update(()=>prefs.win=v)),
-      SwitchListTile(title:const Text('Иконки действий'),value:prefs.icons,onChanged:(v)=>update(()=>prefs.icons=v)),
-      SwitchListTile(title:const Text('Быстрые действия для треков'),value:prefs.bar,onChanged:(v)=>update(()=>prefs.bar=v)),
-      const Text('Перетаскивайте действия за ручку. На панели до пяти кнопок.'),
-      const SizedBox(height:10),
-      Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Expanded(child:SizedBox(height:350,child:ListView(children:[
-          for(var i=0;i<3;i++)...[
-            Padding(padding:const EdgeInsets.all(8),child:Text(['Быстрые действия','Основное меню','Скрыто'][i],style:display(15))),
-            for(final k in groups[i])zone(i,groups[i].indexOf(k),ListTile(dense:true,leading:actionIcon(k),title:Text(actionsMap[k]!.$1),
-              trailing:Draggable<String>(data:k,feedback:Material(color:C.raised,child:Padding(padding:const EdgeInsets.all(10),child:Text(actionsMap[k]!.$1))),
-                child:const Icon(Icons.drag_handle_rounded)))),
-            zone(i,groups[i].length,const SizedBox(height:30,child:Center(child:Text('Переместить сюда',style:TextStyle(color:C.muted,fontSize:12)))))
-          ]
-        ]))),
-        const SizedBox(width:14),
-        Expanded(child:GlassPanel(radius:prefs.win?9:16,tint:prefs.win?const Color(0xee252525):C.glassLight,padding:const EdgeInsets.all(12),
-          child:Column(children:[
-            if(prefs.bar)Wrap(spacing:18,children:[for(final k in prefs.top)actionIcon(k)]),
-            for(final k in [if(!prefs.bar)...prefs.top,...prefs.main])Padding(padding:EdgeInsets.symmetric(vertical:prefs.win?4:7),child:Row(children:[
-              if(prefs.icons)...[actionIcon(k),const SizedBox(width:10)],Expanded(child:Text(actionsMap[k]!.$1))])),
-            if(prefs.hidden.isNotEmpty)const Text('Скрыто   ›')
-          ])))
-      ])
-    ])),actions:[TextButton(onPressed:()=>update(()=>prefs=MenuLayout({})),child:const Text('Сбросить')),
-      TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
-      FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Сохранить'))]);
-  }));
-  if(result==true){app.settings.view.addAll(prefs.values);app.lib.viewChanged();}
+    ]);
+  }
 }

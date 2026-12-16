@@ -35,6 +35,7 @@ const settingsTabs = <(String, String)>[
   ('main', 'Основное'),
   ('playback', 'Воспроизведение'),
   ('look', 'Внешний вид'),
+  ('context', 'Контекстное меню'),
   ('account', 'Аккаунт'),
   ('notify', 'Уведомления'),
   ('library', 'Библиотека'),
@@ -208,6 +209,7 @@ class _AccountsPageState extends State<AccountsPage> {
         final List<Widget> page = switch (tab) {
           'playback' => const [_PlaybackSection(), gap, _KaraokeSection()],
           'look' => const [_LookSection(key: ValueKey('appearance-settings'))],
+          'context' => const [MenuLayoutSettings(key: ValueKey('context-menu-settings'))],
           'account' => [
               ...accountsBlock,
               gap,
@@ -265,7 +267,9 @@ class _AccountsPageState extends State<AccountsPage> {
           Expanded(
             child: LayoutBuilder(builder: (context, box) {
               // Настройки занимают только левую часть окна: на широком экране строки не растягиваются на всю ширину
-              final content = (box.maxWidth * 0.52).clamp(520.0, 960.0);
+              final content = tab == 'look' || tab == 'context'
+                  ? (box.maxWidth - 72).clamp(0.0, 1100.0)
+                  : (box.maxWidth * 0.52).clamp(520.0, 960.0);
               final right = (box.maxWidth - 36 - content).clamp(36.0, 100000.0);
               if (tab == 'look') {
                 // Fixed heading and section navigation, only the active body scrolls.
@@ -1574,6 +1578,14 @@ class _LookSectionState extends State<_LookSection> {
         Text(title, style: display(20)), const SizedBox(height: 12), ...children,
       ]),
     );
+    Widget paired(Widget first, Widget second) => LayoutBuilder(builder: (context, box) {
+      if (box.maxWidth < 820) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [first, second]);
+      }
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: first), const SizedBox(width: 14), Expanded(child: second),
+      ]);
+    });
     Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
       Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(color: C.muted)),
@@ -1582,7 +1594,6 @@ class _LookSectionState extends State<_LookSection> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text('Оформление', style: display(24))),
-        TextButton.icon(onPressed:()=>editMenuLayout(context),icon:const Icon(Icons.tune_rounded,size:18),label:const Text('Контекстное меню')),
         TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast', 'fields.musicReaction']),
           icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Сбросить эффекты')),
       ]),
@@ -1592,7 +1603,8 @@ class _LookSectionState extends State<_LookSection> {
         builder: (context, group) {
           switch (group) {
             case AppearanceSection.background:
-              return section('Фон', [
+              return paired(
+                section('Фон', [
         dropdown('Тип фона', style, const [('fields', 'Живой свет'), ('aura', 'Цвета обложки'),
           ('cover', 'Размытая обложка'), ('prism', 'Призма')], (id) {
           setState(() => settings.view['ambient.style'] = id);
@@ -1616,21 +1628,8 @@ class _LookSectionState extends State<_LookSection> {
             slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, 'Локальное разделение спектра на световых границах.'),
           ]),
         ],
-              ]);
-            case AppearanceSection.glass:
-              return section('Стекло', [
-        slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
-        slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость; также меняет размытие всплывающих окон.'),
-        ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
-          if (fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off)
-            slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Преломление живого света в фасках плеера и боковой панели.'),
-          if (!fields || FieldQuality.parse(settings.view['ambient.quality']) == FieldQuality.off)
-            const Text('Преломление доступно только с включённым «Живым светом».', style: TextStyle(color: C.faint, fontSize: 12)),
-          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
-        ]),
-              ]);
-            case AppearanceSection.motion:
-              return section('Движение и качество', [
+              ]),
+                section('Движение и качество', [
         dropdown('Движение фона', AmbientScope.modeOf(settings),
           const [('live', 'Живое'), ('calm', 'Спокойное'), ('still', 'Неподвижное')], (id) {
           setState(() => settings.view['ambient.mode'] = id);
@@ -1650,11 +1649,26 @@ class _LookSectionState extends State<_LookSection> {
             const Text('Высокое — цель 30 FPS. Сбалансированное — 24 FPS. Разрешение автоматически снижается при нагрузке.',
               style: TextStyle(color: C.faint, fontSize: 12)),
           ]),
-              ]);
+              ]),
+              );
             case AppearanceSection.interface:
-              return const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [_AccentSection(), SizedBox(height: 28), _SeekEdgeSection()],
+              return paired(
+                section('Акцент и плеер', [
+                  const _AccentSection(),
+                  const SizedBox(height: 24),
+                  const _SeekEdgeSection(),
+                ]),
+                section('Стекло', [
+        slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
+        slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость; также меняет размытие всплывающих окон.'),
+        ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
+          if (fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off)
+            slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Преломление живого света в фасках плеера и боковой панели.'),
+          if (!fields || FieldQuality.parse(settings.view['ambient.quality']) == FieldQuality.off)
+            const Text('Преломление доступно только с включённым «Живым светом».', style: TextStyle(color: C.faint, fontSize: 12)),
+          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
+        ]),
+              ]),
               );
           }
         },

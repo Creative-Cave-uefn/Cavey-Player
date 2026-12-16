@@ -17,7 +17,7 @@ void main() {
               children: [
                 Text('group:${section.name}'),
                 Text('revision:$revision'),
-                SizedBox(height: section == AppearanceSection.motion ? 80 : 1400),
+                SizedBox(height: section == AppearanceSection.interface ? 80 : 1400),
               ],
             ),
           ),
@@ -41,8 +41,9 @@ void main() {
     only(AppearanceSection.background);
     // Switch directly from a deeply scrolled long section into a short one.
     // Previously a shared/restored offset could hide the whole settings body.
-    for (final section in [AppearanceSection.motion, AppearanceSection.glass,
-      AppearanceSection.interface, AppearanceSection.background, AppearanceSection.motion]) {
+    expect(AppearanceSection.values, [AppearanceSection.background, AppearanceSection.interface]);
+    for (final section in [AppearanceSection.interface, AppearanceSection.background,
+      AppearanceSection.interface, AppearanceSection.background, AppearanceSection.interface]) {
       await tester.tap(find.byKey(ValueKey('appearance-tab:${section.name}')));
       await tester.pumpAndSettle();
       only(section);

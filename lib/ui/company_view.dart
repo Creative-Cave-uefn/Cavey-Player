@@ -12,7 +12,7 @@ import 'jam_panel.dart';
 import 'share_dialog.dart' show openSharedThing;
 import 'shell.dart';
 import 'profile_view.dart';
-import 'tracks_view.dart' show Links, LinkPart, trackLinks, TrackMenu, showTrackMenu;
+import 'tracks_view.dart' show Links, LinkPart, trackLinks, TrackMenu, TrackMenuHighlight, showTrackMenu;
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -230,12 +230,13 @@ class _ChartRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = Services.of(context);
     final t = entry.track;
-    return InkWell(
+    return TrackMenuHighlight(key: ValueKey(t.id), builder: (context, menuOpen, changed) => InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => app.player.playTracks([for (final e in all) e.track], rank - 1),
       // Правый клик — то же меню, что под «…»
-      onSecondaryTapUp: (d) => showTrackMenu(context, t, null, d.globalPosition),
-      child: Padding(
+      onSecondaryTapUp: (d) => showTrackMenu(context, t, null, d.globalPosition, onMenuOpenChanged: changed),
+      child: Container(
+        decoration: BoxDecoration(color: menuOpen ? C.hoverOverlay : null, borderRadius: BorderRadius.circular(8)),
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
         child: Row(children: [
           SizedBox(
@@ -281,10 +282,10 @@ class _ChartRow extends StatelessWidget {
             child: Text('${entry.plays} ${plural(entry.plays, 'прослушивание', 'прослушивания', 'прослушиваний')}',
                 textAlign: TextAlign.right, style: const TextStyle(color: C.faint, fontSize: 12)),
           ),
-          TrackMenu(track: t),
+          TrackMenu(track: t, onMenuOpenChanged: changed),
         ]),
       ),
-    );
+    ));
   }
 }
 

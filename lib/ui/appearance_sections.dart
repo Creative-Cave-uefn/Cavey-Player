@@ -6,8 +6,6 @@ import 'smooth_scroll.dart';
 /// outside the scroll viewport so a stale offset cannot hide the entire page.
 enum AppearanceSection {
   background('Фон'),
-  glass('Стекло'),
-  motion('Движение и качество'),
   interface('Интерфейс');
 
   const AppearanceSection(this.label);
@@ -31,31 +29,39 @@ class _AppearanceSectionSwitcherState extends State<AppearanceSectionSwitcher> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final section in AppearanceSection.values)
-                ChoiceChip(
-                  key: ValueKey('appearance-tab:${section.name}'),
-                  label: Text(section.label),
-                  selected: section == _selected,
-                  onSelected: (_) => _select(section),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Expanded(
-            child: _AppearanceBody(
-              key: ValueKey('appearance-content:${_selected.name}'),
-              child: widget.builder(context, _selected),
-            ),
-          ),
-        ],
-      );
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final chips = [
+      for (final section in AppearanceSection.values)
+        ChoiceChip(
+          key: ValueKey('appearance-tab:${section.name}'),
+          label: Text(section.label),
+          selected: section == _selected,
+          onSelected: (_) => _select(section),
+        ),
+    ];
+    final body = _AppearanceBody(
+      key: ValueKey('appearance-content:${_selected.name}'),
+      child: widget.builder(context, _selected),
+    );
+    // Keep the existing chips; give wider windows a left-hand navigation.
+    if (constraints.maxWidth >= 740) {
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 154, child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final chip in chips) Padding(
+            padding: const EdgeInsets.only(bottom: 8), child: chip,
+          )],
+        )),
+        const SizedBox(width: 16),
+        Expanded(child: body),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Wrap(spacing: 8, runSpacing: 8, children: chips),
+      const SizedBox(height: 14),
+      Expanded(child: body),
+    ]);
+  });
 }
 
 class _AppearanceBody extends StatefulWidget {

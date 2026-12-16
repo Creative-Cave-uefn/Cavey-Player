@@ -24,6 +24,7 @@ import 'web_pages.dart';
 import 'web_views.dart';
 import 'widgets.dart';
 import 'glass_popup.dart';
+import 'smooth_scroll.dart';
 
 // Страницы исполнителя и пользователя: общая раскладка — цветной фон, круглое фото,
 // имя, кнопки «i», «играть» и ещё одна, сетка «Топ-песни» и ряды плиток.
@@ -545,7 +546,7 @@ class TrackGrid extends StatelessWidget {
     final current = t.id == currentId;
     return SizedBox(
       height: _cell,
-      child: InkWell(
+      child: TrackMenuHighlight(key: ValueKey(t.id), builder: (context, menuOpen, changed) => InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () {
           if (current) {
@@ -554,9 +555,9 @@ class TrackGrid extends StatelessWidget {
             app.player.playTracks(shown, i);
           }
         },
-        onSecondaryTapUp: (d) => showTrackMenu(context, t, null, d.globalPosition),
+        onSecondaryTapUp: (d) => showTrackMenu(context, t, null, d.globalPosition, onMenuOpenChanged: changed),
         child: Container(
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: C.divider))),
+          decoration: BoxDecoration(color: menuOpen ? C.hoverOverlay : null, border: const Border(bottom: BorderSide(color: C.divider))),
           padding: const EdgeInsets.only(left: 4),
           child: Row(children: [
             CoverImage(track: t, size: 46, radius: 4),
@@ -578,10 +579,10 @@ class TrackGrid extends StatelessWidget {
                 ),
               ]),
             ),
-            TrackMenu(track: t),
+            TrackMenu(track: t, onMenuOpenChanged: changed),
           ]),
         ),
-      ),
+      )),
     );
   }
 }
@@ -599,7 +600,9 @@ class TileRow extends StatefulWidget {
 
   /// Идёт обновление: плитки слегка затемнены (но нажимаются), рядом с заголовком значок «обновление»
   final bool updating;
-  const TileRow({super.key, required this.title, required this.tiles, this.tileWidth = 220, this.height = 270, this.onMore, this.updating = false});
+  /// Stable, independent PageStorage identity for shelves nested in a vertical list.
+  final String? storageId;
+  const TileRow({super.key, required this.title, required this.tiles, this.tileWidth = 220, this.height = 270, this.onMore, this.updating = false, this.storageId});
 
   @override
   State<TileRow> createState() => _TileRowState();
@@ -610,6 +613,9 @@ class _TileRowState extends State<TileRow> {
 
   @override
   void dispose() {
+    for (final position in _ctl.positions.toList()) {
+      SmoothScroll.stopFor(position);
+    }
     _ctl.dispose();
     super.dispose();
   }
@@ -643,7 +649,9 @@ class _TileRowState extends State<TileRow> {
           child: ScrollConfiguration(
             behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse}),
             child: ListView.separated(
+              key: widget.storageId == null ? null : PageStorageKey('tile-row:${widget.storageId}'),
               controller: _ctl,
+              primary: false,
               scrollDirection: Axis.horizontal,
               itemCount: widget.tiles.length,
               separatorBuilder: (_, __) => const SizedBox(width: 20),

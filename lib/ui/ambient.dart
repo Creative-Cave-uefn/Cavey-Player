@@ -328,6 +328,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
 
   MeshColors _auraNow() => MeshColors.lerp(_auraFrom, _auraTo, Curves.easeInOut.transform(_auraMix.value));
 
+  // Select the dominant hue once per cover, not once per intermediate mesh.
+  // Choosing it in paint() can jump between hues halfway through a crossfade.
+  PrismPalette _prismFrom = PrismPalette.fromMesh(MeshColors.fallback);
+  PrismPalette _prismTo = PrismPalette.fromMesh(MeshColors.fallback);
+  PrismPalette _prismNow() => PrismPalette.lerp(
+      _prismFrom, _prismTo, Curves.easeInOut.transform(_auraMix.value));
+
   /// Анализ обложек для «Живого света»: считается один раз на картинку, по исходнику до размытия
   final Map<String, ArtworkInfo> _artCache = {};
   ArtworkInfo? _currentArt;
@@ -356,6 +363,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   Future<void> _retint() async {
     if (_isFields) { _feedFields(); return; } // No parallel mesh crossfade while rendering Living Fields.
     final seq = ++_auraSeq;
+    final sourceSeq = _seq;
     final img = _image;
     final color = _color;
     MeshColors target;
@@ -367,9 +375,15 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     } else {
       target = MeshColors.fallback;
     }
-    if (!mounted || _windowHidden || _isFields || seq != _auraSeq || target.same(_auraTo)) return;
+    if (!mounted || _windowHidden || _isFields || seq != _auraSeq || sourceSeq != _seq) return;
+    if (target.same(_auraTo)) {
+      if (_auraMix.value < 1 && !_auraMix.isAnimating) _auraMix.forward();
+      return;
+    }
     _auraFrom = _auraNow();
+    _prismFrom = _prismNow();
     _auraTo = target;
+    _prismTo = PrismPalette.fromMesh(target);
     _auraMix.forward(from: 0);
   }
 
@@ -957,7 +971,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
                     builder: (context, id, _) => CustomPaint(
                       painter: PrismPainter(
                         clock: _clock,
-                        palette: () => PrismPalette.fixed(id) ?? PrismPalette.fromMesh(_auraNow()),
+                        palette: () => PrismPalette.fixed(id) ?? _prismNow(),
                         glow: look.$1,
                         dpr: MediaQuery.devicePixelRatioOf(context),
                         repaint: Listenable.merge([_clock, _auraMix]),
