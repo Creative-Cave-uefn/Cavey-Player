@@ -734,10 +734,11 @@ Future<void> pickLibraryTracks(BuildContext context,{String? release,Playlist? p
   final existing=(playlist?.items??lib.album(release!)?.tracks.map((t)=>t.id)??const <String>[]).toSet();
   final chosen=<String>{};
   var q='';
+  var searchId=0;
   final ok=await showGlassDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(_,update){
     final tracks=lib.allTracks.where((t)=>q.isEmpty||'${t.title} ${t.artist} ${t.displayAlbum}'.toLowerCase().contains(q)).toList();
     return AlertDialog(title:const Text('Добавить новые треки'),content:SizedBox(width:520,height:460,child:Column(children:[
-      SearchBar(hintText:'Название, исполнитель или альбом',onChanged:(v)=>update(()=>q=v.trim().toLowerCase())),
+      SearchBar(key:ValueKey(searchId),hintText:'Название, исполнитель или альбом',trailing:[if(q.isNotEmpty)IconButton(icon:const Icon(Icons.close_rounded),onPressed:(){update((){searchId++;q='';});})],onChanged:(v)=>update(()=>q=v.trim().toLowerCase())),
       Expanded(child:ListView.builder(key:ValueKey(q),itemCount:tracks.length,itemBuilder:(_,i){
         final t=tracks[i]; final added=existing.contains(t.id);
         final seconds=(t.durationMs??0)~/1000;
@@ -747,9 +748,10 @@ Future<void> pickLibraryTracks(BuildContext context,{String? release,Playlist? p
             SizedBox(width:32,child:added||chosen.contains(t.id)?Icon(Icons.check_rounded,color:added?C.muted:C.accent):null)]),
           onTap:()=>update((){if(!chosen.add(t.id))chosen.remove(t.id);}));
       }))
-    ])),actions:[Text('Добавлено: ${chosen.length}'),TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
+    ])),actions:[Text('Добавлено: ${chosen.length} ${chosen.length%100>=11&&chosen.length%100<=14?"треков":chosen.length%10==1?"трек":chosen.length%10>=2&&chosen.length%10<=4?"трека":"треков"}'),TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
       FilledButton(onPressed:chosen.isEmpty?null:()=>Navigator.pop(ctx,true),child:const Text('Готово'))]);
   }));
+  
   if(ok!=true)return;
   if(playlist!=null){lib.addToPlaylist(playlist.id,chosen.toList());}else{lib.assignRelease(release!,chosen);}
 }

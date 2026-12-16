@@ -167,6 +167,7 @@ class AlbumPage extends StatelessWidget {
         final album = app.lib.album(albumKey);
         if (album == null) {
           return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            CoverImage(track:app.lib.releaseArtwork(albumKey),fileId:app.lib.albumCover(albumKey),label:app.lib.releaseName(albumKey),size:150,radius:12),
             Text(app.lib.releaseName(albumKey),style:display(22)),Text(app.lib.releaseArtist(albumKey)),
             const Text('Альбом пуст'),const SizedBox(height:14),
             FilledButton(onPressed:()=>pickLibraryTracks(context,release:albumKey),child:const Text('Добавить новые треки')),

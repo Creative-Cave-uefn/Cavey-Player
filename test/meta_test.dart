@@ -10,6 +10,19 @@ LibraryData withTrack() => LibraryData()
   });
 
 void main() {
+  test('explicit release survives renaming, reloading and rescanning',(){
+    final library=withTrack();
+    final original=library.tracks['t1']!.toJson();
+    library.apply({'op':'setMeta','meta':{'t1':{'release':'chosen','al':'Новое название','aa':'Сборник'}}});
+    final restored=LibraryData.fromJson(library.toJson());
+    expect(restored.tracks['t1']!.albumKey,'chosen');
+    restored.apply({'op':'upsertTracks','tracks':{'t1':original}});
+    expect(restored.tracks['t1']!.albumKey,'chosen');
+    expect(restored.tracks['t1']!.artist,'Исполнитель');
+    expect(restored.tracks['t1']!.album,'Новое название');
+    restored.apply({'op':'setMeta','meta':{'t1':{'release':''}}});
+    expect(restored.tracks['t1']!.albumKey,isNot('chosen'));
+  });
   playlistDateTests();
   test('playlist description survives round trip and can be cleared', () {
     final d = LibraryData();

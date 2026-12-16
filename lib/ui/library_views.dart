@@ -1025,6 +1025,20 @@ Future<bool> editTracksDialog(BuildContext context, List<Track> tracks) async {
   perTrack.removeWhere((_, fields) => fields.isEmpty);
   final coverChanged = choice.changed && context.mounted;
   if (perTrack.isEmpty && !coverChanged) return false;
+  if(albumDirty){
+    final moved=tracks.map((t)=>t.id).toSet();
+    final sources=tracks.map(lib.albumOf).whereType<Album>().toSet();
+    for(final a in sources){
+      if(a.key==pickedAlbum?.key)continue;
+      perTrack['release:${a.key}']={'title':a.title,'artist':a.artist,'artTrack':a.coverTrack.id};
+      for(final t in a.tracks.where((t)=>!moved.contains(t.id))){
+        perTrack.putIfAbsent(t.id,()=>{})['release']=a.key;
+      }
+    }
+    for(final t in pickedAlbum?.tracks??const <Track>[]){
+      perTrack.putIfAbsent(t.id,()=>{})['release']=pickedAlbum!.key;
+    }
+  }
   if (perTrack.isNotEmpty) lib.setMeta(perTrack, label: 'Метаданные: ${countTracks(tracks.length)}');
   if (coverChanged) {
     // Общая обложка видна сразу, на Диск грузится в фоне

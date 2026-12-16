@@ -304,6 +304,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     return false;
   }
 
+  LiveLyricsOptions? _preview;
   Future<void> _configure() async {
     final app = Services.of(context);
     var draft = LiveLyricsOptions.read(app.settings.view);
@@ -315,6 +316,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
           change(() => draft = LiveLyricsOptions(enabled ?? draft.enabled, preset ?? draft.preset,
               intensity ?? draft.intensity, selected ?? draft.selected, tuning: tuning ?? draft.tuning, waveAmplitude: waveAmplitude ?? draft.waveAmplitude,
               waveSmoothing: waveSmoothing ?? draft.waveSmoothing));
+          if(mounted)setState(()=>_preview=draft);
         }
         return AlertDialog(
           backgroundColor:const Color(0xfa202029),title: const Text('Cavey Live Lyrics'),
@@ -374,7 +376,9 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
         );
       }),
     );
-    if (!mounted || value == null) return;
+    if(!mounted)return;
+    setState(()=>_preview=null);
+    if(value==null)return;
     value.write(app.settings.view);
     if(value.preset!='custom')app.settings.view['lyrics.effects']=custom.join(',');
     app.lib.viewChanged();
@@ -412,7 +416,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
   Widget build(BuildContext context) {
     final app = Services.of(context);
     final lyrics = app.lyrics;
-    _options = LiveLyricsOptions.read(app.settings.view, reducedMotion: MediaQuery.of(context).disableAnimations);
+    _options = MediaQuery.of(context).disableAnimations ? LiveLyricsOptions.read(app.settings.view,reducedMotion:true) : (_preview??LiveLyricsOptions.read(app.settings.view));
     final t = widget.track;
     if (!lyrics.known(t)) {
       _synced = null;

@@ -1983,6 +1983,7 @@ class LibraryController extends ChangeNotifier {
     }
   }
   String releaseName(String k)=>album(k)?.title??_metaValue('release:$k','title')??'';
+  Track? releaseArtwork(String k)=>data.tracks[_metaValue('release:$k','artTrack')];
   String releaseArtist(String k)=>album(k)?.artist??_metaValue('release:$k','artist')??'';
 
   void assignRelease(String key,Iterable<String> ids,{bool merge=false,Map<String,String> extra=const {}}){
@@ -2000,7 +2001,7 @@ class LibraryController extends ChangeNotifier {
       changes[id]={...extra,'release':key,'al':title,'aa':artist};
     }
     for(final a in sources){
-      changes['release:${a.key}']={'title':merge?'':a.title,'artist':a.artist};
+      changes['release:${a.key}']={'title':merge?'':a.title,'artist':a.artist,'artTrack':a.coverTrack.id};
       for(final t in a.tracks.where((t)=>!selected.contains(t.id))){
         changes[t.id]={'release':a.key};
       }
@@ -2812,6 +2813,7 @@ List<List<String>> mergeAlbumGroups(Map<String, List<Track>> groups) {
       continue;
     }
     final parent = {for (final k in keys) k: k};
+    final pinned={for(final k in keys)if(groups[k]!.any((t)=>t.assignedAlbum!=null))k};
     String find(String k) {
       while (parent[k] != k) {
         k = parent[k] = parent[parent[k]!]!;
@@ -2824,9 +2826,12 @@ List<List<String>> mergeAlbumGroups(Map<String, List<Track>> groups) {
     for (var i = 0; i < keys.length; i++) {
       for (var j = i + 1; j < keys.length; j++) {
         final a = keys[i], b = keys[j];
-        if(groups[a]!.any((t)=>t.assignedAlbum!=null)&&groups[b]!.any((t)=>t.assignedAlbum!=null))continue;
-        if (folders[a]!.any(folders[b]!.contains) || names[a]!.any(names[b]!.contains)) {
-          parent[find(a)] = find(b);
+        final left=find(a),right=find(b);
+        if(left==right||pinned.contains(left)&&pinned.contains(right))continue;
+        final sharedArt=groups[a]!.any((ta)=>ta.cover!=null&&ta.cover!.isNotEmpty&&groups[b]!.any((tb)=>tb.cover==ta.cover&&ta.year.isNotEmpty&&ta.year==tb.year));
+        if (sharedArt||folders[a]!.any(folders[b]!.contains) || names[a]!.any(names[b]!.contains)) {
+          parent[left]=right;
+          if(pinned.contains(left))pinned.add(right);
         }
       }
     }
@@ -2841,7 +2846,12 @@ List<List<String>> mergeAlbumGroups(Map<String, List<Track>> groups) {
 
 /// Собирает альбом из склеенных групп: ключ — у самой большой части, исполнитель — самый частый
 Album buildAlbum(List<String> keys, Map<String, List<Track>> groups) {
-  final sorted = List.of(keys)..sort((a, b) => groups[b]!.length.compareTo(groups[a]!.length));
+  final sorted = List.of(keys)..sort((a,b){
+    final pa=groups[a]!.any((t)=>t.assignedAlbum!=null);
+    final pb=groups[b]!.any((t)=>t.assignedAlbum!=null);
+    if(pa!=pb)return pa?-1:1;
+    return groups[b]!.length.compareTo(groups[a]!.length);
+  });
   final tracks = [for (final k in sorted) ...groups[k]!];
   if (sorted.length > 1) {
     // Склеенные части снова по порядку альбома: диск, номер, название
