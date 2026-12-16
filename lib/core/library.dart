@@ -1975,6 +1975,42 @@ class LibraryController extends ChangeNotifier {
   // ---------- правка, скрытие, удаление ----------
 
   /// [cover]: id картинки в папке covers, пустая строка — убрать свою обложку, null — не трогать
+  Iterable<String> get emptyReleases sync* {
+    _rebuild();
+    for(final id in data.edits.keys.where((id)=>id.startsWith('release:'))){
+      final k=id.substring(8);
+      if(!_albumByKey.containsKey(k)&&_metaValue(id,'title')!=null) yield k;
+    }
+  }
+  String releaseName(String k)=>album(k)?.title??_metaValue('release:$k','title')??'';
+  String releaseArtist(String k)=>album(k)?.artist??_metaValue('release:$k','artist')??'';
+
+  void assignRelease(String key,Iterable<String> ids,{bool merge=false,Map<String,String> extra=const {}}){
+    final title=releaseName(key);
+    if(title.isEmpty)return;
+    final artist=releaseArtist(key);
+    final selected=ids.toSet();
+    final changes=<String,Map<String,String>>{};
+    final sources=<Album>{};
+    for(final id in selected){
+      final t=data.tracks[id];
+      if(t==null) continue;
+      final source=albumOf(t);
+      if(source!=null && source.key!=key)sources.add(source);
+      changes[id]={...extra,'release':key,'al':title,'aa':artist};
+    }
+    for(final a in sources){
+      changes['release:${a.key}']={'title':merge?'':a.title,'artist':a.artist};
+      for(final t in a.tracks.where((t)=>!selected.contains(t.id))){
+        changes[t.id]={'release':a.key};
+      }
+    }
+    for(final t in album(key)?.tracks??const <Track>[]){
+      changes.putIfAbsent(t.id,()=>{'release':key});
+    }
+    setMeta(changes,label:'Альбом «$title»');
+  }
+
   void editTrack(String id, {required String title, required String artist, required String album, String? cover}) {
     final t = data.tracks[id];
     final changed = t == null || t.title != title || t.artist != artist || t.album != album;
@@ -1989,6 +2025,15 @@ class LibraryController extends ChangeNotifier {
     final list = ids.toList();
     final meta = <String, Map<String, String>>{for (final id in list) id: fields};
     if (fields.containsKey('a') || fields.containsKey('al') || fields.containsKey('aa')) {
+      if(fields.containsKey('al')&&!fields.containsKey('release')){
+        for(final id in list){
+          final t=data.tracks[id];
+          if(t==null||t.album==fields['al'])continue;
+          final a=albumOf(t);
+          if(a!=null)meta['release:${a.key}']={'title':a.title,'artist':a.artist};
+          meta[id]={...fields,'release':'','aa':fields['aa']??''};
+        }
+      }
       final picked = list.toSet();
       final byAlbum = <String, List<Track>>{};
       for (final id in list) {
@@ -2022,6 +2067,7 @@ class LibraryController extends ChangeNotifier {
       if (albumArtist != null) 'aa': albumArtist,
     };
     if (fields.isNotEmpty) {
+      fields['release']=a.key;
       editTracks(ids, fields, label: 'Метаданные альбома «${title ?? a.title}»');
     }
     final now = data.tracks[ids.first];
@@ -2778,6 +2824,7 @@ List<List<String>> mergeAlbumGroups(Map<String, List<Track>> groups) {
     for (var i = 0; i < keys.length; i++) {
       for (var j = i + 1; j < keys.length; j++) {
         final a = keys[i], b = keys[j];
+        if(groups[a]!.any((t)=>t.assignedAlbum!=null)&&groups[b]!.any((t)=>t.assignedAlbum!=null))continue;
         if (folders[a]!.any(folders[b]!.contains) || names[a]!.any(names[b]!.contains)) {
           parent[find(a)] = find(b);
         }

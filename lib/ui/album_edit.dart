@@ -634,6 +634,7 @@ Future<void> editAlbumDialog(BuildContext context, Album a) async {
         ),
       ),
       actions: [
+        TextButton(onPressed:()=>pickLibraryTracks(context,release:a.key),child:const Text('Добавить новые треки')),
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена', style: TextStyle(color: C.muted))),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
       ],
@@ -708,6 +709,7 @@ Future<void> editPlaylistDialog(BuildContext context, Playlist p, {Track? coverT
         ),
       ),
       actions: [
+        TextButton(onPressed:()=>pickLibraryTracks(context,playlist:p),child:const Text('Добавить новые треки')),
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена', style: TextStyle(color: C.muted))),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
       ],
@@ -725,4 +727,29 @@ Future<void> editPlaylistDialog(BuildContext context, Playlist p, {Track? coverT
     shown: [('pl:${p.id}', 'cv')],
     apply: (id, token) => lib.setPlaylistCover(p.id, id, token: token),
   );
+}
+
+Future<void> pickLibraryTracks(BuildContext context,{String? release,Playlist? playlist})async{
+  final lib=Services.of(context).lib;
+  final existing=(playlist?.items??lib.album(release!)?.tracks.map((t)=>t.id)??const <String>[]).toSet();
+  final chosen=<String>{};
+  var q='';
+  final ok=await showGlassDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(_,update){
+    final tracks=lib.allTracks.where((t)=>q.isEmpty||'${t.title} ${t.artist} ${t.displayAlbum}'.toLowerCase().contains(q)).toList();
+    return AlertDialog(title:const Text('Добавить новые треки'),content:SizedBox(width:520,height:460,child:Column(children:[
+      SearchBar(hintText:'Название, исполнитель или альбом',onChanged:(v)=>update(()=>q=v.trim().toLowerCase())),
+      Expanded(child:ListView.builder(key:ValueKey(q),itemCount:tracks.length,itemBuilder:(_,i){
+        final t=tracks[i]; final added=existing.contains(t.id);
+        final seconds=(t.durationMs??0)~/1000;
+        return ListTile(enabled:!added,leading:CoverImage(track:t,size:38,radius:5),
+          title:Text(t.title,maxLines:1,overflow:TextOverflow.ellipsis),subtitle:Text(t.artist,maxLines:1,overflow:TextOverflow.ellipsis),
+          trailing:Row(mainAxisSize:MainAxisSize.min,children:[if(seconds>0)Text('${seconds~/60}:${(seconds%60).toString().padLeft(2,'0')}'),
+            SizedBox(width:32,child:added||chosen.contains(t.id)?Icon(Icons.check_rounded,color:added?C.muted:C.accent):null)]),
+          onTap:()=>update((){if(!chosen.add(t.id))chosen.remove(t.id);}));
+      }))
+    ])),actions:[Text('Добавлено: ${chosen.length}'),TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Отмена')),
+      FilledButton(onPressed:chosen.isEmpty?null:()=>Navigator.pop(ctx,true),child:const Text('Готово'))]);
+  }));
+  if(ok!=true)return;
+  if(playlist!=null){lib.addToPlaylist(playlist.id,chosen.toList());}else{lib.assignRelease(release!,chosen);}
 }

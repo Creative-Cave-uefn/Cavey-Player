@@ -836,6 +836,7 @@ Future<void> editTrackDialog(BuildContext context, Track t) async {
   final lib = Services.of(context).lib;
   final title = TextEditingController(text: t.title);
   final artist = TextEditingController(text: t.artist);
+  Album? pickedAlbum;
   final album = TextEditingController(text: t.album);
   final choice = CoverChoice();
   final hook = DeezerCoverHook();
@@ -866,7 +867,7 @@ Future<void> editTrackDialog(BuildContext context, Track t) async {
             const SizedBox(height: 14),
             const Text('Альбом', style: TextStyle(color: C.muted, fontSize: 13)),
             const SizedBox(height: 6),
-            SuggestField(controller: album, source: () => libraryAlbumSuggestions(lib)),
+            SuggestField(controller: album,onChanged:(_)=>pickedAlbum=null,onPick:(ref){if(ref is Track)pickedAlbum=lib.albumOf(ref);}, source: () => libraryAlbumSuggestions(lib)),
             _DeezerCoverLookup(track: t, title: title, artist: artist, album: album, choice: choice, hook: hook),
           ]),
         ),
@@ -882,7 +883,9 @@ Future<void> editTrackDialog(BuildContext context, Track t) async {
     lib.messages.add('Название не может быть пустым');
     return;
   }
-  lib.editTrack(t.id, title: title.text.trim(), artist: artist.text.trim(), album: album.text.trim());
+  if(pickedAlbum!=null && pickedAlbum!.title==album.text.trim()){
+    lib.assignRelease(pickedAlbum!.key,[t.id],extra:{'t':title.text.trim(),'a':artist.text.trim()});
+  }else lib.editTrack(t.id, title: title.text.trim(), artist: artist.text.trim(), album: album.text.trim());
   if (!context.mounted || !choice.changed) return;
   final name = title.text.trim();
   choice.save(
@@ -905,6 +908,7 @@ Future<bool> editTracksDialog(BuildContext context, List<Track> tracks) async {
   }
 
   final artist = TextEditingController(text: common((t) => t.artist));
+  Album? pickedAlbum;
   final album = TextEditingController(text: common((t) => t.album));
   final artistMixed = artist.text.isEmpty && tracks.any((t) => t.artist.isNotEmpty);
   final albumMixed = album.text.isEmpty && tracks.any((t) => t.album.isNotEmpty);
@@ -953,7 +957,8 @@ Future<bool> editTracksDialog(BuildContext context, List<Track> tracks) async {
             SuggestField(
               controller: album,
               source: () => libraryAlbumSuggestions(lib),
-              onChanged: (_) => albumDirty = true,
+              onChanged: (_) {albumDirty=true;pickedAlbum=null;},
+              onPick:(ref){if(ref is Track)pickedAlbum=lib.albumOf(ref);},
               decoration: InputDecoration(hintText: albumMixed ? 'Разные: оставить как есть' : null),
             ),
             const SizedBox(height: 14),
@@ -978,6 +983,8 @@ Future<bool> editTracksDialog(BuildContext context, List<Track> tracks) async {
   final commonFields = <String, String>{
     if (artistDirty) 'a': artist.text.trim(),
     if (albumDirty) 'al': album.text.trim(),
+    if(albumDirty) 'release':pickedAlbum?.key??'',
+    if(albumDirty) 'aa':pickedAlbum?.artist??'',
   };
   // Each found result belongs to its own track, not to all selected tracks.
   final perTrack = <String, Map<String, String>>{

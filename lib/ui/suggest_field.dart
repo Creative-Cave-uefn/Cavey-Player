@@ -15,6 +15,7 @@ class SuggestField extends StatefulWidget {
   final List<Suggestion> Function() source;
 
   /// Через запятую можно перечислить нескольких исполнителей: подсказки для последнего
+  final ValueChanged<Object?>? onPick;
   final bool multi;
   final ValueChanged<String>? onChanged;
   final InputDecoration? decoration;
@@ -23,7 +24,7 @@ class SuggestField extends StatefulWidget {
     super.key,
     required this.controller,
     required this.source,
-    this.multi = false,
+    this.multi = false, this.onPick,
     this.onChanged,
     this.decoration,
     this.autofocus = false,
@@ -92,7 +93,7 @@ class _SuggestFieldState extends State<SuggestField> {
     final head = widget.multi ? splitLastArtist(widget.controller.text).head : '';
     final text = head.isEmpty ? value : '$head $value';
     widget.controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
-    widget.onChanged?.call(text);
+    widget.onChanged?.call(text); widget.onPick?.call(r.s?.ref);
     setState(() {
       _open = false;
       _hot = -1;

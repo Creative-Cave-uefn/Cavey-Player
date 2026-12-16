@@ -125,7 +125,8 @@ class Track {
   /// Каждый исполнитель отдельно (для страниц исполнителей и ссылок)
   late final List<String> artists = artist.isEmpty ? const ['Неизвестный исполнитель'] : splitArtists(artist, title);
   String get displayAlbum => album.isNotEmpty ? album : (path.isNotEmpty ? path.split('/').last : 'Без альбома');
-  String get albumKey =>
+  String? assignedAlbum;
+  String get albumKey => assignedAlbum ??
       '${canonicalArtistName(albumArtist.isNotEmpty ? albumArtist : artist).toLowerCase()}\u0001${displayAlbum.toLowerCase()}';
 
   /// Ключ альбома, в который трек попадёт после правки исполнителя или альбома
@@ -563,6 +564,7 @@ class LibraryData {
       }
     }
     final n = Track.fromJson(id, j);
+    if ((e['release'] ?? '').isNotEmpty) n.assignedAlbum=e['release'];
     final d = int.tryParse(e['d'] ?? '');
     n.durationMs = (d != null && d > 0) ? d : null;
     final cv = e['cv'];

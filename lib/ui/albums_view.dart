@@ -148,7 +148,8 @@ class _AlbumsPageState extends State<AlbumsPage> {
             ],
           ]),
         );
-        if (every.isEmpty) {
+        final emptyKeys=ep?<String>[]:app.lib.emptyReleases.where((k)=>app.lib.releaseName(k).toLowerCase().contains(q.toLowerCase())).toList();
+        if (every.isEmpty && emptyKeys.isEmpty) {
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             header,
             const Expanded(
@@ -162,7 +163,8 @@ class _AlbumsPageState extends State<AlbumsPage> {
         }
         return CustomScrollView(key: PageStorageKey('library:albums:${widget.kind ?? ''}'), slivers: [
           SliverToBoxAdapter(child: header),
-          if (albums.isEmpty)
+          for(final k in emptyKeys)SliverToBoxAdapter(child:ListTile(leading:const Icon(Icons.album_outlined),title:Text(app.lib.releaseName(k)),subtitle:const Text('Альбом пуст'),onTap:()=>NavScope.of(context).go(Nav('album',k)))),
+          if (albums.isEmpty&&emptyKeys.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: pad, vertical: 12),

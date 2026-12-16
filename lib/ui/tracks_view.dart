@@ -7,7 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
-import '../core/library.dart' show LibraryController;
+import '../core/library.dart' show LibraryController, Album;
 import '../core/album_order.dart';
 import '../core/models.dart';
 import '../core/pin_order.dart';
@@ -165,7 +165,18 @@ class AlbumPage extends StatelessWidget {
       builder: (context, _) {
         final album = app.lib.album(albumKey);
         if (album == null) {
-          return const EmptyState(icon: Icons.album_outlined, title: 'Альбом пропал', text: 'Его треки удалили с Диска.');
+          return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text(app.lib.releaseName(albumKey),style:display(22)),Text(app.lib.releaseArtist(albumKey)),
+            const Text('Альбом пуст'),const SizedBox(height:14),
+            FilledButton(onPressed:()=>pickLibraryTracks(context,release:albumKey),child:const Text('Добавить новые треки')),
+            if(app.lib.releaseName(albumKey).isNotEmpty)TextButton(onPressed:()async{
+              final nav=NavScope.of(context);
+              if(await confirm(context,title:'Удалить пустой альбом?',text:app.lib.releaseName(albumKey),action:'Удалить')){
+                if(app.lib.album(albumKey)==null)app.lib.setMeta({'release:$albumKey':{'title':''}});
+                nav.go(const Nav('all'));
+              }
+            },child:const Text('Удалить пустой альбом'))
+          ]));
         }
         final tail = [if (album.year.isNotEmpty) album.year, countTracks(album.tracks.length)];
         final nav = NavScope.of(context);
@@ -210,6 +221,7 @@ class AlbumPage extends StatelessWidget {
               tooltip: 'Ещё',
               icon: const Icon(Icons.more_horiz_rounded),
               onSelected: (v) {
+                if(v=='merge')mergeRelease(context,album);
                 if (v == 'edit') editAlbumDialog(context, album);
                 if (v == 'share') showShareSubjectDialog(context, collectionShareSubject(album: album));
                 if (v == 'order') app.lib.resetAlbumOrder(albumKey);
@@ -228,6 +240,7 @@ class AlbumPage extends StatelessWidget {
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'edit', child: Text('Редактировать…')),
+                const PopupMenuItem(value:'merge',child:Text('Объединить с другим альбомом…')),
                 const PopupMenuItem(value: 'share', child: Text('Поделиться…')),
                 const PopupMenuItem(value: 'export', child: Text('Скачать альбом на устройство')),
                 const PopupMenuItem(value: 'deezerSort', child: Text('Рассортировать треки по Deezer')),
@@ -338,11 +351,7 @@ class PlaylistPage extends StatelessWidget {
               ],
             ),
           ],
-          empty: const EmptyState(
-            icon: Icons.playlist_add_rounded,
-            title: 'Добавьте первые треки',
-            text: 'В списке треков откройте меню «…» у песни и выберите «Добавить в плейлист».',
-          ),
+          empty: Center(child:FilledButton(onPressed:()=>pickLibraryTracks(context,playlist:p),child:const Text('Добавить новые треки'))),
         );
       },
     );
@@ -2268,4 +2277,24 @@ Future<void> redownloadTrack(BuildContext context, Track track) async {
   if (f == null) return;
   // Замена идёт в фоне: загрузка файла на Диск может занять время, интерфейс при этом не блокируется
   unawaited(app.downloads.replaceFromFile(track, File(f.path)));
+}
+
+Future<void> mergeRelease(BuildContext context,Album from)async{
+  final lib=Services.of(context).lib;
+  var q='';
+  final target=await showDialog<Album>(context:context,builder:(ctx)=>StatefulBuilder(builder:(_,update){
+    final rows=lib.albums.where((a)=>a.key!=from.key&&'${a.title} ${a.artist}'.toLowerCase().contains(q)).toList();
+    return AlertDialog(title:const Text('Выберите основной альбом'),content:SizedBox(width:480,height:410,child:Column(children:[
+      TextField(onChanged:(v)=>update(()=>q=v.trim().toLowerCase()),decoration:const InputDecoration(hintText:'Название или исполнитель')),
+      Expanded(child:ListView.builder(itemCount:rows.length,itemBuilder:(_,i){
+        final a=rows[i];return ListTile(title:Text(a.title),subtitle:Text('${a.artist} · ${countTracks(a.tracks.length)}'),onTap:()=>Navigator.pop(ctx,a));
+      }))
+    ])));
+  }));
+  if(target==null||!context.mounted)return;
+  final nav=NavScope.of(context);
+  if(await confirm(context,title:'Объединить альбомы?',text:'Перенести ${countTracks(from.tracks.length)} в «${target.title}» (${target.artist})?',action:'Объединить')){
+    lib.assignRelease(target.key,from.tracks.map((t)=>t.id),merge:true);
+    nav.go(Nav('album',target.key));
+  }
 }
