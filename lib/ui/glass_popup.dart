@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'fields/glass.dart';
 import 'theme.dart';
+import '../app.dart' show Services;
 
 /// Матовое стекло для всего, что всплывает поверх страниц: окна, меню, уведомления.
 /// Под панелью всё размывается, сама панель полупрозрачная — сквозь неё видны цвета фона,
@@ -65,15 +66,17 @@ Future<T?> showGlassMenu<T>({
   required BuildContext context,
   required RelativeRect position,
   required List<PopupMenuEntry<T>> items,
+  bool side=false,
 }) {
   if (items.isEmpty) return Future.value(null);
-  return Navigator.of(context).push(_GlassMenuRoute<T>(position: position, items: items));
+  return Navigator.of(context).push(_GlassMenuRoute<T>(position: position, items: items,side:side,win:context.getInheritedWidgetOfExactType<Services>()?.app.settings.view['ctx.win']=='1'));
 }
 
 class _GlassMenuRoute<T> extends PopupRoute<T> {
   final RelativeRect position;
   final List<PopupMenuEntry<T>> items;
-  _GlassMenuRoute({required this.position, required this.items});
+  final bool win,side;
+  _GlassMenuRoute({required this.position, required this.items,required this.win,required this.side});
 
   @override
   Color? get barrierColor => null;
@@ -88,7 +91,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
     final size = MediaQuery.sizeOf(context);
     return CustomSingleChildLayout(
-      delegate: _MenuLayout(position, size),
+      delegate: _MenuLayout(position, size,side),
       child: FadeTransition(
         opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
         child: ScaleTransition(
@@ -98,8 +101,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
             constraints: BoxConstraints(minWidth: 200, maxWidth: 340, maxHeight: size.height - 24),
             child: IntrinsicWidth(
               child: GlassPanel(
-                radius: 16,
-                tint: C.glassLight,
+                radius: win?9:16,
+                tint: win?const Color(0xed262629):C.glassLight,
                 blur: 32,
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: SingleChildScrollView(
@@ -130,7 +133,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
           hoverColor: C.hoverOverlay,
           onTap: e.enabled ? () => Navigator.of(context).pop(e.value) : null,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 38),
+            constraints: BoxConstraints(minHeight: win?31:34),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             alignment: Alignment.centerLeft,
             child: DefaultTextStyle.merge(
@@ -160,7 +163,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
 class _MenuLayout extends SingleChildLayoutDelegate {
   final RelativeRect position;
   final Size screen;
-  _MenuLayout(this.position, this.screen);
+  final bool side;
+  _MenuLayout(this.position, this.screen,[this.side=false]);
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints.loose(constraints.biggest);
@@ -168,11 +172,12 @@ class _MenuLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size child) {
     const m = 8.0;
-    var x = position.left;
-    var y = position.top;
-    if (x + child.width > size.width - m) x = size.width - position.right - child.width; // справа места нет — к правому краю якоря
-    if (y + child.height > size.height - m) y = size.height - position.bottom - child.height; // снизу места нет — вверх
-    return Offset(x.clamp(m, size.width - child.width - m).toDouble(), y.clamp(m, size.height - child.height - m).toDouble());
+    final right=size.width-position.right;
+    var x=side?right:position.left;
+    if(x+child.width>size.width-m)x=(side?position.left:right)-child.width;
+    final y=position.top;
+    return Offset(x.clamp(m,(size.width-child.width-m).clamp(m,double.infinity)).toDouble(),
+      y.clamp(m,(size.height-child.height-m).clamp(m,double.infinity)).toDouble());
   }
 
   @override

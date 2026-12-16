@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'menu_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -914,15 +915,8 @@ class _CacheSection extends StatelessWidget {
           Row(mainAxisSize: MainAxisSize.min, children: [
             const Text('Предел:', style: TextStyle(color: C.muted)),
             const SizedBox(width: 10),
-            DropdownButton<int>(
-              value: limits.contains(cache.settings.cacheLimitMb) ? cache.settings.cacheLimitMb : 2048,
-              dropdownColor: C.raised,
-              underline: const SizedBox.shrink(),
-              items: [for (final l in limits) DropdownMenuItem(value: l, child: Text(_size(l * 1024 * 1024)))],
-              onChanged: (v) {
-                if (v != null) cache.setLimit(v);
-              },
-            ),
+            GlassSelect<int>(width:125,value:limits.contains(cache.settings.cacheLimitMb)?cache.settings.cacheLimitMb:2048,
+              options:[for(final l in limits)(l,_size(l*1024*1024))],onChanged:(v)=>cache.setLimit(v)),
           ]),
           OutlinedButton(
             onPressed: () async {
@@ -1583,14 +1577,12 @@ class _LookSectionState extends State<_LookSection> {
     Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
       Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(color: C.muted)),
-        DropdownButton<String>(key: ValueKey('appearance-dropdown:$title'), isExpanded: true,
-          value: options.any((item) => item.$1 == current) ? current : (options.isEmpty ? null : options.first.$1),
-          items: [for (final (id, label) in options) DropdownMenuItem(value: id, child: Text(label, overflow: TextOverflow.ellipsis))],
-          onChanged: (v) { if (v != null) change(v); }),
+        if(options.isNotEmpty)GlassSelect<String>(key:ValueKey('appearance-dropdown:$title'),width:320,value:options.any((o)=>o.$1==current)?current:options.first.$1,options:options,onChanged:change),
       ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text('Оформление', style: display(24))),
+        TextButton.icon(onPressed:()=>editMenuLayout(context),icon:const Icon(Icons.tune_rounded,size:18),label:const Text('Контекстное меню')),
         TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast', 'fields.musicReaction']),
           icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Сбросить эффекты')),
       ]),

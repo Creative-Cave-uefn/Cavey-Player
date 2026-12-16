@@ -16,6 +16,14 @@ class TaskbarController {
   bool _lastHasTrack = false;
   bool _applying = false;
   bool _again = false;
+  bool _pendingCreation = false;
+  void _scheduleRetry(){
+    if(_disposed||(_retry?.isActive??false))return;
+    _retry=Timer.periodic(const Duration(milliseconds:500),(timer){
+      if(_disposed||_ok||timer.tick>12){timer.cancel();return;}
+      if(!_applying)unawaited(_apply(force:true));
+    });
+  }
   Timer? _retry;
 
   TaskbarController(this.player);
@@ -25,17 +33,14 @@ class TaskbarController {
     _started = true;
     // Windows сообщает, что кнопка окна на панели задач появилась (при запуске и после показа из трея),
     // и только после этого кнопки миниатюры можно ставить
-    WindowsTaskbar.onTaskbarButtonCreated = () => unawaited(_apply(force: true));
+    WindowsTaskbar.onTaskbarButtonCreated = (){
+      _ok=false;
+      unawaited(_apply(force:true));
+    };
     player.addListener(_onPlayer);
     unawaited(_apply(force: true));
     // Если окно ещё не было видно, сообщение могло прийти раньше нас: пробуем ещё несколько раз
-    _retry = Timer.periodic(const Duration(seconds: 3), (t) {
-      if (_disposed || t.tick > 10 || _ok) {
-        t.cancel();
-        return;
-      }
-      unawaited(_apply(force: true));
-    });
+    _scheduleRetry();
   }
 
   bool _ok = false;
@@ -51,13 +56,14 @@ class TaskbarController {
 
   void _onPlayer() {
     final has = player.current != null;
-    if (has == _lastHasTrack && player.playing == _lastPlaying) return;
+    if (_ok && has == _lastHasTrack && player.playing == _lastPlaying) return;
     unawaited(_apply());
   }
 
   Future<void> _apply({bool force = false}) async {
     if (_disposed) return;
     if (_applying) {
+      _pendingCreation = _pendingCreation || force;
       _again = true;
       return;
     }
@@ -65,6 +71,8 @@ class TaskbarController {
     try {
       do {
         _again = false;
+        force=force||_pendingCreation;
+        _pendingCreation=false;
         final has = player.current != null;
         final playing = player.playing;
         if (!force && has == _lastHasTrack && playing == _lastPlaying && _ok) break;
@@ -97,6 +105,7 @@ class TaskbarController {
           // Окно ещё не показано или спрятано в трей: кнопки поставятся, когда оно появится
           if (_ok) AppLog.warn('Кнопки в панели задач не обновились', e);
           _ok = false;
+          _scheduleRetry();
         }
       } while (_again && !_disposed);
     } finally {

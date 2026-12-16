@@ -21,6 +21,7 @@ import 'shell.dart';
 import 'share_dialog.dart';
 import 'collection_menu.dart' show collectionShareSubject;
 import 'album_edit.dart';
+import 'menu_layout.dart';
 import 'accounts_view.dart' show GlassSelect;
 import 'album_missing.dart';
 import 'playlists_view.dart' show PlaylistCover;
@@ -1680,7 +1681,7 @@ List<PopupMenuEntry<String>> trackMenuItems(BuildContext context, Track track, S
   final names = track.artists;
   final groupSize = group?.call().length ?? 1;
   final liked = Services.of(context).lib.isLiked(track.id);
-  return [
+  return arrangeMenu(context,[
     PopupMenuItem(value: 'like', child: Text(liked ? 'Убрать из любимого' : 'Добавить в любимое')),
     const PopupMenuItem(value: 'queue', child: Text('Добавить в очередь')),
     const PopupMenuItem(value: 'wave', child: Text('Моя волна по треку')),
@@ -1693,8 +1694,7 @@ List<PopupMenuEntry<String>> trackMenuItems(BuildContext context, Track track, S
     const PopupMenuItem(value: 'album', child: Text('К альбому')),
     if (names.length == 1)
       const PopupMenuItem(value: 'artist:0', child: Text('К исполнителю'))
-    else
-      ArtistsMenuEntry(names.take(12).toList()),
+
     const PopupMenuItem(value: 'copy', child: Text('Копировать название')),
     const PopupMenuItem(value: 'share', child: Text('Поделиться…')),
     const PopupMenuItem(value: 'plays', child: Text('Прослушивания…')),
@@ -1706,7 +1706,7 @@ List<PopupMenuEntry<String>> trackMenuItems(BuildContext context, Track track, S
     const PopupMenuItem(value: 'edit', child: Text('Изменить метаданные…')),
     const PopupMenuItem(value: 'hide', child: Text('Скрыть из библиотеки')),
     const PopupMenuItem(value: 'delete', child: Text('Удалить с Диска…', style: TextStyle(color: C.danger))),
-  ];
+  ],names,liked);
 }
 
 Future<void> onTrackMenu(BuildContext context, String v, Track track, String? playlistId,
