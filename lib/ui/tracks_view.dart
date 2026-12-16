@@ -1694,8 +1694,7 @@ List<PopupMenuEntry<String>> trackMenuItems(BuildContext context, Track track, S
       PopupMenuItem(value: 'toplaylist:$openPlaylist', child: const Text('Перейти в плейлист')),
     const PopupMenuItem(value: 'album', child: Text('К альбому')),
     if (names.length == 1)
-      const PopupMenuItem(value: 'artist:0', child: Text('К исполнителю'))
-
+      const PopupMenuItem(value: 'artist:0', child: Text('К исполнителю')),
     const PopupMenuItem(value: 'copy', child: Text('Копировать название')),
     const PopupMenuItem(value: 'share', child: Text('Поделиться…')),
     const PopupMenuItem(value: 'plays', child: Text('Прослушивания…')),
