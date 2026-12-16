@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:characters/characters.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -2125,6 +2126,7 @@ class LibraryController extends ChangeNotifier {
     if (playlist(id) == null) return;
     final value = description.trim();
     if (value == (playlistDescription(id) ?? '')) return;
+    if(value.characters.length>150){ messages.add('Максимум 150 символов'); return; }
     setMeta({'pl:$id': {'description': value}}, label: 'Описание плейлиста');
   }
 

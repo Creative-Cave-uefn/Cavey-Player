@@ -723,7 +723,7 @@ class WebSearchPage extends StatefulWidget {
 String _lastQuery = '';
 
 class _WebSearchPageState extends State<WebSearchPage> {
-  final _input = TextEditingController(text: _lastQuery);
+  final _focusSearchInput = FocusNode(); final _input = TextEditingController(text: _lastQuery);
   Timer? _debounce;
   Future<WebSearchResults>? _future;
   WebSearchResults? _partial;
@@ -739,7 +739,7 @@ class _WebSearchPageState extends State<WebSearchPage> {
   void dispose() {
     _debounce?.cancel();
     _searchSeq++; // stale requests must not update a disposed search page
-    _input.dispose();
+    _focusSearchInput.dispose(); _input.dispose();
     super.dispose();
   }
 
@@ -769,14 +769,16 @@ class _WebSearchPageState extends State<WebSearchPage> {
       ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
         child: TextField(
-          controller: _input,
+          controller: _input, focusNode:_focusSearchInput,
           autofocus: true,
           onChanged: (_) {
             _debounce?.cancel();
             _debounce = Timer(const Duration(milliseconds: 250), _run);
           },
           onSubmitted: (_) => _run(),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
+            suffixIcon: ValueListenableBuilder<TextEditingValue>(valueListenable:_input,builder:(_,v,__)=>v.text.isEmpty?const SizedBox.shrink():IconButton(
+              tooltip:'Очистить',icon:const Icon(Icons.close_rounded,size:18),onPressed:(){_debounce?.cancel();_input.clear();_run();_focusSearchInput.requestFocus();})),
             hintText: 'Название трека, альбома или исполнителя',
             prefixIcon: Icon(Icons.travel_explore_rounded, size: 20),
           ),

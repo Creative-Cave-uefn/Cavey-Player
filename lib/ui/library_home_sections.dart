@@ -47,12 +47,14 @@ class _HomeSectionsDialogState extends State<HomeSectionsDialog> {
   late Set<String> _hidden = {...widget.initial.hidden};
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Настроить главную'),
+    backgroundColor: const Color(0xfa202029), title: const Text('Настроить главную'),
     content: SizedBox(width: 440, child: SingleChildScrollView(child: Column(
       mainAxisSize: MainAxisSize.min, children: [
         const Text('Выберите секции и их порядок. Пустые подборки скрываются автоматически.'),
         const SizedBox(height: 12),
-        for(var i=0;i<_order.length;i++) _entry(i),
+        ReorderableListView.builder(shrinkWrap:true, primary:false, physics:const NeverScrollableScrollPhysics(),
+          buildDefaultDragHandles:false, itemCount:_order.length,itemBuilder:(_,i)=>_entry(i),
+          onReorder:(from,to)=>setState((){final item=_order.removeAt(from);_order.insert(to>from?to-1:to,item);})),
       ],
     ))),
     actions: [
@@ -71,10 +73,8 @@ class _HomeSectionsDialogState extends State<HomeSectionsDialog> {
         title: Text(HomeSections.labels[id]!), value: !_hidden.contains(id),
         onChanged: (v) => setState(() { if(v==true) {_hidden.remove(id);} else {_hidden.add(id);} }),
       )),
-      IconButton(tooltip:'Выше', icon:const Icon(Icons.keyboard_arrow_up_rounded),
-        onPressed:i==0?null:()=>setState(() { _order.removeAt(i); _order.insert(i-1,id); })),
-      IconButton(tooltip:'Ниже', icon:const Icon(Icons.keyboard_arrow_down_rounded),
-        onPressed:i==_order.length-1?null:()=>setState(() { _order.removeAt(i); _order.insert(i+1,id); })),
+      ReorderableDragStartListener(index:i,child:const MouseRegion(cursor:SystemMouseCursors.grab,
+        child:Padding(padding:EdgeInsets.all(10),child:Icon(Icons.drag_handle_rounded)))),
     ]);
   }
 }

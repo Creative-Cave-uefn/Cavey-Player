@@ -700,7 +700,7 @@ Future<void> editPlaylistDialog(BuildContext context, Playlist p, {Track? coverT
               controller: description,
               minLines: 3,
               maxLines: 5,
-              maxLength: 1000,
+              maxLength: 150,
               keyboardType: TextInputType.multiline,
               decoration: const InputDecoration(hintText: 'Необязательно'),
             ),
