@@ -272,8 +272,10 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
                     message: actionsMap[prefs.top[i]]!.$1,
                     child: SizedBox(width: 36, height: 36, child: Center(child: actionIcon(prefs.top[i]))),
                   )), horizontal: true),
-                target(0, prefs.top.length, const SizedBox(width: 20, height: 36,
-                  child: Icon(Icons.add_rounded, size: 16, color: C.faint)), horizontal: true),
+                // Retain a small end-drop zone for reordering even when the bar is full.
+                target(0, prefs.top.length, SizedBox(width: prefs.top.length < 5 ? 20 : 8, height: 36,
+                  child: prefs.top.length < 5 ? const Icon(Icons.add_rounded, size: 16, color: C.faint) : null),
+                  horizontal: true),
               ]),
               _quickDivider(),
             ] else ...[
@@ -284,22 +286,21 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
             for (var i = 0; i < prefs.main.length; i++)
               target(1, i, drag(prefs.main[i], row(prefs.main[i]))),
             end(1, 'Добавить действие сюда'),
-            if (prefs.hidden.isNotEmpty)
-              const Padding(padding: EdgeInsets.all(10), child: Row(children: [
+            target(2, prefs.hidden.length, const Padding(
+              key: ValueKey('context-preview-hidden'),
+              padding: EdgeInsets.all(10), child: Row(children: [
                 Expanded(child: Text('Скрыто')), Icon(Icons.chevron_right_rounded, size: 16),
-              ])),
+              ]),
+            )),
           ],
         )),
       ),
-      const SizedBox(height: 8),
-      const Text('Пункты предпросмотра не выполняют действия. Некоторые действия доступны только в подходящем списке треков.', style: TextStyle(color: C.faint, fontSize: 12)),
+
     ]);
     final available = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('Доступные действия', style: display(18)),
       const SizedBox(height: 8),
-      const Text('Убраны из основного меню и доступны в подменю «Скрыто».',
-        style: TextStyle(color: C.muted, fontSize: 13)),
-      const SizedBox(height: 8),
+
       Container(
         decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(16)),
         padding: const EdgeInsets.all(8),
@@ -313,15 +314,14 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Expanded(child: Text('Контекстное меню', style: display(24))),
+        const Spacer(),
         TextButton.icon(
           onPressed: () { _layout = MenuLayout({}); _save(); },
           icon: const Icon(Icons.restart_alt_rounded, size: 18),
           label: const Text('Сбросить'),
         ),
       ]),
-      const Text('Изменения сохраняются автоматически.', style: TextStyle(color: C.muted)),
-      const SizedBox(height: 12),
+
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Стиль Windows 11 для меню и списков'),
         value: prefs.win, onChanged: (v) { prefs.win = v; _save(); }),
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Иконки действий'),
@@ -329,8 +329,7 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Быстрые действия для треков'),
         value: prefs.bar, onChanged: (v) { prefs.bar = v; _save(); }),
       const SizedBox(height: 12),
-      const Text('Перетаскивайте пункты внутри меню или между областями. На панели быстрых действий — до пяти кнопок.'),
-      const SizedBox(height: 14),
+
       LayoutBuilder(builder: (context, box) {
         if (box.maxWidth < 610) {
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch,

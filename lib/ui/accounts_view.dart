@@ -42,6 +42,17 @@ const settingsTabs = <(String, String)>[
   ('debug', 'Отладка'),
 ];
 
+const settingsTabIcons = <String, IconData>{
+  'main': Icons.settings_outlined,
+  'playback': Icons.play_circle_outline_rounded,
+  'look': Icons.palette_outlined,
+  'context': Icons.tune_rounded,
+  'account': Icons.person_outline_rounded,
+  'notify': Icons.notifications_none_rounded,
+  'library': Icons.library_music_outlined,
+  'debug': Icons.bug_report_outlined,
+};
+
 class AccountsPage extends StatefulWidget {
   /// С какой вкладки открыть; null — с той, что была открыта в прошлый раз
   final String? tab;
@@ -255,6 +266,7 @@ class _AccountsPageState extends State<AccountsPage> {
                     padding: const EdgeInsets.only(right: 8),
                     child: SettingsTab(
                       label: label,
+                      icon: settingsTabIcons[id],
                       selected: id == tab,
                       danger: id == 'debug',
                       badge: id == 'account' && accounts.accounts.any((a) => a.needsSignIn),
@@ -295,11 +307,12 @@ class _AccountsPageState extends State<AccountsPage> {
 /// Вкладка настроек: подсвечена выбранная; у «Отладки» — тревожный цвет, у «Аккаунта» — значок, если нужно войти снова
 class SettingsTab extends StatelessWidget {
   final String label;
+  final IconData? icon;
   final bool selected;
   final bool danger;
   final bool badge;
   final VoidCallback onTap;
-  const SettingsTab({super.key, required this.label, required this.selected, required this.onTap, this.danger = false, this.badge = false});
+  const SettingsTab({super.key, required this.label, required this.selected, required this.onTap, this.danger = false, this.badge = false, this.icon});
 
   @override
   Widget build(BuildContext context) {
@@ -312,6 +325,10 @@ class SettingsTab extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) ...[
+              Icon(icon, size: 17, color: selected ? C.bg : (danger ? C.danger : C.text)),
+              const SizedBox(width: 8),
+            ],
             Text(
               label,
               style: TextStyle(
@@ -1297,26 +1314,13 @@ class _AccentSectionState extends State<_AccentSection> {
         ),
       ]),
       const SizedBox(height: 18),
-      // Значок программы в цвете акцента: в трее, у окна и у ярлыков он меняется сразу,
-      // в самом файле программы (проводник, панель задач у закреплённого) — после перезапуска
+      // Preserve the actual icon update action, not the explanatory paragraph.
       if (app.exeIconPending)
-        Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          FilledButton.tonalIcon(
-            onPressed: () => app.applyExeIcon(relaunch: true),
-            icon: const Icon(Icons.restart_alt_rounded, size: 18),
-            label: const Text('Обновить значок программы'),
-          ),
-          Text(
-            'Значок в трее и у окна уже в новом цвете. Значок файла программы (проводник, панель задач) сменится после '
-            'этой кнопки: Cavey перезапустится, проводник Windows тоже, панель задач на секунду мигнёт.\n'
-            '${app.exeIconFails > 0 ? 'Прошлая попытка не удалась, подробности в файле %TEMP%\\cavey-icon.log. ' : ''}'
-            'Если не нажимать, значок обновится сам, когда вы закроете Cavey через меню трея.',
-            style: const TextStyle(color: C.faint, fontSize: 12, height: 1.4),
-          ),
-        ])
-      else
-        const Text('Значок программы — в трее, на панели задач и в проводнике — тоже в этом цвете.',
-            style: TextStyle(color: C.faint, fontSize: 12)),
+        FilledButton.tonalIcon(
+          onPressed: () => app.applyExeIcon(relaunch: true),
+          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+          label: const Text('Обновить значок программы'),
+        ),
     ]);
   }
 }
@@ -1550,32 +1554,34 @@ class _LookSectionState extends State<_LookSection> {
       }
     }
 
-    Widget slider(String label, String key, double v, double min, double max, String hint) => Padding(
+    Widget slider(String label, String key, double v, double min, double max, String? hint,
+        {bool enabled = true}) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(label, style: const TextStyle(color: C.text))),
+          Expanded(child: HintTitle(label, hint, size: 14)),
           Text('${(v * 100).round()}%', style: const TextStyle(color: C.muted)),
           IconButton(
             tooltip: 'Сбросить параметр',
-            onPressed: (v - (key == 'fields.musicReaction' ? 0 : 1)).abs() < .005 ? null : () => reset([key]),
+            onPressed: !enabled || (v - (key == 'fields.musicReaction' ? 0 : 1)).abs() < .005 ? null : () => reset([key]),
             icon: const Icon(Icons.restart_alt_rounded, size: 18),
             visualDensity: VisualDensity.compact,
           ),
         ]),
         Slider(key: ValueKey('appearance-slider:$key'), value: v.clamp(min, max).toDouble(), min: min, max: max,
           divisions: ((max - min) * 20).round(),
-          onChanged: (x) => set(key, x), onChangeEnd: (_) => save()),
-        Text(hint, style: const TextStyle(color: C.faint, fontSize: 12)),
+          onChanged: enabled ? (x) => set(key, x) : null,
+          onChangeEnd: enabled ? (_) => save() : null),
       ]),
     );
-    Widget section(String title, List<Widget> children) => Container(
+    Widget section(String title, List<Widget> children, {bool showTitle = true}) => Container(
       key: ValueKey('appearance-card:$title'),
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(border: Border.all(color: C.line), borderRadius: BorderRadius.circular(16)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: display(20)), const SizedBox(height: 12), ...children,
+        if (showTitle) ...[Text(title, style: display(20)), const SizedBox(height: 12)],
+        ...children,
       ]),
     );
     Widget paired(Widget first, Widget second) => LayoutBuilder(builder: (context, box) {
@@ -1597,7 +1603,6 @@ class _LookSectionState extends State<_LookSection> {
         TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast', 'fields.musicReaction']),
           icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Сбросить эффекты')),
       ]),
-      const Text('Изменения видны сразу. Настройки сохраняются автоматически.', style: TextStyle(color: C.muted)),
       const SizedBox(height: 14),
       Expanded(child: AppearanceSectionSwitcher(
         builder: (context, group) {
@@ -1620,12 +1625,12 @@ class _LookSectionState extends State<_LookSection> {
           _applyThemeAccent(app);
         }),
         slider(fields ? 'Интенсивность света' : 'Яркость', 'ambient.bright', bright, .4, 1.8,
-          fields ? 'Управляет светом до тонального сжатия, не яркостью интерфейса.' : 'Яркость выбранного фона.'),
-        if (!fields) slider('Контраст', 'ambient.contrast', contrast, .5, 1.8, 'Разница между светлыми и тёмными областями.'),
+          null),
+        if (!fields) slider('Контраст', 'ambient.contrast', contrast, .5, 1.8, null),
         if (fields) ...[
-          slider('Зернистость', 'fields.grain', value('fields.grain'), 0, 2, 'Фотографическая фактура, в том числе в тенях.'),
+          slider('Зернистость', 'fields.grain', value('fields.grain'), 0, 2, null),
           ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительная оптика'), children: [
-            slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, 'Локальное разделение спектра на световых границах.'),
+            slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, null),
           ]),
         ],
               ]),
@@ -1636,7 +1641,7 @@ class _LookSectionState extends State<_LookSection> {
           AmbientScope.mode.value = id;
           save();
         }),
-        if (fields) slider('Реакция на музыку', 'fields.musicReaction', settings.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble(), 0, 2, '0% — автономное движение, без запуска анализа звука. Более высокие значения усиливают реакцию на ритм.'),
+        if (fields) slider('Реакция на музыку', 'fields.musicReaction', settings.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble(), 0, 2, null),
         if (fields) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Качество рендеринга'),
           subtitle: Text(FieldQuality.parse(settings.view['ambient.quality']).label),
           children: [
@@ -1646,8 +1651,7 @@ class _LookSectionState extends State<_LookSection> {
                 AmbientScope.quality.value = id;
                 save();
               }),
-            const Text('Высокое — цель 30 FPS. Сбалансированное — 24 FPS. Разрешение автоматически снижается при нагрузке.',
-              style: TextStyle(color: C.faint, fontSize: 12)),
+
           ]),
               ]),
               );
@@ -1657,17 +1661,15 @@ class _LookSectionState extends State<_LookSection> {
                   const _AccentSection(),
                   const SizedBox(height: 24),
                   const _SeekEdgeSection(),
-                ]),
+                ], showTitle: false),
                 section('Стекло', [
         slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
         slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость; также меняет размытие всплывающих окон.'),
-        ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительные свойства'), children: [
-          if (fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off)
-            slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, 'Преломление живого света в фасках плеера и боковой панели.'),
-          if (!fields || FieldQuality.parse(settings.view['ambient.quality']) == FieldQuality.off)
-            const Text('Преломление доступно только с включённым «Живым светом».', style: TextStyle(color: C.faint, fontSize: 12)),
-          slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25, 'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
-        ]),
+        slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2,
+          'Преломление живого света в фасках плеера и боковой панели. Доступно только с включённым «Живым светом».',
+          enabled: fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off),
+        slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25,
+          'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
               ]),
               );
           }

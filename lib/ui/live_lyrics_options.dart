@@ -48,6 +48,11 @@ class LiveLyricsOptions {
         waveSmoothing: _number(view['lyrics.wave.smoothing'], 180, 60, 400));
   }
   bool has(String effect) => enabled && intensity > 0 && selected.contains(effect);
+
+  /// Depth, duet, scrolling and pauses operate on the whole row. They do
+  /// not need a word painter. Word motion can still use it without fluid fill.
+  bool get usesWordPainter =>
+      const ['fluid', 'glow', 'emphasis', 'scale', 'rhythm', 'adaptive'].any(has);
   String get signature => '$enabled/$preset/$intensity/${selected.join(",")}/${tuning.signature}/$waveAmplitude/$waveSmoothing';
   void write(Map<String, String> view) {
     view['lyrics.live'] = enabled ? '1' : '0';

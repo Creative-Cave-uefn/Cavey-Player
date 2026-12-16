@@ -60,6 +60,17 @@ Future<T?> showGlassDialog<T>({
       ),
     );
 
+// Track only our context menus, not dialogs or unrelated navigator routes.
+final _openGlassMenus = <Route<dynamic>>[];
+
+/// Called by shell navigation, including the title-bar buttons above the overlay.
+/// Close nested menus from the top down without popping the underlying page.
+void dismissGlassMenus() {
+  for (final route in _openGlassMenus.reversed.toList()) {
+    if (route.isCurrent) route.navigator?.pop();
+  }
+}
+
 /// Стеклянное меню в заданной точке. Пункты — обычные PopupMenuItem / CheckedPopupMenuItem / PopupMenuDivider,
 /// поэтому построители пунктов не меняются
 Future<T?> showGlassMenu<T>({
@@ -67,9 +78,17 @@ Future<T?> showGlassMenu<T>({
   required RelativeRect position,
   required List<PopupMenuEntry<T>> items,
   bool side=false,
-}) {
-  if (items.isEmpty) return Future.value(null);
-  return Navigator.of(context).push(_GlassMenuRoute<T>(position: position, items: items,side:side,win:context.getInheritedWidgetOfExactType<Services>()?.app.settings.view['ctx.win']=='1'));
+}) async {
+  if (items.isEmpty) return null;
+  final route = _GlassMenuRoute<T>(position: position, items: items, side: side,
+      win: context.getInheritedWidgetOfExactType<Services>()?.app.settings.view['ctx.win']=='1');
+  final navigator = Navigator.of(context);
+  _openGlassMenus.add(route);
+  try {
+    return await navigator.push(route);
+  } finally {
+    _openGlassMenus.remove(route);
+  }
 }
 
 class _GlassMenuRoute<T> extends PopupRoute<T> {

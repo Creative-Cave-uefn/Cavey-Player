@@ -133,6 +133,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
   List<GlobalKey> _keys = [];
   String? _keysTrack;
   int _shown = -2;
+  bool _initialFollow = true;
   DateTime _userScrolledAt = DateTime(0);
   final _active = _ActiveLine();
   Lyrics? _builtFor;
@@ -285,22 +286,34 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     // Человек сам листает текст — не утаскиваем его обратно несколько секунд
     if (DateTime.now().difference(_userScrolledAt) < const Duration(seconds: 4)) return;
     _shown = idx;
+    final lyrics = _builtFor;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || idx != _shown || idx >= _keys.length) return;
+      if (!mounted || !identical(lyrics, _builtFor) || idx != _shown || idx >= _keys.length) return;
       final ctx = _keys[idx].currentContext;
-      if (ctx != null) {
-        // Кинотеатр: текущая строка всегда на середине высоты, и шаг между строками везде одинаковый
-        // (раньше первая строка стояла по центру, а остальные выше, и между первой и второй был большой скачок)
-        Scrollable.ensureVisible(ctx,
-            alignment: widget.big ? 0.5 : 0.35,
-            duration: Duration(milliseconds: _options.has('spring') ? (350 + 350 * _options.intensity).round() : 350),
-            curve: _options.has('spring') ? LyricsSpringCurve(_options.has('adaptive') ? _options.tuning.get('spring') : 6) : Curves.easeOutCubic);
+      if (ctx == null) {
+        _shown = -2;
+        return;
       }
+      // Opening the panel or loading a different lyric should position it
+      // immediately. Only subsequent line changes animate.
+      final initial = _initialFollow;
+      unawaited(Scrollable.ensureVisible(ctx,
+          alignment: widget.big ? 0.5 : 0.35,
+          duration: initial ? Duration.zero : Duration(milliseconds: _options.has('spring') ? (350 + 350 * _options.intensity).round() : 350),
+          curve: _options.has('spring') ? LyricsSpringCurve(_options.has('adaptive') ? _options.tuning.get('spring') : 6) : Curves.easeOutCubic));
+      if (initial) setState(() => _initialFollow = false);
     });
+    // The first follow may be requested from a post-frame callback while
+    // playback is paused. Ensure that its own callback gets a frame.
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   bool _onScroll(UserScrollNotification n) {
-    if (n.direction != ScrollDirection.idle) _userScrolledAt = DateTime.now();
+    if (n.depth == 0 && n.direction != ScrollDirection.idle &&
+        (!_initialFollow || math.max(_active.idx, _active.lead) < 0)) {
+      _userScrolledAt = DateTime.now();
+      _initialFollow = false;
+    }
     return false;
   }
 
@@ -385,13 +398,20 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     setState(() {});
   }
 
-  Widget _fade(Widget child) => !widget.big ? child : ShaderMask(
-    shaderCallback: (r) => const LinearGradient(
-      begin: Alignment.topCenter, end: Alignment.bottomCenter,
-      colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-      stops: [0.0, 0.18, 0.82, 1.0],
-    ).createShader(r), blendMode: BlendMode.dstIn, child: child,
-  );
+  Widget _fade(Widget child) {
+    // Do not display the old/top position during the initial layout frame.
+    final waitingForPosition = _synced != null && _initialFollow &&
+        math.max(_active.idx, _active.lead) >= 0;
+    // Keep the wrapper mounted; replacing it would remount the Scrollable.
+    child = Opacity(opacity: waitingForPosition ? 0 : 1, child: child);
+    return !widget.big ? child : ShaderMask(
+      shaderCallback: (r) => const LinearGradient(
+        begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+        stops: [0.0, 0.18, 0.82, 1.0],
+      ).createShader(r), blendMode: BlendMode.dstIn, child: child,
+    );
+  }
 
   Widget _again()=>widget.inPanel?const SizedBox.shrink():Align(alignment:Alignment.centerRight,child:Builder(builder:(anchor)=>IconButton(
     tooltip:'Настройки текста',icon:const Icon(Icons.more_horiz,color:C.faint),onPressed:()=>_openLyricsMenu(anchor))));
@@ -465,6 +485,8 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
       // Другой текст (или другой трек): строки создаются заново, текущая строка и прокрутка определяются с нуля
       _builtFor = ly;
       _shown = -2;
+      _initialFollow = true;
+      _userScrolledAt = DateTime(0);
       final pos = app.player.now();
       final active = ly.activeIndicesAt(pos);
       _active.reset(_lineAt(ly), widget.karaoke ? _lineAt(ly, leadMs: 180) : _lineAt(ly), active, _settling(ly, pos, active));
@@ -635,7 +657,8 @@ class _LyricLineState extends State<_LyricLine> {
             letterSpacing: big ? -0.4 : null,
             color: now || tail ? C.text : (off < 0 ? (big ? const Color(0x4DFFFFFF) : C.faint) : (big ? const Color(0x80FFFFFF) : C.muted)),
           ),
-          child: widget.karaoke && (now || tail) && line.text.isNotEmpty && words.isNotEmpty
+          child: widget.karaoke && widget.options.usesWordPainter &&
+                  (now || tail) && line.text.isNotEmpty && words.isNotEmpty
               ? KaraokeText(text: line.text, words: words, player: widget.player, options: widget.options, right: widget.right, background: line.background)
               : Text(line.text.isEmpty ? '♪' : line.text, textAlign: widget.right ? TextAlign.right : TextAlign.left),
         ),

@@ -4,6 +4,22 @@ import 'package:cave_player/ui/adaptive_lyrics.dart';
 import 'package:cave_player/core/lyrics.dart';
 
 void main() {
+  test('disabling fluid keeps other effects independent of word fill', () {
+    const off = LiveLyricsOptions(true, 'custom', 1, {});
+    expect(off.usesWordPainter, isFalse);
+    expect(off.has('fluid'), isFalse);
+    const depth = LiveLyricsOptions(true, 'custom', 1, {'depth', 'spring'});
+    expect(depth.usesWordPainter, isFalse);
+    expect(depth.has('depth'), isTrue);
+    const glow = LiveLyricsOptions(true, 'custom', 1, {'glow'});
+    expect(glow.usesWordPainter, isTrue);
+    expect(glow.has('fluid'), isFalse);
+    const fluid = LiveLyricsOptions(true, 'custom', 1, {'fluid'});
+    expect(fluid.usesWordPainter, isTrue);
+    expect(fluid.has('fluid'), isTrue);
+    const disabled = LiveLyricsOptions(false, 'custom', 1, {'fluid', 'glow'});
+    expect(disabled.usesWordPainter, isFalse);
+  });
   test('preset and custom effect selections persist', () {
     final view = <String, String>{};
     const options = LiveLyricsOptions(true, 'custom', 0.4, {'scale', 'duet'});

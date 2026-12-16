@@ -96,8 +96,10 @@ class _PanelState extends State<QueuePanel>{
     // Один общий список: заголовки разделов — неподвижные элементы, строки треков тянутся куда угодно,
     // в том числе из «подобрано плеером» в «добавлено вами» и обратно
     final entries = <_QEntry>[
-      const _QEntry.header(true),
-      if (user == 0) const _QEntry.empty() else for (var i = 0; i < user; i++) _QEntry.track(firstUp + i),
+      if (user > 0) ...[
+        const _QEntry.header(true),
+        for (var i = 0; i < user; i++) _QEntry.track(firstUp + i),
+      ],
       if (ctxTotal > 0) ...[
         const _QEntry.header(false),
         for (var i = 0; i < ctxShown; i++) _QEntry.track(ctxStart + i),
@@ -154,17 +156,7 @@ class _PanelState extends State<QueuePanel>{
                             child: const Text('Очистить очередь', style: TextStyle(fontSize: 13)),
                           )
                         : null)
-                : title(p.feeder != null ? 'Далее в волне' : 'Далее подобрано'),
-          );
-        }
-        if (e.qi == null) {
-          return Container(
-            key: const ValueKey('empty-user'),
-            height: 56,
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: const Text('Пусто. Добавьте трек через «…» или перетащите сюда из списка ниже.',
-                maxLines: 2, style: TextStyle(color: C.faint, fontSize: 13, height: 1.4)),
+                : title(p.feeder != null ? 'Далее в волне' : 'Далее'),
           );
         }
         final qi = e.qi!;
@@ -181,7 +173,7 @@ class _PanelState extends State<QueuePanel>{
   }
 }
 
-/// Строка общего списка очереди: заголовок раздела, подсказка «пусто» или трек под номером [qi] в очереди плеера
+/// Строка общего списка очереди: заголовок раздела или трек под номером [qi] в очереди плеера
 class _QEntry {
   final int? qi;
   final bool isHeader;
@@ -189,10 +181,6 @@ class _QEntry {
   const _QEntry.header(this.userHeader)
       : qi = null,
         isHeader = true;
-  const _QEntry.empty()
-      : qi = null,
-        isHeader = false,
-        userHeader = false;
   const _QEntry.track(int this.qi)
       : isHeader = false,
         userHeader = false;

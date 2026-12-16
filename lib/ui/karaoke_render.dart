@@ -78,7 +78,7 @@ class KaraokePainter extends CustomPainter {
     this.waveEnergy,this.onDone):super(repaint:repaint);
   bool has(String key)=>options?.has(key)??false;
   double get strength=>options?.intensity??0;
-  bool get soft=>has('fluid')||options?.enabled!=true;
+  bool get soft=>has('fluid');
   double progress(KWord w,Duration t){
     if(!soft)return t>=w.start?1.0:0.0;
     final us=(w.end-w.start).inMicroseconds;
@@ -146,6 +146,12 @@ class KaraokePainter extends CustomPainter {
         glow.paint(canvas,Offset.zero);
         canvas.restore();
       }
+    }
+    // Without fluid fill, the active lyric is lit as a complete line.
+    // Native word/syllable timings still drive glow and motion independently.
+    if (!soft) {
+      l.text.paint(canvas, Offset.zero);
+      return;
     }
     final bounds=l.inkBounds.expandToInclude(Rect.fromLTWH(0,0,l.width,l.height)).inflate(2);
     canvas.saveLayer(bounds,Paint());

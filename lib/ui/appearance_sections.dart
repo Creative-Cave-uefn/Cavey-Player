@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 
 import 'smooth_scroll.dart';
+import 'sidebar_ink.dart';
+import 'theme.dart';
 
 /// Only the active settings group is mounted. The navigation is deliberately
 /// outside the scroll viewport so a stale offset cannot hide the entire page.
 enum AppearanceSection {
-  background('Фон'),
-  interface('Интерфейс');
+  background('Фон', Icons.wallpaper_rounded),
+  interface('Интерфейс', Icons.dashboard_outlined);
 
-  const AppearanceSection(this.label);
+  const AppearanceSection(this.label, this.icon);
   final String label;
+  final IconData icon;
 }
 
 class AppearanceSectionSwitcher extends StatefulWidget {
@@ -30,26 +33,40 @@ class _AppearanceSectionSwitcherState extends State<AppearanceSectionSwitcher> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
-    final chips = [
-      for (final section in AppearanceSection.values)
-        ChoiceChip(
+    Widget item(AppearanceSection section) {
+      final selected = section == _selected;
+      return Semantics(
+        selected: selected,
+        child: SidebarAction(
           key: ValueKey('appearance-tab:${section.name}'),
-          label: Text(section.label),
-          selected: section == _selected,
-          onSelected: (_) => _select(section),
+          radius: 12,
+          background: selected ? Color.alphaBlend(C.accent.withAlpha(40), C.hover) : Colors.transparent,
+          onTap: () => _select(section),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: SizedBox(height: 40, child: Row(children: [
+              Icon(section.icon, size: 20, color: selected ? C.accent : C.muted),
+              const SizedBox(width: 10),
+              Expanded(child: Text(section.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: selected ? C.text : C.muted,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400))),
+            ])),
+          ),
         ),
-    ];
+      );
+    }
+    final items = [for (final section in AppearanceSection.values) item(section)];
     final body = _AppearanceBody(
       key: ValueKey('appearance-content:${_selected.name}'),
       child: widget.builder(context, _selected),
     );
-    // Keep the existing chips; give wider windows a left-hand navigation.
+    // Match the sidebar's row styling, with a compact horizontal fallback.
     if (constraints.maxWidth >= 740) {
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(width: 154, child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [for (final chip in chips) Padding(
-            padding: const EdgeInsets.only(bottom: 8), child: chip,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final item in items) Padding(
+            padding: const EdgeInsets.only(bottom: 4), child: item,
           )],
         )),
         const SizedBox(width: 16),
@@ -57,7 +74,9 @@ class _AppearanceSectionSwitcherState extends State<AppearanceSectionSwitcher> {
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Wrap(spacing: 8, runSpacing: 8, children: chips),
+      Row(children: [
+        Expanded(child: items[0]), const SizedBox(width: 8), Expanded(child: items[1]),
+      ]),
       const SizedBox(height: 14),
       Expanded(child: body),
     ]);

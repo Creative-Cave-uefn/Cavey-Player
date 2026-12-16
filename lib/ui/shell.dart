@@ -76,6 +76,7 @@ class NavController extends ValueNotifier<Nav> {
   bool get canForward => _forward.isNotEmpty;
 
   void go(Nav n) {
+    dismissGlassMenus();
     if (n.same(value)) return;
     _back.add(value);
     if (_back.length > 60) _back.removeAt(0);
@@ -84,12 +85,14 @@ class NavController extends ValueNotifier<Nav> {
   }
 
   void back() {
+    dismissGlassMenus();
     if (_back.isEmpty) return;
     _forward.add(value);
     value = _back.removeLast();
   }
 
   void forward() {
+    dismissGlassMenus();
     if (_forward.isEmpty) return;
     _back.add(value);
     value = _forward.removeLast();
