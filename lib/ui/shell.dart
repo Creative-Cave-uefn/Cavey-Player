@@ -78,6 +78,7 @@ class NavController extends ValueNotifier<Nav> {
   void go(Nav n) {
     dismissGlassMenus();
     if (n.same(value)) return;
+    addTracksTarget.value = null;
     _back.add(value);
     if (_back.length > 60) _back.removeAt(0);
     _forward.clear();
@@ -87,6 +88,7 @@ class NavController extends ValueNotifier<Nav> {
   void back() {
     dismissGlassMenus();
     if (_back.isEmpty) return;
+    addTracksTarget.value = null;
     _forward.add(value);
     value = _back.removeLast();
   }
@@ -94,6 +96,7 @@ class NavController extends ValueNotifier<Nav> {
   void forward() {
     dismissGlassMenus();
     if (_forward.isEmpty) return;
+    addTracksTarget.value = null;
     _back.add(value);
     value = _forward.removeLast();
   }
@@ -1754,8 +1757,9 @@ class _SidePanelSlotState extends State<SidePanelSlot> with SingleTickerProvider
   late final Animation<double> _t = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
   String? _shown; // что рисуем сейчас; пока панель закрывается, остаётся прежним
   PlayerController? _p;
+  Nav? _addTarget;
 
-  String? _want(PlayerController p) => p.lyricsOpen.value ? 'lyrics' : (p.queueOpen.value ? 'queue' : null);
+  String? _want(PlayerController p) => p.lyricsOpen.value ? 'lyrics' : (p.queueOpen.value ? 'queue' : (addTracksTarget.value != null ? 'add' : null));
 
   @override
   void didChangeDependencies() {
@@ -1767,6 +1771,9 @@ class _SidePanelSlotState extends State<SidePanelSlot> with SingleTickerProvider
       _p = p;
       p.lyricsOpen.addListener(_sync);
       p.queueOpen.addListener(_sync);
+      addTracksTarget.removeListener(_sync);
+      addTracksTarget.addListener(_sync);
+      _addTarget = addTracksTarget.value;
       _shown = _want(p);
       _c.value = _shown == null ? 0 : 1;
     }
@@ -1776,12 +1783,15 @@ class _SidePanelSlotState extends State<SidePanelSlot> with SingleTickerProvider
   void dispose() {
     _p?.lyricsOpen.removeListener(_sync);
     _p?.queueOpen.removeListener(_sync);
+    addTracksTarget.removeListener(_sync);
     _c.dispose();
     super.dispose();
   }
 
   void _sync() {
     final want = _want(_p!);
+    if (want == 'add') _addTarget = addTracksTarget.value;
+    if ((want == 'lyrics' || want == 'queue') && addTracksTarget.value != null) addTracksTarget.value = null;
     if (want != null) {
       // Открыли другую панель вместо прежней — меняем содержимое без скачка ширины
       setState(() => _shown = want);
@@ -1816,7 +1826,7 @@ class _SidePanelSlotState extends State<SidePanelSlot> with SingleTickerProvider
                     duration: const Duration(milliseconds: 200),
                     child: KeyedSubtree(
                       key: ValueKey(_shown),
-                      child: _shown == 'lyrics' ? const LyricsPanel() : const QueuePanel(),
+                      child: _shown == 'lyrics' ? const LyricsPanel() : _shown == 'add' && _addTarget != null ? AddTracksPanel(key: ValueKey(_addTarget!.id), target: _addTarget!) : const QueuePanel(),
                     ),
                   ),
                 ),

@@ -6,13 +6,16 @@ import 'dart:io';
 // (docs/open/index.html), которая сама открывает caveplayer://.
 
 /// Адрес страницы-переадресации по умолчанию: GitHub Pages публичного репозитория релизов
-const kDefaultShareUrl = 'https://creative-cave-uefn.github.io/cave-player-releases/open/';
+const kDefaultShareUrl = 'https://caveyplayer.pp.ua/open/';
 
 const _shareFromBuild = String.fromEnvironment('SHARE_URL');
 
 /// Адрес страницы-переадресации (с косой чертой на конце). Можно заменить при сборке:
 /// --dart-define=SHARE_URL=https://…/open/ (переменная SHARE_URL в настройках репозитория)
-const kShareRedirectUrl = _shareFromBuild == '' ? kDefaultShareUrl : _shareFromBuild;
+const kShareRedirectUrl = _shareFromBuild == '' ||
+    _shareFromBuild == 'https://creative-cave-uefn.github.io/cave-player-releases/open/' ||
+    _shareFromBuild == 'https://creative-cave-uefn.github.io/cavey-player-releases/open/'
+    ? kDefaultShareUrl : _shareFromBuild;
 
 const _scheme = 'caveplayer';
 

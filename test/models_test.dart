@@ -72,6 +72,12 @@ void main() {
       expect(splitArtists('Xzibit'), ['Xzibit']);
     });
 
+    test('ampersands in manually edited artist names and known bands', () {
+      expect(splitArtists('Justice, King Gizzard & the Lizard Wizard'), ['Justice', 'King Gizzard & the Lizard Wizard']);
+      expect(splitArtists('A, Nick Cave & The Bad Seeds', '', true), ['A', 'Nick Cave & The Bad Seeds']);
+      expect(splitArtists('A & B'), ['A', 'B']);
+    });
+
     test('соавторы из названия и без повторов', () {
       expect(splitArtists('A', 'Песня (feat. B, C)'), ['A', 'B', 'C']);
       expect(splitArtists('A, B', 'Песня [ft. b]'), ['A', 'B']);

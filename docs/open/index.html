@@ -18,8 +18,8 @@
 </head>
 <body>
 <main>
-  <h1>Открываем в Cave Player…</h1>
-  <p id="msg">Если ничего не произошло, нажмите кнопку ниже.</p>
+  <h1>Открываем плеер для воспроизведения вашей музыки…</h1>
+  <p id="msg" role="status">Это окно автоматически закроется через 5 секунд.</p>
   <a class="btn" id="open" href="#">Открыть в Cave Player</a>
   <p><small>Cave Player должен быть установлен на этом компьютере (Windows).</small></p>
 </main>
@@ -39,6 +39,18 @@
   var btn = document.getElementById('open');
   if (ok) {
     btn.href = link;
+    var remaining = 5;
+    var status = document.getElementById('msg');
+    var timer = setInterval(function () {
+      remaining--;
+      if (remaining > 0) {
+        status.textContent = 'Это окно автоматически закроется через ' + remaining + ' сек.';
+      } else {
+        clearInterval(timer);
+        window.close();
+        status.textContent = 'Если окно не закрылось автоматически, его можно закрыть вручную. Если плеер не открылся, нажмите кнопку ниже.';
+      }
+    }, 1000);
     location.href = link;
   } else {
     document.getElementById('msg').textContent = 'В этой ссылке ничего не нашлось.';

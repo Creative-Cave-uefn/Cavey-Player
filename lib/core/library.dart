@@ -2041,12 +2041,25 @@ class LibraryController extends ChangeNotifier {
         final t = data.tracks[id];
         if (t != null) byAlbum.putIfAbsent(t.albumKey, () => []).add(t);
       }
+      // When all tracks of a release receive the same artist, keep its
+      // album-artist metadata consistent as well; partial edits preserve it.
+      if (fields.containsKey('a') && !fields.containsKey('aa')) {
+        final handled = <String>{};
+        for (final id in list) {
+          final t = data.tracks[id];
+          final a = t == null ? null : albumOf(t);
+          if (a == null || !handled.add(a.key) || !a.tracks.every((t) => picked.contains(t.id))) continue;
+          for (final t in a.tracks) {
+            meta[t.id] = {...meta[t.id]!, 'aa': fields['a']!};
+          }
+        }
+      }
       byAlbum.forEach((oldKey, tracks) {
         final cover = albumCover(oldKey);
         if (cover == null) return;
         if (!data.tracks.values.where((t) => t.albumKey == oldKey).every((t) => picked.contains(t.id))) return;
         final newKeys = {
-          for (final t in tracks) t.albumKeyWith(newArtist: fields['a'], newAlbum: fields['al'], newAlbumArtist: fields['aa'])
+          for (final t in tracks) t.albumKeyWith(newArtist: fields['a'], newAlbum: fields['al'], newAlbumArtist: meta[t.id]?['aa'])
         };
         if (newKeys.length != 1 || newKeys.first == oldKey || albumCover(newKeys.first) != null) return;
         meta['album:${newKeys.first}'] = {'cv': cover};
@@ -2787,7 +2800,7 @@ String _normAlbumTitle(String s) {
 
 Set<String> _albumNames(Track t) => {
       for (final n in t.artists) foldText(n),
-      if (t.albumArtist.isNotEmpty) ...splitArtists(t.albumArtist).map(foldText),
+      if (t.albumArtist.isNotEmpty) ...t.albumArtists.map(foldText),
     };
 
 /// Диск трека; если в тегах не указан, считаем первым
@@ -2874,8 +2887,10 @@ Album buildAlbum(List<String> keys, Map<String, List<Track>> groups) {
     titles[t.displayAlbum] = (titles[t.displayAlbum] ?? 0) + 1;
     final w = canonicalArtistName(t.albumArtist.isNotEmpty ? t.albumArtist : t.displayArtist);
     whole[w] = (whole[w] ?? 0) + 1;
-    for (final n in {...t.artists, if (t.albumArtist.isNotEmpty) ...splitArtists(t.albumArtist)}) {
-      final k = n.toLowerCase();
+    final names = <String>{};
+    for (final n in [...t.artists, if (t.albumArtist.isNotEmpty) ...t.albumArtists]) {
+      final k = foldText(n);
+      if (!names.add(k)) continue;
       shown.putIfAbsent(k, () => n);
       single[k] = (single[k] ?? 0) + 1;
     }

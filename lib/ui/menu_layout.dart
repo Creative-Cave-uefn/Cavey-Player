@@ -331,13 +331,16 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
 
       LayoutBuilder(builder: (context, box) {
         if (box.maxWidth < 610) {
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [preview, const SizedBox(height: 20), available]);
+          return Align(alignment: Alignment.topLeft, child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [preview, const SizedBox(height: 20), available]),
+          ));
         }
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: preview),
+          SizedBox(width: 280, child: preview),
           const SizedBox(width: 20),
-          Expanded(child: available),
+          SizedBox(width: 280, child: available),
         ]);
       }),
     ]);

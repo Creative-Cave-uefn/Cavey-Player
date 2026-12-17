@@ -1599,7 +1599,7 @@ class _LookSectionState extends State<_LookSection> {
       ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Expanded(child: Text('Оформление', style: display(24))),
+        Expanded(child: Text('Оформление', style: display(20))),
         TextButton.icon(onPressed: () => reset([..._fieldDefaults.keys, 'ambient.contrast', 'fields.musicReaction']),
           icon: const Icon(Icons.restart_alt_rounded, size: 18), label: const Text('Сбросить эффекты')),
       ]),

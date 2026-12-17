@@ -106,10 +106,8 @@ class _PanelState extends State<QueuePanel>{
     // Один общий список: заголовки разделов — неподвижные элементы, строки треков тянутся куда угодно,
     // в том числе из «подобрано плеером» в «добавлено вами» и обратно
     final entries = <_QEntry>[
-      if (user > 0) ...[
-        const _QEntry.header(true),
-        for (var i = 0; i < user; i++) _QEntry.track(firstUp + i),
-      ],
+      const _QEntry.header(true),
+      for (var i = 0; i < user; i++) _QEntry.track(firstUp + i),
       if (ctxTotal > 0) ...[
         const _QEntry.header(false),
         for (var i = 0; i < ctxShown; i++) _QEntry.track(ctxStart + i),
@@ -118,7 +116,6 @@ class _PanelState extends State<QueuePanel>{
 
     void onReorder(int from, int to) {
       if (to > from) to--;
-      if (from == to) return;
       final moved = entries[from];
       if (moved.qi == null) return;
       // Список без переносимого элемента: ищем место вставки и раздел, в который трек попал
@@ -158,7 +155,7 @@ class _PanelState extends State<QueuePanel>{
           return Container(
             key: ValueKey('h${e.userHeader}'),
             child: e.userHeader
-                ? TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1), duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic,
+                ? TweenAnimationBuilder<double>(tween: Tween<double>(end: user > 0 ? 1.0 : 0.0), duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic,
                     builder: (_, v, child) => ClipRect(child: Align(heightFactor: v, alignment: Alignment.topCenter, child: Opacity(opacity: v, child: child))),
                     child: title('Очередь',
                     trailing: user > 0

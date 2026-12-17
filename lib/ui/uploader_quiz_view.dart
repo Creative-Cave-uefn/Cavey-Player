@@ -207,11 +207,14 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
           else if(_mode == null)...[
             Text('Выбери формат игры',style:display(20)),
             const SizedBox(height:12),
+            Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
             for(final (mode,label,icon) in [
               (_QuizMode.audio,'Угадай по отрывку',Icons.headphones_rounded),
               (_QuizMode.cover,'Угадай по обложке',Icons.album_outlined),
               (_QuizMode.artist,'Угадай по исполнителю',Icons.person_outline_rounded),
-            ]) Padding(padding:const EdgeInsets.only(bottom:8),child:OutlinedButton.icon(
+            ]) Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:5),child:Column(children:[
+              AspectRatio(aspectRatio:1,child:OutlinedButton(
+              style:OutlinedButton.styleFrom(shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),
               onPressed:()=>setState((){
                 if(mode == _QuizMode.cover) {
                   final quiz = UploaderQuiz.fromTracks(widget.app.lib.allTracks.where((t)=>t.hasCover));
@@ -219,7 +222,11 @@ class _UploaderQuizDialogState extends State<_UploaderQuizDialog> {
                   _quiz=quiz;
                 } else {_quiz=UploaderQuiz.fromTracks(widget.app.lib.allTracks);}
                 _mode=mode;_message=null;
-              }),icon:Icon(icon),label:Text(label))),
+              }),child:Icon(icon,size:40))),
+              const SizedBox(height:10),
+              Text(label,textAlign:TextAlign.center,maxLines:2),
+            ]))),
+            ]),
             if(_message!=null)Text(_message!,style:const TextStyle(color:C.muted)),
           ] else if(_complete)...[
             Text('$_score из ${_quiz.rounds.length}',style:display(36),textAlign:TextAlign.center),

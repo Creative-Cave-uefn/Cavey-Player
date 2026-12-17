@@ -24,11 +24,13 @@ class Source {
 // Реальный сценический псевдоним с запятой: нельзя делить его на Tyler / The Creator.
 final _tylerCreator = RegExp(r'\btyler\s*,?\s*the\s+creator\b', caseSensitive: false);
 const _tylerCreatorToken = '\u0002cavey-tyler-creator\u0002';
+final _kingGizzard = RegExp(r'\bking\s+gizzard\s*(?:&|,|and)\s*the\s+lizard\s+wizard\b', caseSensitive: false);
+const _kingGizzardToken = '\u0002cavey-king-gizzard\u0002';
 
 /// Единое написание артиста для показа и группировки: теги из разных
 /// источников часто используют Tyler The Creator и Tyler, The Creator.
 String canonicalArtistName(String raw) =>
-    raw.trim().replaceAll(_tylerCreator, 'Tyler, The Creator');
+    raw.trim().replaceAll(_tylerCreator, 'Tyler, The Creator').replaceAll(_kingGizzard, 'King Gizzard & the Lizard Wizard');
 
 // Разделители соавторов в поле «исполнитель»: «A, B», «A feat. B», «A & B», «A x B».
 // «&» и «x» — только с пробелами вокруг, чтобы не резать «AC/DC» и «A&B».
@@ -42,16 +44,21 @@ final _featInTitle = RegExp(r'[\(\[]\s*(?:feat\.?|ft\.?|featuring|при\s+уч\
 
 /// Отдельные исполнители трека: из поля «исполнитель» и из «(feat. …)» в названии.
 /// Повторы убираются без учёта регистра, порядок как в тегах.
-List<String> splitArtists(String artist, [String title = '']) {
+List<String> splitArtists(String artist, [String title = '', bool manual = false]) {
   final out = <String>[];
   final seen = <String>{};
   void add(String raw) {
     // Temporarily protect the comma inside this artist name. Other comma-
     // separated collaborations still work: «Tyler, The Creator, Kali Uchis».
-    final protected = raw.replaceAll(_tylerCreator, _tylerCreatorToken);
-    for (final part in protected.split(_artistSep)) {
+    final protected = raw.replaceAll(_tylerCreator, _tylerCreatorToken).replaceAll(_kingGizzard, _kingGizzardToken);
+    // In the manual editor commas separate artists; an ampersand can be
+    // part of the selected/created artist's name. Imported tags keep the old rules.
+    final separator = manual && raw == artist
+        ? RegExp(r'\s*(?:,|;|\s/\s|\s(?:feat\.?|ft\.?|featuring|при\s+уч\.?|x|×|vs\.?)\s)\s*',caseSensitive:false)
+        : _artistSep;
+    for (final part in protected.split(separator)) {
       final name = canonicalArtistName(part.replaceAll(
-          _tylerCreatorToken, 'Tyler, The Creator'));
+          _tylerCreatorToken, 'Tyler, The Creator').replaceAll(_kingGizzardToken, 'King Gizzard & the Lizard Wizard'));
       if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
       out.add(name);
     }
@@ -123,7 +130,10 @@ class Track {
       : 'Неизвестный исполнитель';
 
   /// Каждый исполнитель отдельно (для страниц исполнителей и ссылок)
-  late final List<String> artists = artist.isEmpty ? const ['Неизвестный исполнитель'] : splitArtists(artist, title);
+  bool manualArtist = false;
+  bool manualAlbumArtist = false;
+  late final List<String> artists = artist.isEmpty ? const ['Неизвестный исполнитель'] : splitArtists(artist, title, manualArtist);
+  List<String> get albumArtists => splitArtists(albumArtist, '', manualAlbumArtist);
   String get displayAlbum => album.isNotEmpty ? album : (path.isNotEmpty ? path.split('/').last : 'Без альбома');
   String? assignedAlbum;
   String get albumKey => assignedAlbum ??
@@ -564,6 +574,8 @@ class LibraryData {
       }
     }
     final n = Track.fromJson(id, j);
+    n.manualArtist = e.containsKey('a');
+    n.manualAlbumArtist = e.containsKey('aa');
     if ((e['release'] ?? '').isNotEmpty) n.assignedAlbum=e['release'];
     final d = int.tryParse(e['d'] ?? '');
     n.durationMs = (d != null && d > 0) ? d : null;

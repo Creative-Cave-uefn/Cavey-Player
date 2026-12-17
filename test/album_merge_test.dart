@@ -109,6 +109,12 @@ void main() {
     expect(second.displayArtist, 'Tyler, The Creator');
   });
 
+  test('album artist spelling variants do not produce duplicate links', () {
+    final g = groups([t('A', 'Tomáš Dvořák', 'Machinarium', aa: 'Tomáš Dvorák')]);
+    final a = buildAlbum(g.keys.toList(), g);
+    expect(a.artists, ['Tomáš Dvořák']);
+  });
+
   test('Ключ после правки исполнителя альбома', () {
     final x = t('1', 'Lyn', 'P5');
     expect(x.albumKeyWith(newAlbumArtist: 'ATLUS'), 'atlus\u0001p5');
