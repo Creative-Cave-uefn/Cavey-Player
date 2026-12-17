@@ -154,7 +154,7 @@ class Lyrics {
   // Provider credits, artist headings and inline artist prefixes are metadata.
   // Match inline names against the recording's known artists (or explicit agents)
   // rather than stripping arbitrary sung phrases that contain a colon.
-  Lyrics withoutCredits(Iterable<String> artists) {
+  Lyrics withoutCredits(Iterable<String> artists, {String? title}) {
     String key(String s) => s.replaceAll(RegExp(r'[\u200b-\u200f\u202a-\u202e\u2060\ufeff]'), '').replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
     final known = {for (final a in artists) if (key(a).isNotEmpty) key(a): a.trim()};
     final credit = RegExp(
@@ -165,6 +165,14 @@ class Lyrics {
     final section = RegExp(r'^\s*\[(?:intro|outro|verse(?:\s+\d+)?|chorus(?:\s+\d+)?|pre[- ]chorus|post[- ]chorus|bridge|interlude|instrumental|refrain|hook|breakdown)(?:\s*[:：]\s*[^\]]+)?\]\s*$',caseSensitive:false);
     final prefix = RegExp(r'^\s*[\[\(]?\s*([^:\r\n：]{1,60}?)\s*[:：]\s*[\]\)]?\s*');
     final heading = RegExp(r'^\s*[\[\(]([^\]\)\r\n]{1,60})[\]\)]\s*$');
+    String headerKey(String s) => key(s).replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '');
+    final headers = <String>{};
+    if (title != null && title.trim().isNotEmpty) {
+      for (final a in known.values) {
+        headers.add(headerKey('$title $a'));
+        headers.add(headerKey('$a $title'));
+      }
+    }
     final result = <LyricLine>[];
     String? speaker;
     var changed = false;
@@ -173,6 +181,7 @@ class Lyrics {
       final normalized = clean.replaceAll('\u00a0', ' ');
       final untimed = line.words?.isEmpty ?? true;
       final early = line.at == null || line.at! <= const Duration(seconds: 15);
+      if (result.isEmpty && early && headers.contains(headerKey(normalized))) { changed = true; continue; }
       if (credit.hasMatch(normalized) || lrcMetadata.hasMatch(normalized) ||
           section.hasMatch(normalized) || (untimed && early && creditPhrase.hasMatch(normalized))) {
         changed = true; continue;
@@ -418,7 +427,7 @@ class LyricsService extends ChangeNotifier {
     if (refresh) _mem.remove(key);
     _failed.remove(key);
     final f = _load(key, t, duration, refresh).then((l) {
-      l = l?.withoutCredits([...t.artists, t.displayArtist]);
+      l = l?.withoutCredits([...t.artists, t.displayArtist], title: t.title);
       _mem[key] = l;
       if (duration <= Duration.zero && (l == null || (!l.instrumental && ExtraLyrics.quality(l) < 3))) {
         _noDuration.add(key);
@@ -468,7 +477,7 @@ class LyricsService extends ChangeNotifier {
     Map? bestRaw;
     void consider(Lyrics? candidate, Map raw, {bool publish = true}) {
       if (candidate == null) return;
-      candidate = candidate.withoutCredits([...t.artists, t.displayArtist]);
+      candidate = candidate.withoutCredits([...t.artists, t.displayArtist], title: t.title);
       if (candidate.lines.isEmpty && !candidate.instrumental) return;
       if (best != null && ExtraLyrics.quality(candidate) <= ExtraLyrics.quality(best!)) return;
       best = candidate;
@@ -505,7 +514,7 @@ class LyricsService extends ChangeNotifier {
           } else {
             cached = _mark(Lyrics.fromLrclib(j), j, duration);
           }
-          cached = cached?.withoutCredits([...t.artists, t.displayArtist]);
+          cached = cached?.withoutCredits([...t.artists, t.displayArtist], title: t.title);
           if (cached != null && (cached.lines.isNotEmpty || cached.instrumental)) {
             if (cached.instrumental || ExtraLyrics.quality(cached) >= 3) return cached;
             final next = DateTime.tryParse('${j['qualityRetryAfter']}');

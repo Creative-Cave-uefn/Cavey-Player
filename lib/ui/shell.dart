@@ -1405,11 +1405,15 @@ class _SideRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = selected ? C.text : C.muted;
-    final body = SidebarAction(
+    final body = TrackMenuHighlight(key: ValueKey(entry.target.id), builder: (context, menuOpen, changed) => SidebarAction(
       onTap: onTap,
-      onSecondaryTapUp: (d) => _showSideMenu(context, entry, d.globalPosition),
+      onSecondaryTapUp: (d) async {
+        changed(true);
+        try { await _showSideMenu(context, entry, d.globalPosition); }
+        finally { changed(false); }
+      },
       radius: 8,
-      background: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : Colors.transparent,
+      background: selected ? Color.alphaBlend(C.accent.withAlpha(32), C.raised) : menuOpen ? C.hover : Colors.transparent,
       child: Container(
         height: 46,
         padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 9),
@@ -1431,7 +1435,7 @@ class _SideRow extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
       child: compact ? Tooltip(message: entry.label, child: body) : body,
@@ -1468,10 +1472,15 @@ class _SideTiles extends StatelessWidget {
                 onDrop: onDrop,
                 child: Tooltip(
                 message: e.label,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
+                child: TrackMenuHighlight(key: ValueKey(e.target.id), builder: (context, menuOpen, changed) => SidebarAction(
+                  radius: 8,
+                  background: menuOpen ? C.hover : Colors.transparent,
                   onTap: () => nav.go(e.target),
-                  onSecondaryTapUp: (d) => _showSideMenu(context, e, d.globalPosition),
+                  onSecondaryTapUp: (d) async {
+                    changed(true);
+                    try { await _showSideMenu(context, e, d.globalPosition); }
+                    finally { changed(false); }
+                  },
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     DecoratedBox(
                       position: DecorationPosition.foreground,
@@ -1500,7 +1509,7 @@ class _SideTiles extends StatelessWidget {
                           style: const TextStyle(color: C.muted, fontSize: 12)),
                     ],
                   ]),
-                ),
+                )),
               ),
               ),
             ),

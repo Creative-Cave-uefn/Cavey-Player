@@ -18,7 +18,16 @@ class _PanelState extends State<QueuePanel>{
   bool history=false;
   Widget _history(AppServices app)=>StreamBuilder<int>(
     stream:Stream<int>.periodic(const Duration(minutes:1),(i)=>i),builder:(_,__){
-      final rows=app.player.recent24.where((r)=>app.lib.data.tracks.containsKey(r.$1)).toList();
+      final rows = <(String, int, int)>[];
+      for (final r in app.player.recent24) {
+        if (rows.isNotEmpty && rows.last.$1 == r.$1) {
+          final last = rows.removeLast();
+          rows.add((last.$1, last.$2, last.$3 + 1));
+        } else {
+          rows.add((r.$1, r.$2, 1));
+        }
+      }
+      rows.removeWhere((r) => !app.lib.data.tracks.containsKey(r.$1));
       if(rows.isEmpty)return const Center(child:Text('За последние 24 часа прослушиваний нет'));
       return ListView.builder(
         key: const PageStorageKey('queue:history'),
@@ -29,6 +38,7 @@ class _PanelState extends State<QueuePanel>{
         return _QueueRow(
           key: ValueKey('history:${row.$1}:${row.$2}'),
           track: t,
+          historyCount: row.$3,
           onTap: () => app.player.playTracks([t], 0),
           historyTime: '${time.hour.toString().padLeft(2, "0")}:${time.minute.toString().padLeft(2, "0")}',
         );
@@ -148,14 +158,16 @@ class _PanelState extends State<QueuePanel>{
           return Container(
             key: ValueKey('h${e.userHeader}'),
             child: e.userHeader
-                ? title('Далее в очереди',
+                ? TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1), duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic,
+                    builder: (_, v, child) => ClipRect(child: Align(heightFactor: v, alignment: Alignment.topCenter, child: Opacity(opacity: v, child: child))),
+                    child: title('Очередь',
                     trailing: user > 0
                         ? TextButton(
                             onPressed: p.clearUserQueue,
                             style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: C.muted),
                             child: const Text('Очистить очередь', style: TextStyle(fontSize: 13)),
                           )
-                        : null)
+                        : null))
                 : title(p.feeder != null ? 'Далее в волне' : 'Далее'),
           );
         }
@@ -193,10 +205,11 @@ class _QueueRow extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onRemove;
   final String? historyTime;
+  final int historyCount;
 
   /// В джеме: кто добавил трек в очередь (почта); аватарка стоит справа от трека
   final String? adder;
-  const _QueueRow({super.key, required this.track, this.current = false, this.playing = false, this.onTap, this.onRemove, this.adder, this.historyTime});
+  const _QueueRow({super.key, required this.track, this.current = false, this.playing = false, this.onTap, this.onRemove, this.adder, this.historyTime, this.historyCount = 1});
 
   @override
   State<_QueueRow> createState() => _QueueRowState();
@@ -230,7 +243,7 @@ class _QueueRowState extends State<_QueueRow> {
             const SizedBox(width: 12),
             Expanded(
               child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(t.title,
+                Text(widget.historyCount > 1 ? '${t.title} (${widget.historyCount})' : t.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: widget.current ? C.accent : C.text)),

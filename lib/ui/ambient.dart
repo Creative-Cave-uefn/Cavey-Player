@@ -426,7 +426,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   void _updateTicker({bool settled = false}) {
     final t = _ticker;
     if (t == null) return;
-    final still = AmbientScope.mode.value == 'still';
+    final still = !_isFields && AmbientScope.mode.value == 'still';
     final paused = !(_player?.playing ?? true) && (settled || _settled);
     final mute = _hidden || _reduceMotion || still || paused || AmbientScope.suspended.value || windowAway.value || (_isFields && (_fields.quality == FieldQuality.still || _fields.quality == FieldQuality.off));
     if (!mute) _settled = false;
@@ -448,7 +448,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _fields.quality = FieldQuality.parse(AmbientScope.quality.value);
     final t = _ticker;
     if (t is CappedTicker) {
-      t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 66000);
+      t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 33333);
     }
     _updateTicker();
     if (_sourceFieldsOnly != null && _sourceFieldsOnly != _isFields) {
@@ -531,7 +531,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     final p = _player;
     final box = context.findRenderObject();
     if (p == null || box is! RenderBox || !box.hasSize) return;
-    _fields.reducedMotion = _reduceMotion || AmbientScope.mode.value == 'still';
+    _fields.reducedMotion = _reduceMotion;
     if (_fields.quality == FieldQuality.off) {
       if (_fields.frame.value != null) {
         final old = _fields.frame.value;
@@ -548,12 +548,12 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   void _onTick(Duration elapsed) {
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     // И2: 20 кадров в секунду (в спокойном режиме — 12): движение медленное, разницы почти не видно
-    final calm = AmbientScope.mode.value == 'calm';
+    final calm = AmbientScope.mode.value == 'calm' || (_isFields && AmbientScope.mode.value == 'still');
     // «Живой свет» — своя частота по настройке качества
     final fields = _isFields;
-    final fps = fields ? _fields.quality.fps : 15;
+    final fps = fields ? _fields.quality.fps : 30;
     // Тикер сам ограничен; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
-    if (dt < (calm ? 1 / 9 : 1 / (fps + 3))) return;
+    if (dt < 1 / (fps + 3)) return;
     _lastTick = elapsed;
     final p = _player;
     if (p == null) return;
@@ -666,7 +666,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     _sync();
     _trackTempo();
     // Фон: кадры не чаще 15 раз в секунду, и между ними приложение спит
-    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 66))..start();
+    _ticker = CappedTicker(_onTick, interval: const Duration(milliseconds: 33))..start();
     _styleChanged();
     WidgetsBinding.instance.addObserver(this);
   }

@@ -341,10 +341,11 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
               IgnorePointer(ignoring:!draft.enabled,child:GlassSelect<String>(width:360,value:draft.preset,
                 options:const [('classic','Classic'),('fluid','Fluid'),('cavey','Cavey Live'),('cinema','Cinema'),('pulse','Pulse'),('bloom','Adaptive Bloom'),('custom','Custom')],
                 onChanged:(v){if(draft.preset=='custom')custom=draft.selected;set(preset:v,selected:v=='custom'?custom:LiveLyricsOptions.defaults(v));})),
+              const SizedBox(height: 14),
               Text('Интенсивность: ${(draft.intensity * 100).round()}%'),
               Slider(value: draft.intensity, onChanged: draft.enabled ? (v) => set(intensity: v) : null),
               const Text('Наведите на текст для демонстрации эффекта',style:TextStyle(color:C.muted,fontSize:12)),
-              for (final effect in LiveLyricsOptions.effects.entries)
+              for (final effect in LiveLyricsOptions.effects.entries) ...[
                 CheckboxListTile(contentPadding: EdgeInsets.zero, dense: true,
                   title: _EffectDemo(effect.key,effect.value), value: draft.selected.contains(effect.key),
                   onChanged: !draft.enabled ? null : (v) {
@@ -352,7 +353,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                     if (v == true) { selected.add(effect.key); } else { selected.remove(effect.key); }
                     set(preset: 'custom', selected: selected);
                   }),
-              if (draft.selected.contains('rhythm')) ...[
+              if (effect.key == 'rhythm' && draft.selected.contains('rhythm')) ...[
                 const Divider(),
                 Text('Амплитуда волны: ${draft.waveAmplitude.toStringAsFixed(1)} px'),
                 Slider(min: 0, max: 5, divisions: 20, value: draft.waveAmplitude,
@@ -361,7 +362,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                 Slider(min: 60, max: 400, divisions: 34, value: draft.waveSmoothing,
                   onChanged: draft.enabled ? (v) => set(waveSmoothing: v) : null),
               ],
-              if (draft.selected.contains('adaptive')) ...[
+              if (effect.key == 'adaptive' && draft.selected.contains('adaptive')) ...[
                 const Divider(),
                 const Text('Параметры адаптивной анимации', style: TextStyle(fontWeight: FontWeight.w600)),
                 for (final entry in AdaptiveLyricsTuning.specs.entries) ...[
@@ -377,6 +378,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
                 CheckboxListTile(contentPadding: EdgeInsets.zero, dense: true, title: const Text('Анимировать буквы бэк-вокала'),
                   value: draft.tuning.animateBackground, onChanged: draft.enabled ? (v) => set(tuning: draft.tuning.copyWith(animateBackground: v == true)) : null),
                 TextButton(onPressed: () => set(tuning: const AdaptiveLyricsTuning()), child: const Text('Сбросить параметры Bloom')),
+              ],
               ],
               const Text('Волна реагирует на удары и громкость аудио; BPM используется до готовности анализа. Тайминги текста не изменяются.',
                 style: TextStyle(color: C.faint, fontSize: 12)),
@@ -497,9 +499,18 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
       if (_player?.playing == true && !_ticker.isActive) _ticker.start();
     });
 
-    final agents = <String>[
-      for (final l in ly.lines) if (!l.background && l.speaker != null) l.speaker!,
-    ].toSet().toList();
+    final counts = <String, int>{};
+    for (final l in ly.lines) {
+      if (!l.background && l.speaker != null && l.text.trim().isNotEmpty) {
+        counts.update(l.speaker!, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final agents = counts.keys.toList();
+    final order = {for (var i = 0; i < agents.length; i++) agents[i]: i};
+    agents.sort((a, b) {
+      final n = counts[b]!.compareTo(counts[a]!);
+      return n != 0 ? n : order[a]!.compareTo(order[b]!);
+    });
     return Column(children: [
       _again(),
       Expanded(child: _fade(NotificationListener<UserScrollNotification>(
@@ -669,8 +680,8 @@ class _LyricLineState extends State<_LyricLine> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         widget.options.has('depth') ? _focus(now || tail ? 0 : (off == 0 ? 1 : off), row) : row,
         // К4: долгий проигрыш между строками — три дышащие точки
-        if (widget.options.has('breaks') && widget.karaoke && i == widget.active.idx && !line.background && i + 1 < lines.length && lines[i + 1].at != null)
-          _BreakDots(words: words, end: line.vocalEnd, next: lines[i + 1].at!, player: widget.player, intensity: widget.options.intensity, gapSeconds: widget.options.has('adaptive') ? widget.options.tuning.get('gap') : 4),
+        if (widget.options.has('breaks') && widget.karaoke && (i == widget.active.idx || i == widget.active.idx - 1) && !line.background && i + 1 < lines.length && lines[i + 1].at != null)
+          _BreakDots(words: words, end: line.vocalEnd, next: lines[i + 1].at!, player: widget.player, intensity: widget.options.intensity, gapSeconds: widget.options.has('adaptive') ? widget.options.tuning.get('gap') : 4, active: i == widget.active.idx, right: widget.right, big: big),
       ]),
     );
   }
@@ -685,7 +696,8 @@ class _BreakDots extends StatefulWidget {
   final Duration? end;
   final double intensity;
   final double gapSeconds;
-  const _BreakDots({required this.words, required this.end, required this.next, required this.player, required this.intensity, required this.gapSeconds});
+  final bool active, right, big;
+  const _BreakDots({required this.words, required this.end, required this.next, required this.player, required this.intensity, required this.gapSeconds, required this.active, required this.right, required this.big});
 
   @override
   State<_BreakDots> createState() => _BreakDotsState();
@@ -730,20 +742,28 @@ class _BreakDotsState extends State<_BreakDots> with CappedTickerProviderStateMi
     final next = widget.next;
     if (next - from < Duration(milliseconds: (widget.gapSeconds * 1000).round())) return const SizedBox.shrink();
     final p = widget.player.now();
-    if (p < from) return const SizedBox.shrink();
+    final visible = widget.active && p >= from && p < next;
     final prog = ((p - from).inMilliseconds / (next - from).inMilliseconds).clamp(0.0, 1.0);
     final breathe = 1 + 0.15 * widget.intensity * math.sin(p.inMilliseconds / 350);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: Row(children: [
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: visible ? 1.0 : 0.0),
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeInOut,
+      builder: (context, amount, child) => ClipRect(child: Align(
+        heightFactor: amount, alignment: Alignment.topCenter,
+        child: Opacity(opacity: amount, child: child),
+      )),
+      child: Padding(
+      padding: const EdgeInsets.fromLTRB(8, 3, 8, 5),
+      child: Row(mainAxisAlignment: widget.right ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
         for (var k = 0; k < 3; k++)
           Padding(
             padding: const EdgeInsets.only(right: 10),
             child: Transform.scale(
               scale: breathe,
               child: Container(
-                width: 14,
-                height: 14,
+                width: widget.big ? 9 : 6,
+                height: widget.big ? 9 : 6,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: Colors.white.withValues(alpha: 0.25 + 0.75 * (prog * 3 - k).clamp(0.0, 1.0)),
@@ -752,6 +772,7 @@ class _BreakDotsState extends State<_BreakDots> with CappedTickerProviderStateMi
             ),
           ),
       ]),
+      ),
     );
   }
 }

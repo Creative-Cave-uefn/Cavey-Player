@@ -61,7 +61,7 @@ Future<void> showCollectionMenu(BuildContext context, Offset at, {Playlist? play
       }
       final shuffle = v == 'shuffle';
       if (app.player.shuffle != shuffle) app.player.toggleShuffle();
-      app.player.playTracks(list, shuffle ? DateTime.now().microsecond % list.length : 0);
+      app.player.playTracks(list, shuffle ? DateTime.now().microsecond % list.length : 0, playlistId: p?.id);
     case 'edit':
       if (p != null) {
         final t = lib.playlistTracks(p.id);

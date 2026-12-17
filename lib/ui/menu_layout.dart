@@ -296,6 +296,12 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
         )),
       ),
 
+      const SizedBox(height: 8),
+      Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+        onPressed: () { _layout = MenuLayout({}); _save(); },
+        icon: const Icon(Icons.restart_alt_rounded, size: 18),
+        label: const Text('Вернуть по умолчанию'),
+      )),
     ]);
     final available = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('Доступные действия', style: display(18)),
@@ -313,14 +319,7 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
     ]);
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        const Spacer(),
-        TextButton.icon(
-          onPressed: () { _layout = MenuLayout({}); _save(); },
-          icon: const Icon(Icons.restart_alt_rounded, size: 18),
-          label: const Text('Сбросить'),
-        ),
-      ]),
+
 
       SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Стиль Windows 11 для меню и списков'),
         value: prefs.win, onChanged: (v) { prefs.win = v; _save(); }),
@@ -336,7 +335,7 @@ class _MenuLayoutSettingsState extends State<MenuLayoutSettings> {
             children: [preview, const SizedBox(height: 20), available]);
         }
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 300, child: preview),
+          Expanded(child: preview),
           const SizedBox(width: 20),
           Expanded(child: available),
         ]);

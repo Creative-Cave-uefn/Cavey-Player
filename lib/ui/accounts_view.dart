@@ -1592,10 +1592,10 @@ class _LookSectionState extends State<_LookSection> {
         Expanded(child: first), const SizedBox(width: 14), Expanded(child: second),
       ]);
     });
-    Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change) =>
+    Widget dropdown(String title, String current, List<(String, String)> options, void Function(String) change, {Set<String> disabled = const {}}) =>
       Padding(padding: const EdgeInsets.only(bottom: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(title, style: const TextStyle(color: C.muted)),
-        if(options.isNotEmpty)GlassSelect<String>(key:ValueKey('appearance-dropdown:$title'),width:320,value:options.any((o)=>o.$1==current)?current:options.first.$1,options:options,onChanged:change),
+        if(options.isNotEmpty)GlassSelect<String>(key:ValueKey('appearance-dropdown:$title'),width:320,value:options.any((o)=>o.$1==current)?current:options.first.$1,options:options,onChanged:change,disabled:disabled),
       ]));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -1612,7 +1612,13 @@ class _LookSectionState extends State<_LookSection> {
                 section('Фон', [
         dropdown('Тип фона', style, const [('fields', 'Живой свет'), ('aura', 'Цвета обложки'),
           ('cover', 'Размытая обложка'), ('prism', 'Призма')], (id) {
-          setState(() => settings.view['ambient.style'] = id);
+          setState(() {
+            settings.view['ambient.style'] = id;
+            if (id == 'fields' && AmbientScope.modeOf(settings) == 'still') {
+              settings.view['ambient.mode'] = 'calm';
+              AmbientScope.mode.value = 'calm';
+            }
+          });
           AmbientScope.style.value = id;
           _applyThemeAccent(app);
         }),
@@ -1629,30 +1635,25 @@ class _LookSectionState extends State<_LookSection> {
         if (!fields) slider('Контраст', 'ambient.contrast', contrast, .5, 1.8, null),
         if (fields) ...[
           slider('Зернистость', 'fields.grain', value('fields.grain'), 0, 2, null),
-          ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Дополнительная оптика'), children: [
-            slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, null),
-          ]),
+          slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, null),
         ],
               ]),
                 section('Движение и качество', [
-        dropdown('Движение фона', AmbientScope.modeOf(settings),
+        dropdown('Движение фона', fields && AmbientScope.modeOf(settings) == 'still' ? 'calm' : AmbientScope.modeOf(settings),
           const [('live', 'Живое'), ('calm', 'Спокойное'), ('still', 'Неподвижное')], (id) {
           setState(() => settings.view['ambient.mode'] = id);
           AmbientScope.mode.value = id;
           save();
-        }),
+        }, disabled: fields ? const {'still'} : const {}),
         if (fields) slider('Реакция на музыку', 'fields.musicReaction', settings.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble(), 0, 2, null),
-        if (fields) ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Качество рендеринга'),
-          subtitle: Text(FieldQuality.parse(settings.view['ambient.quality']).label),
-          children: [
-            dropdown('Профиль качества', FieldQuality.parse(settings.view['ambient.quality']).name,
-              [for (final q in FieldQuality.values) (q.name, q.label)], (id) {
-                setState(() => settings.view['ambient.quality'] = id);
-                AmbientScope.quality.value = id;
-                save();
-              }),
-
-          ]),
+        if (fields) dropdown('Профиль качества', FieldQuality.parse(settings.view['ambient.quality']).name,
+          [for (final q in FieldQuality.values) (q.name, q.label)], (id) {
+            setState(() => settings.view['ambient.quality'] = id);
+            AmbientScope.quality.value = id;
+            save();
+          }),
+        if (fields) slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2, null,
+          enabled: FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off),
               ]),
               );
             case AppearanceSection.interface:
@@ -1665,9 +1666,6 @@ class _LookSectionState extends State<_LookSection> {
                 section('Стекло', [
         slider('Фактура поверхности', 'fields.glassGrain', value('fields.glassGrain'), 0, 2, 'Мелкое зерно панелей и нижнего плеера.'),
         slider('Матовость', 'fields.frost', value('fields.frost'), 0, 2, 'Рассеивание света и шероховатость; также меняет размытие всплывающих окон.'),
-        slider('Преломление', 'fields.refraction', value('fields.refraction'), 0, 2,
-          'Преломление живого света в фасках плеера и боковой панели. Доступно только с включённым «Живым светом».',
-          enabled: fields && FieldQuality.parse(settings.view['ambient.quality']) != FieldQuality.off),
         slider('Прозрачность', 'fields.transmission', value('fields.transmission', 1.25), 0, 1.25,
           'От плотной поверхности до прозрачного стекла. Работает и с другими типами фона.'),
               ]),
@@ -2128,9 +2126,10 @@ class HintSwitch extends StatelessWidget {
 class GlassSelect<T> extends StatefulWidget {
   final T value;
   final List<(T, String)> options;
+  final Set<T> disabled;
   final ValueChanged<T> onChanged;
   final double width;
-  const GlassSelect({super.key, required this.value, required this.options, required this.onChanged, this.width = 200});
+  const GlassSelect({super.key, required this.value, required this.options, required this.onChanged, this.width = 200, this.disabled = const {}});
 
   @override
   State<GlassSelect<T>> createState() => _GlassSelectState<T>();
@@ -2150,6 +2149,7 @@ class _GlassSelectState<T> extends State<GlassSelect<T>> {
       items: [
         for (final (id, label) in widget.options)
           PopupMenuItem<T>(
+            enabled: !widget.disabled.contains(id),
             value: id,
             child: Row(children: [
               Expanded(child: Text(label, style: TextStyle(fontWeight: id == widget.value ? FontWeight.w700 : FontWeight.w400))),

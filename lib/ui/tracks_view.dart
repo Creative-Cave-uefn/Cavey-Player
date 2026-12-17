@@ -1709,6 +1709,11 @@ Future<void> showTrackMenu(BuildContext context, Track track, String? playlistId
 
 List<PopupMenuEntry<String>> trackMenuItems(BuildContext context, Track track, String? playlistId,
     {bool canSelect = false, bool selected = false, String? openPlaylist, List<Track> Function()? group}) {
+  final app = Services.of(context);
+  final source = app.player.sourcePlaylist;
+  // Offer the actual playback source only for tracks belonging to it.
+  openPlaylist ??= playlistId ?? (source != null &&
+      (app.player.current?.id == track.id || app.lib.playlistTracks(source).any((t) => t.id == track.id)) ? source : null);
   final names = track.artists;
   final groupSize = group?.call().length ?? 1;
   final liked = Services.of(context).lib.isLiked(track.id);

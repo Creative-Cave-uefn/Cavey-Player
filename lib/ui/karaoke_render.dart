@@ -11,13 +11,14 @@ class KaraokeLayout {
   final TextPainter text;
   final TextPainter? glow;
   final List<List<ui.TextBox>> boxes;
+  final List<(Rect, int, int)> motionBoxes;
   final Map<int,List<AdaptiveGlyph>> adaptive;
   final double width,height,fontSize,edgeWidth;
   final Rect inkBounds;
   final Duration finishAt;
   final bool right;
   ui.Picture? finished;
-  KaraokeLayout._(this.text,this.glow,this.boxes,this.adaptive,this.width,
+  KaraokeLayout._(this.text,this.glow,this.boxes,this.motionBoxes,this.adaptive,this.width,
     this.height,this.fontSize,this.edgeWidth,this.inkBounds,this.finishAt,this.right);
 
   factory KaraokeLayout.build(String value,List<KWord> words,TextStyle style,
@@ -52,7 +53,18 @@ class KaraokeLayout {
       ink=ink==null?r:ink.expandToInclude(r);
     }
     final settle=plan.isEmpty||tuning==null?Duration.zero:Duration(milliseconds:tuning.release.round());
-    return KaraokeLayout._(text,glow,boxes,plan,width,text.height,fontSize,
+    final motionBoxes = <(Rect, int, int)>[];
+    // Whole lexical words for scale/lift, grapheme positions for wave.
+    final wave = options?.has('rhythm') == true;
+    final units = wave ? RegExp(r'[^\s]', unicode: true) : RegExp(r'\S+');
+    for (final m in units.allMatches(value)) {
+      final indices = [for (var i = 0; i < words.length; i++) if (words[i].from < m.end && words[i].to > m.start) i];
+      if (indices.isEmpty) continue;
+      for (final b in text.getBoxesForSelection(TextSelection(baseOffset: m.start, extentOffset: m.end))) {
+        if (b.right > b.left) motionBoxes.add((b.toRect(), indices.first, indices.last));
+      }
+    }
+    return KaraokeLayout._(text,glow,boxes,motionBoxes,plan,width,text.height,fontSize,
       fontSize*(tuning == null ? 0.45 :tuning.get('edge')/100),
       ink??Rect.fromLTWH(0,0,width,text.height),end+settle,right);
   }
@@ -95,58 +107,66 @@ class KaraokePainter extends CustomPainter {
       WidgetsBinding.instance.addPostFrameCallback((_)=>onDone());
       return;
     }
-    var pulse=0.0,gate=0.0,adaptive=0.0;
-    for(var k=0;k<words.length;k++){
-      final w=words[k],ms=(words[k].end-words[k].start).inMicroseconds/1000;
-      final g=LyricsMotion.wordGate((t-w.start).inMicroseconds/1000,ms);
-      gate=math.max(gate,g);
-      if(ms>=650)pulse=math.max(pulse,g);
-      if(has('adaptive')){
-        final tuning=options!.tuning;
-        for(final glyph in layout.adaptive[k]??const <AdaptiveGlyph>[]){
-          adaptive=math.max(adaptive,glyph.envelopeAt(t,tuning)*tuning.strength(glyph.groupMs));
+    final moving = has('scale') || has('emphasis') || has('rhythm');
+    if (!moving || layout.motionBoxes.isEmpty) {
+      _paintText(canvas,t,0);
+      return;
+    }
+    // Record the shaped and colored paragraph once, without the glow.
+    // Transform only the selected glyph/word region, leaving others still.
+    final recorder = ui.PictureRecorder();
+    _paintText(Canvas(recorder), t, 0, allowGlow: false);
+    final picture = recorder.endRecording();
+    if (has('glow')) _paintGlow(canvas, t, 0);
+    final excluded = Path();
+    final parts = <(Rect, double, double)>[];
+    for (var k = 0; k < layout.motionBoxes.length; k++) {
+      final (r, first, last) = layout.motionBoxes[k];
+      final start = words[first].start, end = words[last].end;
+      final ms = (end - start).inMicroseconds / 1000;
+      final gate = LyricsMotion.wordGate((t-start).inMicroseconds/1000, ms);
+      var accent = ms >= 650 ? gate : 0.0;
+      if (has('adaptive')) {
+        final tuning = options!.tuning;
+        for (var i = first; i <= last; i++) {
+          for (final glyph in layout.adaptive[i] ?? const <AdaptiveGlyph>[]) {
+            accent = math.max(accent, glyph.envelopeAt(t, tuning) * tuning.strength(glyph.groupMs));
+          }
         }
       }
+      final scaleAmount = has('adaptive') ? options!.tuning.get('scale') / 100 : .08;
+      final liftAmount = has('adaptive') ? options!.tuning.get('lift') / 100 : .10;
+      final scale = has('scale') ? 1 + scaleAmount * (has('adaptive') ? accent : gate) * strength : 1.0;
+      final lift = has('emphasis') ? -layout.fontSize * liftAmount * accent * strength : 0.0;
+      final wave = has('rhythm') ? math.sin(t.inMicroseconds/1000000*2*math.pi*1.2-k*.65) *
+          (options?.waveAmplitude??2)*strength*waveEnergy().clamp(0.0,1.0)*gate : 0.0;
+      if ((scale-1).abs() < .001 && (lift+wave).abs() < .01) continue;
+      final rect = Rect.fromLTRB(r.left, r.top-2, r.right, r.bottom+2);
+      excluded.addRect(rect);
+      parts.add((rect, scale, lift+wave));
     }
-    final motion=(has('adaptive')?adaptive:pulse)*strength;
-    final requested=has('adaptive')?options!.tuning.get('scale')/100:.08;
-    final room=layout.inkBounds.width<=0?1.0:math.max(1.0,layout.width/layout.inkBounds.width);
-    final scale=has('scale')?math.min(room,1+math.min(.045,requested)*motion):1.0;
-    final liftFactor=has('adaptive')?options!.tuning.get('lift')/100:.06;
-    final lift=has('emphasis')?-math.min(3.0,layout.fontSize*liftFactor)*motion:0.0;
-    final wave=has('rhythm')?
-      math.sin(t.inMicroseconds/1000000*2*math.pi*1.2)*
-      (options?.waveAmplitude??2)*strength*waveEnergy().clamp(0.0,1.0)*gate:0.0;
-    final anchor=Offset(layout.right?layout.width:0,layout.height/2);
     canvas.save();
-    canvas.translate(anchor.dx,anchor.dy+lift+wave);
-    canvas.scale(scale);
-    canvas.translate(-anchor.dx,-anchor.dy);
-    _paintText(canvas,t,motion);
+    canvas.clipPath(Path.combine(PathOperation.difference,
+      Path()..addRect(layout.inkBounds.inflate(layout.fontSize)), excluded));
+    canvas.drawPicture(picture);
     canvas.restore();
+    for (final (r, scale, dy) in parts) {
+      canvas.save();
+      canvas.translate(r.center.dx, r.center.dy + dy);
+      canvas.scale(scale);
+      canvas.translate(-r.center.dx,-r.center.dy);
+      canvas.clipRect(r, doAntiAlias:false);
+      canvas.drawPicture(picture);
+      canvas.restore();
+    }
+    picture.dispose();
   }
 
   /// Render the color sweep, then mask the entire color layer once with the
   /// original shaped paragraph. No glyph can be drawn twice at a boundary.
-  void _paintText(Canvas canvas,Duration t,double motion){
+  void _paintText(Canvas canvas,Duration t,double motion,{bool allowGlow=true}){
     final l=layout;
-    var total=0.0,sung=0.0;
-    for(var k=0;k<words.length;k++){
-      final width=l.boxes[k].fold<double>(0,(n,b)=>n+b.right-b.left);
-      total+=width;
-      sung+=width*progress(words[k],t);
-    }
-    final fraction=total>0?(sung/total).clamp(0.0,1.0).toDouble():0.0;
-    final glow=l.glow;
-    if(glow!=null&&fraction>0){
-      final amount=(.22*LyricsMotion.smoothstep(fraction)+.30*motion)*strength;
-      if(amount>.001){
-        canvas.saveLayer(l.inkBounds.inflate(l.fontSize*.7),
-          Paint()..color=Colors.white.withValues(alpha:amount.clamp(0.0,1.0).toDouble()));
-        glow.paint(canvas,Offset.zero);
-        canvas.restore();
-      }
-    }
+    if (allowGlow) _paintGlow(canvas, t, motion);
     // Without fluid fill, the active lyric is lit as a complete line.
     // Native word/syllable timings still drive glow and motion independently.
     if (!soft) {
@@ -194,6 +214,27 @@ class KaraokePainter extends CustomPainter {
     l.text.paint(canvas,Offset.zero);
     canvas.restore();
     canvas.restore();
+  }
+
+  void _paintGlow(Canvas canvas, Duration t, double motion) {
+    final l = layout;
+    var total=0.0,sung=0.0;
+    for(var k=0;k<words.length;k++){
+      final width=l.boxes[k].fold<double>(0,(n,b)=>n+b.right-b.left);
+      total+=width;
+      sung+=width*progress(words[k],t);
+    }
+    final fraction=total>0?(sung/total).clamp(0.0,1.0).toDouble():0.0;
+    final glow=l.glow;
+    if(glow!=null&&fraction>0){
+      final amount=(.22*LyricsMotion.smoothstep(fraction)+.30*motion)*strength;
+      if(amount>.001){
+        canvas.saveLayer(l.inkBounds.inflate(l.fontSize*.7),
+          Paint()..color=Colors.white.withValues(alpha:amount.clamp(0.0,1.0).toDouble()));
+        glow.paint(canvas,Offset.zero);
+        canvas.restore();
+      }
+    }
   }
 
   ui.Picture _record(){
