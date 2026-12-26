@@ -234,13 +234,13 @@ jobs:
             exit $code
           }
 
-      - name: Проверить название процесса Windows
+      - name: Проверить название процесса и идентификатор профиля Windows
         shell: pwsh
         run: |
           $exe = Get-Item 'build/windows/x64/runner/Release/cave_player.exe'
           $version = $exe.VersionInfo
-          if ($version.FileDescription -ne 'Cavey' -or $version.ProductName -ne 'Cavey') {
-            throw "Unexpected Windows resource metadata: $($version.FileDescription) / $($version.ProductName)"
+          if ($version.FileDescription -ne 'Cavey' -or $version.ProductName -ne 'cave_player') {
+            throw "Unexpected Windows resource metadata (ProductName must stay cave_player to preserve AppData): $($version.FileDescription) / $($version.ProductName)"
           }
           Write-Output "FileDescription=$($version.FileDescription), ProductName=$($version.ProductName)"
 

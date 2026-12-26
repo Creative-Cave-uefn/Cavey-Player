@@ -14,6 +14,8 @@ class AppStore {
   AppStore.at(this.dir);
 
   static Future<AppStore> open() async {
+    // On Windows path_provider builds this path from EXE CompanyName and
+    // ProductName. Keep both stable across releases; FileDescription is cosmetic.
     final base = await getApplicationSupportDirectory();
     final d = Directory('${base.path}${Platform.pathSeparator}cave_player');
     await d.create(recursive: true);
