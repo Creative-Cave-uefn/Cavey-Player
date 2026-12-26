@@ -61,6 +61,7 @@ class TrayController with TrayListener, WindowListener {
   }
 
   String _signature = '';
+  String? _windowTitle;
 
   TrayController({
     required this.player,
@@ -78,12 +79,6 @@ class TrayController with TrayListener, WindowListener {
       trayManager.addListener(this);
       // Закрытие окна обрабатываем сами: прячем в трей или аккуратно выходим, сохранив всё нужное
       await windowManager.setPreventClose(true);
-      // A stable native window title keeps Windows app grouping independent of tracks.
-      try {
-        await windowManager.setTitle('Cavey');
-      } catch (e) {
-        AppLog.warn('Не удалось установить заголовок окна Cavey', e);
-      }
       windowManager.addListener(this);
       player.addListener(_refresh);
       _ready = true;
@@ -133,12 +128,23 @@ class TrayController with TrayListener, WindowListener {
         _refreshAgain = false;
         final t = player.current;
         final playing = player.playing;
-        final sig = '${t?.id}|$playing';
+        final title = t == null ? 'Cavey' : _short('Cavey — ${t.title} — ${t.displayArtist}', 160);
+        final sig = '${t?.id}|$title|$playing';
         if (sig == _signature) continue;
         _signature = sig;
         try {
-          // Track metadata belongs in the tray tooltip and Windows media session,
-          // not the HWND title. Do not disturb task-manager grouping on playback.
+          // The thumbnail title follows the selected track. Do not rename the
+          // window on pause/resume, buffering or repeated player notifications.
+          // Windows process display name comes from VERSIONINFO FileDescription.
+          if (_windowTitle != title) {
+            try {
+              await windowManager.setTitle(title);
+              _windowTitle = title;
+            } catch (e) {
+              AppLog.warn('Не удалось обновить заголовок окна', e);
+            }
+          }
+          if (_quitting || !_ready) break;
           await trayManager.setToolTip(t == null ? 'Cavey' : _tip(t, playing));
           if (_quitting || !_ready) break;
           await trayManager.setContextMenu(Menu(items: [

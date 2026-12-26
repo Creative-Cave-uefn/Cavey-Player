@@ -17,7 +17,10 @@ class TagChip extends StatelessWidget {
   final int state;
   final VoidCallback? onTap;
   final bool small;
-  const TagChip({super.key, required this.name, this.state = 0, this.onTap, this.small = true});
+  /// Collection pills take their natural size, wrapping only when the entire
+  /// name cannot fit in the viewport. Track-table pills stay single-line.
+  final bool fullName;
+  const TagChip({super.key, required this.name, this.state = 0, this.onTap, this.small = true, this.fullName = false});
 
   @override
   Widget build(BuildContext context) {
@@ -29,8 +32,9 @@ class TagChip extends StatelessWidget {
         onTap: onTap,
         hoverColor: C.hoverOverlay,
         child: Container(
-          height: small ? 24 : 30,
-          padding: EdgeInsets.symmetric(horizontal: small ? 8 : 11),
+          height: fullName ? null : (small ? 24 : 30),
+          constraints: fullName ? BoxConstraints(minHeight: small ? 24 : 30) : null,
+          padding: EdgeInsets.symmetric(horizontal: small ? 8 : 11, vertical: fullName ? 5 : 0),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(99),
             color: state == 1 ? C.accent.withValues(alpha: 0.16) : null,
@@ -41,7 +45,7 @@ class TagChip extends StatelessWidget {
             const SizedBox(width: 3),
             Flexible(
               child: Text(name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: small ? 12.5 : 14, color: C.text, height: 1.1)),
+                  maxLines: fullName ? null : 1, overflow: fullName ? TextOverflow.visible : TextOverflow.ellipsis, style: TextStyle(fontSize: small ? 12.5 : 14, color: C.text, height: 1.1)),
             ),
             if (state == 2) ...[
               const SizedBox(width: 3),

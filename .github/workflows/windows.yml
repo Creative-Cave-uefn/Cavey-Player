@@ -42,6 +42,7 @@ jobs:
           flutter create --platforms=windows --project-name cave_player --org app.caveplayer .
           Remove-Item test/widget_test.dart -ErrorAction SilentlyContinue
           Copy-Item assets/app_icon.ico windows/runner/resources/app_icon.ico -Force
+          ./tools/brand-windows-runner.ps1
           $main = 'windows/runner/main.cpp'
           (Get-Content $main) `
             -replace 'L"cave_player"', 'L"Cavey"' `
@@ -145,6 +146,7 @@ jobs:
           flutter create --platforms=windows --project-name cave_player --org app.caveplayer .
           Remove-Item test/widget_test.dart -ErrorAction SilentlyContinue
           Copy-Item assets/app_icon.ico windows/runner/resources/app_icon.ico -Force
+          ./tools/brand-windows-runner.ps1
           $main = 'windows/runner/main.cpp'
           (Get-Content $main) `
             -replace 'L"cave_player"', 'L"Cavey"' `
@@ -231,6 +233,16 @@ jobs:
             }
             exit $code
           }
+
+      - name: Проверить название процесса Windows
+        shell: pwsh
+        run: |
+          $exe = Get-Item 'build/windows/x64/runner/Release/cave_player.exe'
+          $version = $exe.VersionInfo
+          if ($version.FileDescription -ne 'Cavey' -or $version.ProductName -ne 'Cavey') {
+            throw "Unexpected Windows resource metadata: $($version.FileDescription) / $($version.ProductName)"
+          }
+          Write-Output "FileDescription=$($version.FileDescription), ProductName=$($version.ProductName)"
 
       - name: Сохранить кэш нативной сборки
         uses: actions/cache/save@v4

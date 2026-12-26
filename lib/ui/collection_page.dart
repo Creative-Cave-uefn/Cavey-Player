@@ -74,12 +74,11 @@ class CollectionPage extends StatelessWidget {
               kind: 3,
               tokens: [tagPinToken(t.id)],
               menu: (c, at) => showTagMenu(c, at, t.id),
-              chipWidth: (tagChipWidth(t.name) + 10).clamp(64.0, 260.0).toDouble(),
               chip: () => Tooltip(
                 message: '#${t.name} · ${countTracks(lib.tagCount(me ?? '', t.id))}',
                 child: GestureDetector(
                   onSecondaryTapUp: (d) => showTagMenu(context, d.globalPosition, t.id),
-                  child: TagChip(name: t.name, small: false, onTap: () => nav.go(Nav('tag', t.id))),
+                  child: TagChip(name: t.name, small: false, fullName: true, onTap: () => nav.go(Nav('tag', t.id))),
                 ),
               ),
               tile: (pinned, onDrop, token) => _Tile(
@@ -185,12 +184,11 @@ class CollectionPage extends StatelessWidget {
           else if (restTags.isNotEmpty)
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final e in restTags)
-                // A fixed natural-width wrapper also keeps drag feedback the
-                // size of its pill, not the width of the collection viewport.
-                SizedBox(width: e.chipWidth!, child: PinDrag(
+                PinDrag(
                   key: ValueKey('pin:${e.tokenIn(pinSet)}'),
-                  token: e.tokenIn(pinSet), onDrop: drop, child: e.chip!(),
-                )),
+                  token: e.tokenIn(pinSet), onDrop: drop,
+                  naturalWidth: true, child: e.chip!(),
+                ),
             ]),
           const SizedBox(height: 30),
           if (restAlbums.isNotEmpty) ...[
@@ -214,8 +212,7 @@ class _Item {
   final Future<void> Function(BuildContext, Offset) menu;
   final Widget Function(bool pinned, void Function(String, String) onDrop, String token) tile;
   final Widget Function()? chip;
-  final double? chipWidth;
-  const _Item({required this.kind, required this.tokens, required this.menu, required this.tile, this.chip, this.chipWidth});
+  const _Item({required this.kind, required this.tokens, required this.menu, required this.tile, this.chip});
 
   String tokenIn(Set<String> pins) => tokens.firstWhere(pins.contains, orElse: () => tokens.first);
 }

@@ -155,6 +155,7 @@ if ((Test-Path $exclude) -and -not (Select-String -Path $exclude -Pattern '^/win
 if ((Run 'flutter' @('create', '--platforms=windows', '--project-name', 'cave_player', '--org', 'app.caveplayer', '.')) -ne 0) { Fail 'flutter create не отработал. Подробности в build-log.txt' }
 Remove-Item 'test\widget_test.dart' -ErrorAction SilentlyContinue
 Copy-Item 'assets\app_icon.ico' 'windows\runner\resources\app_icon.ico' -Force
+& (Join-Path $root 'tools\brand-windows-runner.ps1')
 $mainCpp = 'windows\runner\main.cpp'
 $text = Get-Content $mainCpp -Raw
 $text = $text.Replace('L"cave_player"', 'L"Cavey"').Replace('Win32Window::Size size(1280, 720)', 'Win32Window::Size size(1240, 800)')

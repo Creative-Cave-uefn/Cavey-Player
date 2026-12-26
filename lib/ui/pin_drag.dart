@@ -12,8 +12,9 @@ class PinDrag extends StatelessWidget {
 
   /// Полоска-указатель, куда встанет пункт: слева у плиток или сверху у строк
   final bool vertical;
+  final bool naturalWidth;
   final void Function(String dragged, String target) onDrop;
-  const PinDrag({super.key, required this.token, required this.child, required this.onDrop, this.vertical = false});
+  const PinDrag({super.key, required this.token, required this.child, required this.onDrop, this.vertical = false, this.naturalWidth = false});
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +31,9 @@ class PinDrag extends StatelessWidget {
             feedback: Material(
               type: MaterialType.transparency,
               child: IgnorePointer(
-                child: Opacity(opacity: 0.85, child: SizedBox(width: w, child: child)),
+                child: Opacity(opacity: 0.85, child: naturalWidth
+                    ? ConstrainedBox(constraints: BoxConstraints(maxWidth: w), child: child)
+                    : SizedBox(width: w, child: child)),
               ),
             ),
             childWhenDragging: Opacity(opacity: 0.35, child: child),

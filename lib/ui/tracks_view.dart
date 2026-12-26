@@ -15,6 +15,7 @@ import '../core/pin_order.dart';
 import '../core/track_tags.dart';
 import '../core/track_table_layout.dart';
 import 'tags_ui.dart';
+import 'track_column_header.dart';
 import 'ambient.dart';
 import 'delete_dialog.dart';
 import 'library_tabs.dart';
@@ -984,40 +985,14 @@ class _TracksPageState extends State<TracksPage> {
         ]),
       );
     }
-    Widget column(String id) {
-      final width = layout.widths[id]!;
+    Widget columnLabel(String id, bool dragging) {
       final resize = id != 'likes';
       final inset = id == 'title' && !widget.albumDetail ? 54.0 : 0.0;
       final content = Padding(
-        padding: EdgeInsets.only(left: inset, right: resize ? 12 : 4),
+        padding: EdgeInsets.only(left: inset, right: resize ? 2 : 4),
         child: Align(alignment: Alignment.centerLeft, child: label(id)),
       );
-      return SizedBox(width: width, child: DragTarget<String>(
-        onWillAcceptWithDetails: (d) => d.data != id && layout.order.contains(d.data),
-        onAcceptWithDetails: (d) {
-          TrackColumns.preferences.value = TrackColumns.preferences.value.move(d.data, id);
-          TrackColumns.save(app);
-        },
-        builder: (context, over, _) => Stack(fit: StackFit.expand, children: [
-          if (over.isNotEmpty) ColoredBox(color: C.accent.withValues(alpha: .13)),
-          // The divider is a sibling, not a descendant of the draggable;
-          // it can resize without ever initiating a reorder.
-          Positioned.fill(right: resize ? 10 : 0, child: Draggable<String>(
-            data: id,
-            axis: Axis.horizontal,
-            affinity: Axis.horizontal,
-            maxSimultaneousDrags: 1,
-            feedback: Material(color: C.panel, borderRadius: BorderRadius.circular(5),
-              child: SizedBox(width: width, height: 32, child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Align(alignment: Alignment.centerLeft, child: Text(names[id]!, maxLines: 1, overflow: TextOverflow.ellipsis))))),
-            childWhenDragging: Opacity(opacity: .4, child: content),
-            child: Tooltip(message: names[id]!, child: content),
-          )),
-          if (resize) Positioned(right: 0, top: 0, bottom: 0, width: 10, child: _resizeHandle(id, layout)),
-          if (over.isNotEmpty) Positioned(left: 0, top: 0, bottom: 0, width: 2, child: ColoredBox(color: C.accent)),
-        ]),
-      ));
+      return dragging ? content : Tooltip(message: names[id]!, child: content);
     }
 
     return GestureDetector(
@@ -1029,7 +1004,16 @@ class _TracksPageState extends State<TracksPage> {
         child: Row(children: [
           const SizedBox(width: 48, child: Padding(padding: EdgeInsets.only(left: 12),
             child: Text('#', style: TextStyle(fontSize: 12, color: C.faint)))),
-          for (final id in layout.order) column(id),
+          TrackColumnHeader(
+            layout: layout,
+            labelBuilder: columnLabel,
+            resizeBuilder: (id) => _resizeHandle(id, layout),
+            titleOf: (id) => names[id]!,
+            onReorder: (from, to) {
+              TrackColumns.preferences.value = TrackColumns.preferences.value.move(from, to);
+              TrackColumns.save(app);
+            },
+          ),
           const Spacer(),
           const SizedBox(width: 40),
         ]),

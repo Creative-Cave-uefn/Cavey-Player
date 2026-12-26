@@ -166,6 +166,7 @@ Windows покажет синее окно SmartScreen («Неизвестный
 
 ```powershell
 flutter create --platforms=windows --project-name cave_player --org app.caveplayer .
+./tools/brand-windows-runner.ps1
 Remove-Item test/widget_test.dart
 flutter test
 flutter run -d windows --dart-define=GOOGLE_CLIENT_ID=... --dart-define=GOOGLE_CLIENT_SECRET=...

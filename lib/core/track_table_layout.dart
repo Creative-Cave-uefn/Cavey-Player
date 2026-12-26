@@ -85,5 +85,26 @@ class TrackTableLayout {
   final List<String> order;
   final Map<String, double> widths;
   const TrackTableLayout(this.order, this.widths);
+  /// Fixed content slots for a drag preview; hovering an animated header
+  /// does not alter this geometry.
+  String? columnAt(double x) {
+    if (x < 0) return null;
+    for (final id in order) {
+      final w = widths[id]!;
+      if (x < w) return id;
+      x -= w;
+    }
+    return null;
+  }
+
+  List<String> previewOrder(String from, String to) {
+    if (from == to || !order.contains(from) || !order.contains(to)) return order;
+    final next = List<String>.of(order);
+    final target = next.indexOf(to);
+    next.remove(from);
+    next.insert(target, from);
+    return next;
+  }
+
   double get width => TrackTablePreferences.fixedSpace + widths.values.fold(0.0, (a, b) => a + b);
 }
