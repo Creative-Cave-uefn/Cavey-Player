@@ -85,7 +85,8 @@ class _CollectionTrackSectionState extends State<_CollectionTrackSection> {
     final y = TextEditingController(text: year);
     var order = sort, rev = reverse, isGrid = grid, cached = offline, liked = onlyLiked;
     try {
-      final result = await showDialog<bool>(context: context, builder: (d) => StatefulBuilder(builder: (_, update) => AlertDialog(
+      final nav = Navigator.of(context, rootNavigator: true);
+      final route = DialogRoute<bool>(context: context, builder: (d) => StatefulBuilder(builder: (_, update) => AlertDialog(
         title: const Text('Вид, сортировка и фильтры'),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           DropdownButton<String>(isExpanded: true, value: order?.name ?? 'original',
@@ -106,6 +107,8 @@ class _CollectionTrackSectionState extends State<_CollectionTrackSection> {
           FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Применить')),
         ],
       )));
+      final result = await nav.push(route);
+      await route.completed;
       if (!mounted || result != true) return;
       setState(() { artist = a.text.trim(); year = y.text.trim(); sort = order; reverse = rev; grid = isGrid; offline = cached; onlyLiked = liked; selected.clear(); });
       s.settings.view['$pref.grid'] = grid ? '1' : '0';
