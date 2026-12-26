@@ -26,6 +26,14 @@ class TrayController with TrayListener, WindowListener {
   /// Значок в трее уже стоит (спрятать окно без риска остаться без значка)
   bool get ready => _ready;
   bool _closing = false;
+  bool _quitting = false;
+  bool _refreshing = false;
+  bool _refreshAgain = false;
+
+  void beginQuit() {
+    _quitting = true;
+    player.removeListener(_refresh);
+  }
 
   /// Значок: стандартный из сборки или перекрашенный под акцентный цвет (полный путь к .ico)
   String icon = 'assets/app_icon.ico';
@@ -70,6 +78,12 @@ class TrayController with TrayListener, WindowListener {
       trayManager.addListener(this);
       // Закрытие окна обрабатываем сами: прячем в трей или аккуратно выходим, сохранив всё нужное
       await windowManager.setPreventClose(true);
+      // A stable native window title keeps Windows app grouping independent of tracks.
+      try {
+        await windowManager.setTitle('Cavey');
+      } catch (e) {
+        AppLog.warn('Не удалось установить заголовок окна Cavey', e);
+      }
       windowManager.addListener(this);
       player.addListener(_refresh);
       _ready = true;
@@ -87,13 +101,16 @@ class TrayController with TrayListener, WindowListener {
   Future<void> dispose() async {
     if (!_ready) return;
     _ready = false;
-    player.removeListener(_refresh);
+    beginQuit();
+    windowManager.removeListener(this);
+    trayManager.removeListener(this);
     try {
       await trayManager.destroy();
     } catch (_) {}
   }
 
   Future<void> showWindow() async {
+    if (_quitting) return;
     try {
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
@@ -105,30 +122,41 @@ class TrayController with TrayListener, WindowListener {
   }
 
   Future<void> _refresh() async {
-    if (!_ready) return;
-    final t = player.current;
-    final playing = player.playing;
-    final sig = '${t?.id}|$playing';
-    if (sig == _signature) return;
-    _signature = sig;
+    if (!_ready || _quitting || _closing) return;
+    if (_refreshing) {
+      _refreshAgain = true;
+      return;
+    }
+    _refreshing = true;
     try {
-      // Заголовок окна виден в превью на панели задач и в Alt+Tab
-      await windowManager.setTitle(t != null && playing ? _short('${t.title} — ${t.displayArtist}', 120) : 'Cavey');
-    } catch (_) {}
-    try {
-      await trayManager.setToolTip(t == null ? 'Cavey' : _tip(t, playing));
-      await trayManager.setContextMenu(Menu(items: [
-        MenuItem(key: 'show', label: 'Открыть Cavey'),
-        MenuItem.separator(),
-        if (t != null) MenuItem(key: 'now', label: _short('${t.title} — ${t.displayArtist}', 48), disabled: true),
-        MenuItem(key: 'toggle', label: playing ? 'Пауза' : 'Играть', disabled: t == null),
-        MenuItem(key: 'next', label: 'Следующий трек', disabled: t == null),
-        MenuItem(key: 'prev', label: 'Предыдущий трек', disabled: t == null),
-        MenuItem.separator(),
-        MenuItem(key: 'quit', label: 'Выйти'),
-      ]));
-    } catch (e) {
-      AppLog.warn('Меню трея не обновилось', e);
+      do {
+        _refreshAgain = false;
+        final t = player.current;
+        final playing = player.playing;
+        final sig = '${t?.id}|$playing';
+        if (sig == _signature) continue;
+        _signature = sig;
+        try {
+          // Track metadata belongs in the tray tooltip and Windows media session,
+          // not the HWND title. Do not disturb task-manager grouping on playback.
+          await trayManager.setToolTip(t == null ? 'Cavey' : _tip(t, playing));
+          if (_quitting || !_ready) break;
+          await trayManager.setContextMenu(Menu(items: [
+            MenuItem(key: 'show', label: 'Открыть Cavey'),
+            MenuItem.separator(),
+            if (t != null) MenuItem(key: 'now', label: _short('${t.title} — ${t.displayArtist}', 48), disabled: true),
+            MenuItem(key: 'toggle', label: playing ? 'Пауза' : 'Играть', disabled: t == null),
+            MenuItem(key: 'next', label: 'Следующий трек', disabled: t == null),
+            MenuItem(key: 'prev', label: 'Предыдущий трек', disabled: t == null),
+            MenuItem.separator(),
+            MenuItem(key: 'quit', label: 'Выйти'),
+          ]));
+        } catch (e) {
+          AppLog.warn('Меню трея не обновилось', e);
+        }
+      } while (_refreshAgain && _ready && !_quitting);
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -166,8 +194,10 @@ class TrayController with TrayListener, WindowListener {
   void onWindowClose() => unawaited(_handleClose());
 
   Future<void> _handleClose() async {
-    if (_closing) return;
+    if (_closing || _quitting) return;
     _closing = true;
+    final clock = Stopwatch()..start();
+    AppLog.info('Крестик: начало закрытия');
     try {
       if (!settings.trayAsked) {
         final choice = await askFirstTime();
@@ -175,11 +205,12 @@ class TrayController with TrayListener, WindowListener {
         settings
           ..trayOnClose = choice
           ..trayAsked = true;
-        await save();
+        unawaited(save().catchError((Object e) => AppLog.warn('Не сохранился выбор закрытия', e)));
       }
       if (settings.trayOnClose) {
         trayHidden.value = true;
         await windowManager.hide();
+        AppLog.info('Крестик: окно скрыто в трей за ${clock.elapsedMilliseconds} мс');
       } else {
         await onQuit();
       }

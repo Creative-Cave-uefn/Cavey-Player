@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'dart:math' show max, min;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
@@ -12,6 +13,7 @@ import '../core/album_order.dart';
 import '../core/models.dart';
 import '../core/pin_order.dart';
 import '../core/track_tags.dart';
+import '../core/track_table_layout.dart';
 import 'tags_ui.dart';
 import 'ambient.dart';
 import 'delete_dialog.dart';
@@ -464,48 +466,38 @@ class TracksPage extends StatefulWidget {
 
 class _TracksPageState extends State<TracksPage> {
   Timer? _warmTimer;
-  final _columnFlex = <String,int>{'title': 500, 'album': 300, 'by': 200};
-  final _columnWidth = <String,double>{'padded': 120, 'added': 110, 'dur': 60};
-  double _width(String id) => _columnWidth[id]!;
-  int _flex(String id) => _columnFlex[id]!;
-  String get _columnSettingsKey => 'tracks.widths.$_pageKey';
-  void _saveColumns() {
-    final app = Services.of(context);
-    app.settings.view[_columnSettingsKey] = [
-      for(final e in _columnFlex.entries) '${e.key}:${e.value}',
-      for(final e in _columnWidth.entries) '${e.key}:${e.value.round()}',
-    ].join(',');
-    app.lib.saveSettings();
-  }
-  void _loadColumns(String? value) {
-    for(final item in (value ?? '').split(',')) {
-      final pair = item.split(':');
-      if(pair.length != 2) continue;
-      final n = int.tryParse(pair[1]);
-      if(n == null) continue;
-      if(_columnFlex.containsKey(pair[0])) _columnFlex[pair[0]] = n.clamp(80, 1600).toInt();
-      if(_columnWidth.containsKey(pair[0])) _columnWidth[pair[0]] = n.clamp(48, 240).toDouble();
-    }
-  }
-  Widget _resizeHandle(String right, {String left = 'title'}) => MouseRegion(
+  final _tableScroll = ScrollController();
+  double? _resizeOrigin;
+  double? _resizeWidth;
+  Map<String, double>? _resizeSnapshot;
+
+  Widget _resizeHandle(String id, TrackTableLayout layout) => MouseRegion(
     cursor: SystemMouseCursors.resizeColumn,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onHorizontalDragUpdate: (d) => setState(() {
-        final dx = d.delta.dx;
-        if(_columnWidth.containsKey(right)) {
-          _columnWidth[right] = (_width(right) - dx).clamp(48.0, 240.0).toDouble();
-        } else {
-          final a = _flex(left), b = _flex(right);
-          final delta = (dx * (a + b) / 650).round().clamp(80-a, b-80).toInt();
-          _columnFlex[left] = a + delta;
-          _columnFlex[right] = b - delta;
-        }
-      }),
-      onHorizontalDragEnd: (_) => _saveColumns(),
-      child: SizedBox(width:16,height:26,child:Center(child:Container(width:1,height:14,color:C.line))),
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: (d) {
+        _resizeOrigin = d.globalPosition.dx;
+        _resizeWidth = layout.widths[id]!;
+        _resizeSnapshot = Map.of(layout.widths);
+      },
+      onHorizontalDragUpdate: (d) {
+        if (_resizeOrigin == null) return;
+        final width = _resizeWidth! + d.globalPosition.dx - _resizeOrigin!;
+        TrackColumns.preferences.value = TrackColumns.preferences.value.resize(id, width, _resizeSnapshot!);
+      },
+      onHorizontalDragEnd: (_) => _finishResize(),
+      onHorizontalDragCancel: _finishResize,
+      child: const Center(child: SizedBox(width: 1, height: 16, child: ColoredBox(color: C.line))),
     ),
   );
+
+  void _finishResize() {
+    if (_resizeOrigin == null) return;
+    _resizeOrigin = null;
+    _resizeSnapshot = null;
+    TrackColumns.save(Services.of(context));
+  }
 
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
@@ -580,6 +572,7 @@ class _TracksPageState extends State<TracksPage> {
     searchRequests.removeListener(_focusSearch);
     HardwareKeyboard.instance.removeHandler(_selectionKey);
     if (_selecting) WidgetsBinding.instance.addPostFrameCallback((_) => selectionBarOpen.value = false);
+    _tableScroll.dispose();
     _search.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -828,7 +821,6 @@ class _TracksPageState extends State<TracksPage> {
     if (_sortLoaded) return;
     _sortLoaded = true;
     final settings = Services.of(context).settings;
-    _loadColumns(settings.view[_columnSettingsKey]);
     if (widget.mineFilter) {
       _mineOnly = settings.view['filter.mine.$_pageKey'] == '1';
       _by = loadUploaderFilter(settings, _pageKey);
@@ -958,84 +950,90 @@ class _TracksPageState extends State<TracksPage> {
   }
 
   Widget _titleArtistLabel() {
-    Widget part(String text, bool active) => Text(text,
-        style: TextStyle(fontSize: 12, color: active ? C.text : C.faint, fontWeight: FontWeight.w500));
-    final arrow = Icon(_desc ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 13, color: C.accent);
+    final active = _sort == 'title' || _sort == 'artist';
     return InkWell(
       borderRadius: BorderRadius.circular(4),
       onTap: _setTitleArtist,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
-          part('Название', _sort == 'title'),
-          if (_sort == 'title') arrow,
-          part(' / ', false),
-          part('Исполнитель', _sort == 'artist'),
-          if (_sort == 'artist') arrow,
-        ])),
-      ),
+      child: Row(children: [
+        Flexible(child: Text.rich(TextSpan(children: [
+          TextSpan(text: 'Название', style: TextStyle(color: _sort == 'title' ? C.text : C.faint)),
+          const TextSpan(text: ' / ', style: TextStyle(color: C.faint)),
+          TextSpan(text: 'Исполнитель', style: TextStyle(color: _sort == 'artist' ? C.text : C.faint)),
+        ]), maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+        if (active) Icon(_desc ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 13, color: C.accent),
+      ]),
     );
   }
 
-  Widget _sortHeader(bool compact) {
-    Widget label(String key, String text, {IconData? icon}) {
-      final active = _sort == key;
+  Widget _sortHeader(TrackTableLayout layout) {
+    final app = Services.of(context);
+    const names = {'title': 'Название / Исполнитель', 'tags': 'Теги', 'album': 'Альбом',
+      'by': 'Кто загрузил', 'padded': 'Дата добавления', 'added': 'Дата загрузки',
+      'likes': 'Нравится', 'dur': 'Длительность'};
+    Widget label(String id) {
+      if (id == 'title') return _titleArtistLabel();
+      final active = _sort == id;
+      final sortable = id != 'tags' && id != 'likes';
       return InkWell(
-        borderRadius: BorderRadius.circular(4),
-        onTap: () => _setSort(key),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (icon != null)
-              Icon(icon, size: 15, color: active ? C.text : C.faint)
-            else
-              Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: active ? C.text : C.faint, fontWeight: FontWeight.w500))),
-            if (active)
-              Icon(_desc ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 13, color: C.accent),
-          ]),
-        ),
+        onTap: sortable ? () => _setSort(id) : null,
+        child: Row(children: [
+          Flexible(child: Text(names[id]!, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: active ? C.text : C.faint, fontWeight: FontWeight.w500))),
+          if (active) Icon(_desc ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 13, color: C.accent),
+        ]),
       );
     }
+    Widget column(String id) {
+      final width = layout.widths[id]!;
+      final resize = id != 'likes';
+      final inset = id == 'title' && !widget.albumDetail ? 54.0 : 0.0;
+      final content = Padding(
+        padding: EdgeInsets.only(left: inset, right: resize ? 12 : 4),
+        child: Align(alignment: Alignment.centerLeft, child: label(id)),
+      );
+      return SizedBox(width: width, child: DragTarget<String>(
+        onWillAcceptWithDetails: (d) => d.data != id && layout.order.contains(d.data),
+        onAcceptWithDetails: (d) {
+          TrackColumns.preferences.value = TrackColumns.preferences.value.move(d.data, id);
+          TrackColumns.save(app);
+        },
+        builder: (context, over, _) => Stack(fit: StackFit.expand, children: [
+          if (over.isNotEmpty) ColoredBox(color: C.accent.withValues(alpha: .13)),
+          // The divider is a sibling, not a descendant of the draggable;
+          // it can resize without ever initiating a reorder.
+          Positioned.fill(right: resize ? 10 : 0, child: Draggable<String>(
+            data: id,
+            axis: Axis.horizontal,
+            affinity: Axis.horizontal,
+            maxSimultaneousDrags: 1,
+            feedback: Material(color: C.panel, borderRadius: BorderRadius.circular(5),
+              child: SizedBox(width: width, height: 32, child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Align(alignment: Alignment.centerLeft, child: Text(names[id]!, maxLines: 1, overflow: TextOverflow.ellipsis))))),
+            childWhenDragging: Opacity(opacity: .4, child: content),
+            child: Tooltip(message: names[id]!, child: content),
+          )),
+          if (resize) Positioned(right: 0, top: 0, bottom: 0, width: 10, child: _resizeHandle(id, layout)),
+          if (over.isNotEmpty) const Positioned(left: 0, top: 0, bottom: 0, width: 2, child: ColoredBox(color: C.accent)),
+        ]),
+      ));
+    }
 
-    TrackColumns.ensure(Services.of(context));
-    final show = TrackColumns.shows;
     return GestureDetector(
-      // ПКМ по шапке — какие столбцы показывать
       onSecondaryTapUp: (d) => TrackColumns.menu(context, d.globalPosition, albumDetail: widget.albumDetail),
       child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.divider))),
-      height: 32,
-      child: Row(children: [
-        const SizedBox(width: 28, child: Text('#', style: TextStyle(fontSize: 12, color: C.faint))),
-        if (!widget.albumDetail) const SizedBox(width: 62)
-        else const SizedBox(width: 8),
-        Expanded(
-          flex: _flex('title'),
-          child: ClipRect(child: Align(alignment: Alignment.centerLeft, child: _titleArtistLabel())),
-        ),
-        if (!compact) ...[
-          if (TrackColumns.tagsVisible(Services.of(context).lib)) ...[
-            const SizedBox(width: 16),
-            const SizedBox(width: kTagsColW, child: Text('Теги', style: TextStyle(fontSize: 12, color: C.faint, fontWeight: FontWeight.w500))),
-          ],
-          if (!widget.albumDetail && show('album')) ...[
-            _resizeHandle('album'),
-            Expanded(flex: _flex('album'), child: ClipRect(child: Align(alignment: Alignment.centerLeft, child: label('album', 'Альбом')))),
-          ],
-          if (show('by')) ...[
-            _resizeHandle('by', left: !widget.albumDetail && show('album') ? 'album' : 'title'),
-            Expanded(flex: _flex('by'), child: ClipRect(child: Align(alignment: Alignment.centerLeft, child: label('by', 'Кто загрузил')))),
-          ],
-        ],
-        if (widget.playlistId != null && !compact && show('padded'))
-          SizedBox(width: _width('padded'), child: Row(children:[_resizeHandle('padded'), Expanded(child: ClipRect(child: Align(alignment: Alignment.centerLeft, child: label('padded', 'Дата добавления'))))])),
-        if (!compact && show('added')) SizedBox(width: _width('added'), child: Row(children:[_resizeHandle('added'), Expanded(child: ClipRect(child: Align(alignment: Alignment.centerLeft, child: label('added', 'Дата загрузки'))))])),
-        // Ровно столько же занимают сердечко с аватарками и «…» в строке: столбцы шапки и строк совпадают
-        SizedBox(width: show('likes') ? kRowActionsW : 40),
-        SizedBox(width: _width('dur'), child: Row(children:[_resizeHandle('dur'), Expanded(child: Align(alignment: Alignment.centerRight, child: label('dur', 'Длительность', icon: Icons.schedule_rounded)))])),
-      ]),
-    ),
+        padding: const EdgeInsets.only(right: 12),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.divider))),
+        height: 32,
+        child: Row(children: [
+          const SizedBox(width: 48, child: Padding(padding: EdgeInsets.only(left: 12),
+            child: Text('#', style: TextStyle(fontSize: 12, color: C.faint)))),
+          for (final id in layout.order) column(id),
+          const Spacer(),
+          const SizedBox(width: 40),
+        ]),
+      ),
     );
   }
 
@@ -1253,9 +1251,26 @@ class _TracksPageState extends State<TracksPage> {
       ]);
     }
 
+    TrackColumns.ensure(app);
     return ListenableBuilder(
-      listenable: Listenable.merge([app.player, app.cache, TrackColumns.hidden]),
-      builder: (context, _) {
+      listenable: Listenable.merge([app.player, app.cache, TrackColumns.hidden, TrackColumns.preferences]),
+      builder: (context, _) => LayoutBuilder(builder: (context, box) {
+        final inset = pad - 12;
+        final available = max(0.0, box.maxWidth - 2 * inset);
+        final layout = TrackColumns.preferences.value.layout(
+          TrackColumns.visible(app.lib, compact: widget.compact, albumDetail: widget.albumDetail,
+            playlist: widget.playlistId != null), available);
+        final contentWidth = max(box.maxWidth, layout.width + 2 * inset);
+        final overflow = contentWidth > box.maxWidth + .5;
+        // Only the table scrolls visually; the hero, search and footer remain
+        // aligned to the viewport even when the table is wider than the window.
+        Widget stationary(Widget child) => AnimatedBuilder(
+          animation: _tableScroll,
+          child: SizedBox(width: box.maxWidth, child: child),
+          builder: (context, child) => Align(alignment: Alignment.centerLeft,
+            child: Transform.translate(offset: Offset(
+              _tableScroll.hasClients ? _tableScroll.offset : 0, 0), child: child)),
+        );
         final currentId = app.player.current?.id;
         // Перетаскиваемая строка рисуется в Overlay навигатора, выше страницы, где живёт NavScope: передаём его вручную,
         // иначе строка не строится (trackLinks берёт NavScope сразу) и в сборке без отладки заливается серым
@@ -1277,16 +1292,15 @@ class _TracksPageState extends State<TracksPage> {
               onSelect: (shift) => _onSelect(visible, i, shift),
               group: () => [for (final t in _visibleNow) if (_sel.contains(t.id)) t],
               addedAt: addedAt?[visible[i].id],
-              columnFlex: _columnFlex,
-              columnWidth: _columnWidth,
+              tableLayout: layout,
               dragIndex: _canReorder ? i : null,
             );
         final list = CustomScrollView(
             // Вернулись назад — список на том же месте
             key: PageStorageKey('tracks:${_storageId ?? ''}:${widget.title}:${widget.playlistId ?? ''}'),
             slivers: [
-          SliverToBoxAdapter(child: header),
-          if (banner != null) SliverToBoxAdapter(child: banner),
+          SliverToBoxAdapter(child: stationary(header)),
+          if (banner != null) SliverToBoxAdapter(child: stationary(banner)),
           if (visible.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
@@ -1297,7 +1311,7 @@ class _TracksPageState extends State<TracksPage> {
           if (visible.isNotEmpty)
             SliverPadding(
               padding: EdgeInsets.fromLTRB(pad - 12, 0, pad - 12, 4),
-              sliver: SliverToBoxAdapter(child: _sortHeader(widget.compact)),
+              sliver: SliverToBoxAdapter(child: _sortHeader(layout)),
             ),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(pad - 12, 0, pad - 12, 24),
@@ -1340,13 +1354,23 @@ class _TracksPageState extends State<TracksPage> {
                     delegate: SliverChildBuilderDelegate(row, childCount: visible.length),
                   ),
           ),
-          if (widget.footer != null) SliverToBoxAdapter(child: widget.footer!),
+          if (widget.footer != null) SliverToBoxAdapter(child: stationary(widget.footer!)),
           // Место под панель действий, чтобы она не закрывала последние треки
           if (_selecting) const SliverToBoxAdapter(child: SizedBox(height: 70)),
         ]);
         // Структура не меняется при входе в режим, поэтому список не прыгает
-        return Stack(children: [Positioned.fill(child: list), if (_selecting) _selectionBar(app, visible, pad)]);
-      },
+        final table = Scrollbar(
+          controller: _tableScroll, thumbVisibility: overflow,
+          scrollbarOrientation: ScrollbarOrientation.bottom,
+          child: SingleChildScrollView(
+            key: PageStorageKey('tracks-x:${_storageId ?? ''}'),
+            controller: _tableScroll, scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            child: SizedBox(width: contentWidth, height: box.maxHeight, child: list),
+          ),
+        );
+        return Stack(children: [Positioned.fill(child: table), if (_selecting) _selectionBar(app, visible, pad)]);
+      }),
     );
   }
 }
@@ -1392,8 +1416,7 @@ class TrackRow extends StatelessWidget {
 
   /// Когда трек добавлен в этот плейлист (мс); есть только на страницах плейлистов
   final int? addedAt;
-  final Map<String,int> columnFlex;
-  final Map<String,double> columnWidth;
+  final TrackTableLayout? tableLayout;
 
   const TrackRow({
     super.key,
@@ -1411,8 +1434,7 @@ class TrackRow extends StatelessWidget {
     this.onSelect,
     this.group,
     this.addedAt,
-    this.columnFlex = const {},
-    this.columnWidth = const {},
+    this.tableLayout,
     this.dragIndex,
   });
 
@@ -1465,70 +1487,7 @@ class TrackRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          if (!albumDetail) ...[
-            CoverImage(track: track, size: 40, radius: 5),
-            const SizedBox(width: 14),
-          ],
-          Expanded(
-            flex: columnFlex['title'] ?? 500,
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Flexible(
-                  child: Text(track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500)),
-                ),
-                if (cached)
-                  const Padding(
-                    padding: EdgeInsets.only(left: 6),
-                    child: Tooltip(
-                      message: 'Сохранён на компьютере, играет без интернета',
-                      child: Icon(Icons.download_done_rounded, size: 14, color: C.faint),
-                    ),
-                  ),
-              ]),
-              const SizedBox(height: 3),
-              Links(
-                parts: trackLinks(context, track, album: compact && !albumDetail),
-                style: const TextStyle(color: C.muted, fontSize: 13),
-              ),
-            ]),
-          ),
-          if (!compact) ...[
-            if (TrackColumns.tagsVisible(app.lib)) ...[
-              const SizedBox(width: 16),
-              TrackTagsCell(track: track, group: selecting && selected ? group : null),
-            ],
-            if (!albumDetail && TrackColumns.shows('album')) ...[
-              const SizedBox(width: 16),
-              Expanded(
-                flex: columnFlex['album'] ?? 300,
-                child: Links(
-                  parts: [LinkPart(track.displayAlbum, () => NavScope.of(context).go(Nav('album', track.albumKey)))],
-                  style: const TextStyle(color: C.muted, fontSize: 13),
-                ),
-              ),
-            ],
-            if (TrackColumns.shows('by')) ...[
-              const SizedBox(width: 16),
-              Expanded(flex: columnFlex['by'] ?? 200, child: Align(alignment: Alignment.centerLeft, child: FriendTag(track.by))),
-            ],
-          ],
-          if (addedAt != null && !compact && TrackColumns.shows('padded'))
-            SizedBox(
-              width: columnWidth['padded'] ?? 120,
-              child: Text(formatAddedDate(addedAt!), maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: C.muted, fontSize: 13)),
-            ),
-          if (!compact && TrackColumns.shows('added'))
-            SizedBox(
-              width: columnWidth['added'] ?? 110,
-              child: Text(formatUploadDate(track.added.isNotEmpty ? track.added : track.modified),
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13)),
-            ),
-          // Сердечко с аватарками друзей и «…» занимают всегда одну и ту же ширину [kRowActionsW]
-          if (TrackColumns.shows('likes')) LikeButton(track: track, slot: true),
+          ..._cells(context, app, titleColor),
           SizedBox(
             width: 40,
             child: Center(
@@ -1541,22 +1500,87 @@ class TrackRow extends StatelessWidget {
                   group: selecting && selected ? group : null),
             ),
           ),
-          // Длительность — в самом правом столбце, правее кнопки «…»
-          SizedBox(
-            width: columnWidth['dur'] ?? 60,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                (track.durationMs ?? 0) > 0 ? formatDuration(Duration(milliseconds: track.durationMs!)) : '',
-                style: const TextStyle(color: C.muted, fontSize: 13, fontFeatures: [FontFeature.tabularFigures()]),
-              ),
-            ),
-          ),
         ]),
         ),
       ),
     ));
   }
+
+  List<Widget> _cells(BuildContext context, AppServices app, Color titleColor) {
+    final linked = trackLinks(context, track, album: compact && !albumDetail);
+    Widget title() => Row(children: [
+      if (!albumDetail) ...[
+        CoverImage(track: track, size: 40, radius: 5),
+        const SizedBox(width: 14),
+      ],
+      Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Flexible(child: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500))),
+          if (cached) const Padding(padding: EdgeInsets.only(left: 6),
+            child: Tooltip(message: 'Сохранён на компьютере, играет без интернета',
+              child: Icon(Icons.download_done_rounded, size: 14, color: C.faint))),
+        ]),
+        const SizedBox(height: 3),
+        Links(parts: linked, style: const TextStyle(color: C.muted, fontSize: 13)),
+      ])),
+    ]);
+    Widget cell(String id) => switch (id) {
+      'title' => title(),
+      'tags' => TrackTagsCell(track: track, group: selecting && selected ? group : null),
+      'album' => Links(parts: [LinkPart(track.displayAlbum, () => NavScope.of(context).go(Nav('album', track.albumKey)))],
+        style: const TextStyle(color: C.muted, fontSize: 13)),
+      'by' => Align(alignment: Alignment.centerLeft, child: FriendTag(track.by)),
+      'padded' => Text(addedAt == null ? '' : formatAddedDate(addedAt!), maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: C.muted, fontSize: 13)),
+      'added' => Text(formatUploadDate(track.added.isNotEmpty ? track.added : track.modified),
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13)),
+      'likes' => LikeButton(track: track, slot: true),
+      'dur' => Align(alignment: Alignment.centerRight, child: Text(
+        (track.durationMs ?? 0) > 0 ? formatDuration(Duration(milliseconds: track.durationMs!)) : '',
+        maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: C.muted, fontSize: 13, fontFeatures: [FontFeature.tabularFigures()]))),
+      _ => const SizedBox.shrink(),
+    };
+    final layout = tableLayout;
+    if (layout == null) {
+      return [Expanded(child: LayoutBuilder(builder: (context, box) {
+        final ids = TrackColumns.visible(app.lib, compact: compact,
+          albumDetail: albumDetail, playlist: false);
+        final prefs = TrackColumns.preferences.value;
+        TrackTableLayout view() => prefs.layout(ids, box.maxWidth + TrackTablePreferences.fixedSpace);
+        var fit = view();
+        for (final id in ['added', 'by', 'tags', 'album', 'likes']) {
+          if (fit.width - TrackTablePreferences.fixedSpace <= box.maxWidth) break;
+          ids.remove(id);
+          fit = view();
+        }
+        // Very narrow search snippets: retain title/duration with a readable
+        // font. Full track tables instead offer horizontal scrolling.
+        if (fit.width - TrackTablePreferences.fixedSpace > box.maxWidth) {
+          return Row(children: [
+            Expanded(child: title()),
+            SizedBox(width: 64, child: cell('dur')),
+          ]);
+        }
+        return Row(children: [
+          for (final id in fit.order)
+            SizedBox(width: fit.widths[id], child: ClipRect(child: Padding(
+              padding: EdgeInsets.only(right: id == 'likes' ? 0 : 10), child: cell(id)))),
+          const Spacer(),
+        ]);
+      }))];
+    }
+    return [
+      for (final id in layout.order)
+        SizedBox(width: layout.widths[id], child: ClipRect(child: Padding(
+          padding: EdgeInsets.only(right: id == 'likes' ? 0 : 10),
+          child: cell(id),
+        ))),
+      const Spacer(),
+    ];
+  }
+
 }
 
 /// Какие столбцы списка треков показывать. Настройка личная и общая для всех списков; меняется по ПКМ на шапке.
@@ -1572,11 +1596,33 @@ class TrackColumns {
   ];
   static final ValueNotifier<Set<String>> hidden = ValueNotifier(const {});
   static bool _loaded = false;
+  static final preferences = ValueNotifier(TrackTablePreferences());
+  static const _orderKey = 'tracks.columns.order';
+  static const _widthKey = 'tracks.columns.widths';
+
+  static Set<String> visible(LibraryController lib, {required bool compact, required bool albumDetail, required bool playlist}) => {
+    'title', 'dur',
+    if (shows('likes')) 'likes',
+    if (!compact) ...[
+      if (tagsVisible(lib)) 'tags',
+      if (!albumDetail && shows('album')) 'album',
+      if (shows('by')) 'by',
+      if (playlist && shows('padded')) 'padded',
+      if (shows('added')) 'added',
+    ],
+  };
+
+  static void save(AppServices app) {
+    app.settings.view[_orderKey] = preferences.value.encodedOrder;
+    app.settings.view[_widthKey] = preferences.value.encodedWidths;
+    unawaited(app.lib.saveSettings());
+  }
 
   static void ensure(AppServices app) {
     if (_loaded) return;
     _loaded = true;
     hidden.value = {for (final x in app.settings.viewOf('cols.hidden', '').split(',')) if (x.isNotEmpty) x};
+    preferences.value = TrackTablePreferences.decode(app.settings.view[_orderKey], app.settings.view[_widthKey]);
   }
 
   static bool shows(String key) => !hidden.value.contains(key);
@@ -1610,9 +1656,16 @@ class TrackColumns {
         for (final (key, label) in optional)
           if (!albumDetail || key != 'album') CheckedPopupMenuItem(value: key, checked: shows(key), child: Text(label)),
         const CheckedPopupMenuItem(value: '', checked: true, enabled: false, child: Text('Длительность')),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: '__reset', child: Text('Сбросить ширину и порядок')),
       ],
     );
     if (v == null || v.isEmpty) return;
+    if (v == '__reset') {
+      preferences.value = TrackTablePreferences();
+      save(app);
+      return;
+    }
     toggle(app, v);
   }
 }
@@ -2117,16 +2170,90 @@ class LinkPart {
 class Links extends StatelessWidget {
   final List<LinkPart> parts;
   final TextStyle style;
-  const Links({super.key, required this.parts, required this.style});
+  /// The player bar supplies every artist, even those outside the visible line.
+  final List<LinkPart>? overflowMenuParts;
+  const Links({super.key, required this.parts, required this.style, this.overflowMenuParts});
+
+  Future<void> _openAll(BuildContext context) async {
+    final entries = overflowMenuParts?.where((p) => p.onTap != null).toList() ?? [];
+    if (entries.isEmpty) return;
+    final box = context.findRenderObject() as RenderBox;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final choice = await showGlassMenu<int>(
+      context: context,
+      position: RelativeRect.fromRect(origin & box.size, Offset.zero & overlay.size),
+      items: [
+        for (var i = 0; i < entries.length; i++)
+          PopupMenuItem(value: i, child: Text(entries[i].text, maxLines: 2, overflow: TextOverflow.ellipsis)),
+      ],
+    );
+    if (choice != null && context.mounted) entries[choice].onTap?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      for (final p in parts)
-        p.onTap == null
-            ? Text(p.text, maxLines: 1, style: style)
-            : Flexible(child: _Link(text: p.text, onTap: p.onTap!, style: style)),
-    ]);
+    if (parts.isEmpty) return const SizedBox.shrink();
+    if (parts.length == 1 && overflowMenuParts == null) {
+      final p = parts.single;
+      return p.onTap == null
+          ? Text(p.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)
+          : _Link(text: p.text, onTap: p.onTap!, style: style);
+    }
+    return LayoutBuilder(builder: (context, box) {
+    final effective = DefaultTextStyle.of(context).style.merge(style);
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    double measure(String text) {
+      final painter = TextPainter(text: TextSpan(text: text, style: effective),
+        textDirection: direction, textScaler: scaler, maxLines: 1)..layout();
+      final result = painter.width.ceilToDouble();
+      painter.dispose();
+      return result;
+    }
+    Widget part(LinkPart p, {VoidCallback? overrideTap, String? text}) {
+      final tap = overrideTap ?? p.onTap;
+      final value = text ?? p.text;
+      return tap == null
+        ? Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)
+        : _Link(text: value, onTap: tap, style: style);
+    }
+    final widths = parts.map((p) => measure(p.text)).toList();
+    final total = widths.fold(0.0, (a, b) => a + b);
+    if (!box.maxWidth.isFinite || total <= box.maxWidth) {
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < parts.length; i++) SizedBox(width: widths[i], child: part(parts[i])),
+      ]);
+    }
+    var remaining = box.maxWidth;
+    final ellipsis = measure('…');
+    final children = <Widget>[];
+    final menu = overflowMenuParts == null ? null : () => _openAll(context);
+    for (var i = 0; i < parts.length; i++) {
+      if (remaining <= 0) break;
+      final p = parts[i];
+      final width = widths[i];
+      if (width <= remaining - ellipsis) {
+        children.add(SizedBox(width: width, child: part(p)));
+        remaining -= width;
+        continue;
+      }
+      // Only the trailing fragment is clipped. Never shorten each artist
+      // independently. If a delimiter fits but the next name cannot, replace
+      // that delimiter with one clickable ellipsis.
+      final truncated = p.onTap != null && width > remaining;
+      if (p.onTap != null && width <= remaining && remaining > ellipsis) {
+        // Keep as much of the current name as possible, including the final
+        // ellipsis even when it is the next name that would overflow.
+        children.add(SizedBox(width: remaining, child: part(p, overrideTap: menu, text: '${p.text}…')));
+      } else {
+        children.add(SizedBox(width: remaining, child: part(p, overrideTap: menu,
+          text: truncated ? p.text : '…')));
+      }
+      break;
+    }
+    return Row(mainAxisSize: MainAxisSize.min, children: children);
+    });
   }
 }
 

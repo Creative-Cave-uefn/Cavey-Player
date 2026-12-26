@@ -42,6 +42,7 @@ import 'core/autostart.dart';
 import 'core/notify_prefs.dart';
 import 'core/tray.dart';
 import 'core/tray_cleanup.dart';
+import 'core/visibility.dart';
 import 'core/media_keys.dart';
 import 'core/share_link.dart';
 import 'core/updater.dart';
@@ -86,6 +87,7 @@ class AppServices {
   /// Перенос старых треков с дисков друзей на диск владельца подписки
   late final LibraryMigration migration;
   late final MediaKeys mediaKeys;
+  late final TaskbarController taskbar;
 
   /// Ссылка caveplayer://track/…, пришедшая при запуске или от второй копии; окно её обрабатывает и очищает
   final ValueNotifier<String?> incomingLink = ValueNotifier(null);
@@ -274,7 +276,8 @@ class AppServices {
       if (link != null) app.incomingLink.value = link;
     });
     // Кнопки «Назад / Пауза / Дальше» в превью на панели задач живут до выхода из приложения
-    unawaited(TaskbarController(player).start());
+    app.taskbar = TaskbarController(player);
+    unawaited(app.taskbar.start());
     return app;
   }
 
@@ -352,27 +355,57 @@ class AppServices {
 
   /// Полный выход (из меню трея или по крестику, если трей выключен): сохраняем, что не сохранено, и закрываемся.
   /// Если значок файла программы ещё не в цвете акцента — он меняется сразу после выхода
+  bool _shuttingDown = false;
+
   Future<void> shutdown({bool patchIcon = true}) async {
-    if (patchIcon && exeIconPending && exeIconFails < 2) {
+    if (_shuttingDown) return;
+    _shuttingDown = true;
+    final clock = Stopwatch()..start();
+    AppLog.info('Выход: начало');
+    tray.beginQuit();
+    taskbar.dispose();
+
+    Future<void> step(String name, Future<void> Function() work, {Duration? budget}) async {
+      final elapsed = Stopwatch()..start();
       try {
-        await applyExeIcon(relaunch: false);
-      } catch (_) {}
+        final task = Future<void>.sync(work);
+        await (budget == null ? task : task.timeout(budget));
+        AppLog.info('Выход: $name — ${elapsed.elapsedMilliseconds} мс');
+      } catch (e) {
+        AppLog.warn('Выход: $name — ${elapsed.elapsedMilliseconds} мс', e);
+      }
     }
-    try {
-      await jam.shutdown();
-    } catch (_) {}
-    try {
-      await player.flushSession();
-      await wave.flush();
-      await lib.flushNow();
-    } catch (_) {}
-    await AppLog.flush();
-    try {
-      await tray.dispose();
-      await windowManager.destroy();
-    } catch (_) {}
+
+    // Hide before touching disk/network. Unlike minimizing to tray this is
+    // permanent, so tray requests and duplicate quit events are blocked.
+    trayHidden.value = true;
+    await step('скрытие окна', windowManager.hide, budget: const Duration(milliseconds: 700));
+
+    // Save local state before network operations. Never cut these writes off
+    // with an arbitrary timeout; the window is already out of the user's way.
+    await Future.wait([
+      step('сессия', player.flushSession),
+      step('волна', wave.flush),
+      step('журнал библиотеки', lib.persistForExit),
+    ]);
+
+    // Slow cloud/notification servers must not keep the application alive
+    // for several seconds each. The local pending operation journal survives.
+    await Future.wait([
+      step('джем', jam.shutdown, budget: const Duration(milliseconds: 1500)),
+      step('звук', player.pause, budget: const Duration(milliseconds: 700)),
+      step('синхронизация', lib.flushNow, budget: const Duration(milliseconds: 1500)),
+      if (patchIcon && exeIconPending && exeIconFails < 2)
+        step('подготовка значка', () => applyExeIcon(relaunch: false),
+            budget: const Duration(seconds: 2)),
+    ]);
+    await step('трей', tray.dispose, budget: const Duration(milliseconds: 500));
+    AppLog.info('Выход: завершение за ${clock.elapsedMilliseconds} мс');
+    await step('журнал', AppLog.flush, budget: const Duration(milliseconds: 700));
+    await step('окно', windowManager.destroy, budget: const Duration(milliseconds: 700));
     exit(0);
   }
+
 }
 
 class Services extends InheritedWidget {

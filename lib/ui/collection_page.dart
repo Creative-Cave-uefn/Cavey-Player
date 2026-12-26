@@ -5,6 +5,7 @@ import '../core/library.dart';
 import '../core/pin_order.dart';
 import '../core/track_tags.dart';
 import 'tag_page.dart';
+import 'tags_ui.dart';
 import 'collection_menu.dart';
 import 'library_tabs.dart';
 import 'list_filter.dart' show AnimatedTileGrid;
@@ -73,6 +74,14 @@ class CollectionPage extends StatelessWidget {
               kind: 3,
               tokens: [tagPinToken(t.id)],
               menu: (c, at) => showTagMenu(c, at, t.id),
+              chipWidth: (tagChipWidth(t.name) + 10).clamp(64.0, 260.0).toDouble(),
+              chip: () => Tooltip(
+                message: '#${t.name} · ${countTracks(lib.tagCount(me ?? '', t.id))}',
+                child: GestureDetector(
+                  onSecondaryTapUp: (d) => showTagMenu(context, d.globalPosition, t.id),
+                  child: TagChip(name: t.name, small: false, onTap: () => nav.go(Nav('tag', t.id))),
+                ),
+              ),
               tile: (pinned, onDrop, token) => _Tile(
                 cover: (s) => TagMark(size: s),
                 title: '#${t.name}',
@@ -174,7 +183,15 @@ class CollectionPage extends StatelessWidget {
                   style: TextStyle(color: C.faint, fontSize: 13, height: 1.4)),
             )
           else if (restTags.isNotEmpty)
-            grid(restTags, 176),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final e in restTags)
+                // A fixed natural-width wrapper also keeps drag feedback the
+                // size of its pill, not the width of the collection viewport.
+                SizedBox(width: e.chipWidth!, child: PinDrag(
+                  key: ValueKey('pin:${e.tokenIn(pinSet)}'),
+                  token: e.tokenIn(pinSet), onDrop: drop, child: e.chip!(),
+                )),
+            ]),
           const SizedBox(height: 30),
           if (restAlbums.isNotEmpty) ...[
             const SectionTitle('Альбомы'),
@@ -196,7 +213,9 @@ class _Item {
   final List<String> tokens;
   final Future<void> Function(BuildContext, Offset) menu;
   final Widget Function(bool pinned, void Function(String, String) onDrop, String token) tile;
-  const _Item({required this.kind, required this.tokens, required this.menu, required this.tile});
+  final Widget Function()? chip;
+  final double? chipWidth;
+  const _Item({required this.kind, required this.tokens, required this.menu, required this.tile, this.chip, this.chipWidth});
 
   String tokenIn(Set<String> pins) => tokens.firstWhere(pins.contains, orElse: () => tokens.first);
 }

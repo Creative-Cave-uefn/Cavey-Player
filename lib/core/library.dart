@@ -793,6 +793,19 @@ class LibraryController extends ChangeNotifier {
     _scheduleFlush();
   }
 
+  /// Before a process exits, make the journal durable independently of the
+  /// cloud. Pending edits will be replayed on next launch if offline.
+  Future<void> persistForExit() async {
+    _flushTimer?.cancel();
+    final pending = List<Map<String, dynamic>>.of(_pending);
+    await store.writeJson('pending_ops.json', pending);
+    if (_localTimer != null) {
+      _localTimer!.cancel();
+      _localTimer = null;
+      await _saveLocalNow();
+    }
+  }
+
   /// Сохраняет накопленные правки на Диск сразу — перед выходом из приложения
   Future<void> flushNow() async {
     _flushTimer?.cancel();

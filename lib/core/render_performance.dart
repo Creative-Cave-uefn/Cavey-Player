@@ -16,7 +16,7 @@ enum DesktopRenderMode {
       (mode) => mode.name == value, orElse: () => balanced);
 }
 
-final desktopRenderMode = ValueNotifier(DesktopRenderMode.balanced);
+final desktopRenderMode = ValueNotifier(DesktopRenderMode.native);
 
 /// A quiet audio player does not need interactive frame rates. Still allow
 /// immediate interaction/scrolling, then let passive visuals settle to 10fps.

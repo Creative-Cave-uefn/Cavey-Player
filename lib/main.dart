@@ -77,8 +77,11 @@ Future<void> main(List<String> args) async {
     }
     PerfLog.configureImageCache();
     final app = await AppServices.create();
-    desktopRenderMode.value = DesktopRenderMode.parse(
-        app.settings.viewOf('render.performance', 'balanced'));
+    // Keep all existing render optimizations, but never cap the UI globally.
+    desktopRenderMode.value = DesktopRenderMode.native;
+    if (app.settings.view.remove('render.performance') != null) {
+      unawaited(app.lib.saveSettings());
+    }
     PerfLog.renderDetails = () {
       final view = PlatformDispatcher.instance.views.firstOrNull;
       final size = view?.physicalSize;

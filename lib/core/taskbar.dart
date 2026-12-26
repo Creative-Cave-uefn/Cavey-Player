@@ -98,6 +98,7 @@ class TaskbarController {
               mode: has ? 0 : ThumbnailToolbarButtonMode.disabled,
             ),
           ]);
+          if (_disposed) return;
           _ok = true;
           _lastHasTrack = has;
           _lastPlaying = playing;
