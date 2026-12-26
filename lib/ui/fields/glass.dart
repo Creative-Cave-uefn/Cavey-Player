@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'engine.dart';
+import '../../core/render_performance.dart';
 
 /// Параметры материала «микротравлёное стекло». Один материал — разные профили
 @immutable
@@ -214,12 +215,29 @@ class EtchedGlass extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    GlassShader.ensure();
+  Widget build(BuildContext context) => ValueListenableBuilder<DesktopRenderMode>(
+    valueListenable: desktopRenderMode,
+    child: child,
+    builder: (context, mode, content) => _buildSurface(mode, content),
+  );
+
+  Widget _buildSurface(DesktopRenderMode mode, Widget? content) {
     final r = BorderRadius.circular(radius);
     final overlay = backdropBlur != null;
-    Widget surface = _GlassSurface(material: material, radius: radius, useBackground: !overlay);
-    if (overlay) {
+    final economy = mode == DesktopRenderMode.economy;
+    if (!economy) GlassShader.ensure();
+    // In economy mode do not instantiate a fragment shader or a backdrop
+    // filter. Dense overlays retain enough contrast to cover text behind them.
+    Widget surface = economy
+        ? DecoratedBox(
+            key: const ValueKey('economy-glass-surface'),
+            decoration: BoxDecoration(borderRadius: r,
+              color: overlay
+                  ? material.fallbackTint.withValues(alpha: .94)
+                  : material.surfaceTint.withValues(alpha: .64)),
+          )
+        : _GlassSurface(material: material, radius: radius, useBackground: !overlay);
+    if (overlay && !economy) {
       surface = ListenableBuilder(
         listenable: FieldsEngine.instance.glassOptics,
         child: surface,
@@ -248,7 +266,7 @@ class EtchedGlass extends StatelessWidget {
             ),
           ),
         ),
-        if (child != null) padding == null ? child! : Padding(padding: padding!, child: child),
+        if (content != null) padding == null ? content : Padding(padding: padding!, child: content),
       ]),
     );
   }

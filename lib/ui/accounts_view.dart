@@ -13,6 +13,7 @@ import '../core/audio_format.dart';
 import '../core/cloud/vps_accounts.dart';
 import '../core/autostart.dart';
 import '../core/log.dart';
+import '../core/render_performance.dart';
 import '../core/notices.dart';
 import '../core/notify_prefs.dart';
 import '../core/store.dart' show Settings;
@@ -407,6 +408,32 @@ class _AppWorkSectionState extends State<_AppWorkSection> {
         const SizedBox(height: 10),
       ],
       const _TraySwitches(),
+      if (Platform.isWindows) ...[
+        const SizedBox(height: 12),
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          const Expanded(child: HintTitle('Нагрузка на видеокарту',
+            'Сбалансированный режим ограничивает интерфейс до 60 FPS. '
+            'Экономичный — до 30 FPS и упрощает стекло и размытие, не меняя звук. '
+            'Без ограничения — частота монитора.')),
+          const SizedBox(width: 16),
+          GlassSelect<String>(
+            value: desktopRenderMode.value.name,
+            width: 210,
+            options: const [('balanced', 'Сбалансированный (60 FPS)'),
+              ('economy', 'Экономичный (30 FPS)'), ('native', 'Без ограничения')],
+            onChanged: (v) async {
+              final mode = DesktopRenderMode.parse(v);
+              if (mode == desktopRenderMode.value) return;
+              setState(() {
+                desktopRenderMode.value = mode;
+                app.settings.view['render.performance'] = mode.name;
+              });
+              AppLog.info('Режим рендера: ${mode.name}');
+              await app.lib.saveSettings();
+            },
+          ),
+        ]),
+      ],
     ]);
   }
 }

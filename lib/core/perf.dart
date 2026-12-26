@@ -14,6 +14,7 @@ import 'log.dart';
 class PerfLog {
   static bool _started = false;
   static String Function()? memoryDetails;
+  static String Function()? renderDetails;
 
   static void configureImageCache({bool lowMemory = false}) {
     final cache = PaintingBinding.instance.imageCache;
@@ -52,6 +53,7 @@ class PerfLog {
 
   static void _report() {
     reportMemory();
+    if (renderDetails != null) AppLog.info('Рендер: ${renderDetails!()}');
     if (_frames == 0) {
       AppLog.info('Нагрузка: за минуту кадров не рисовалось (окно скрыто или фон неподвижен)');
       return;

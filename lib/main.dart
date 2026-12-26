@@ -14,6 +14,8 @@ import 'ui/smooth_scroll.dart';
 import 'core/autostart.dart';
 import 'core/log.dart';
 import 'core/perf.dart';
+import 'core/render_performance.dart';
+import 'ui/ambient.dart';
 import 'core/beat_map.dart';
 import 'core/visibility.dart';
 import 'core/share_link.dart';
@@ -74,6 +76,20 @@ Future<void> main(List<String> args) async {
     }
     PerfLog.configureImageCache();
     final app = await AppServices.create();
+    desktopRenderMode.value = DesktopRenderMode.parse(
+        app.settings.viewOf('render.performance', 'balanced'));
+    PerfLog.renderDetails = () {
+      final view = PlatformDispatcher.instance.views.firstOrNull;
+      final size = view?.physicalSize;
+      final refresh = PlatformDispatcher.instance.displays.firstOrNull?.refreshRate;
+      return 'режим=${desktopRenderMode.value.name}, '
+          'монитор=${refresh?.toStringAsFixed(1) ?? "?"} Гц, '
+          'окно=${size?.width.toInt() ?? 0}×${size?.height.toInt() ?? 0}, '
+          'DPR=${view?.devicePixelRatio.toStringAsFixed(2) ?? "?"}, '
+          'фон=${AmbientScope.style.value}/${AmbientScope.mode.value}/${AmbientScope.quality.value}, '
+          'скрыто=${windowAway.value}, играет=${app.player.playing}';
+    };
+    AppLog.info('Рендер: ${PerfLog.renderDetails!()}');
     PerfLog.memoryDetails = () => 'обложки ${(app.covers.memoryBytes / 1048576).toStringAsFixed(1)} МиБ, '
         'ритм ${(BeatTracker.of(app.player).memoryBytes / 1048576).toStringAsFixed(1)} МиБ';
     app.covers.setLowMemory(windowAway.value);

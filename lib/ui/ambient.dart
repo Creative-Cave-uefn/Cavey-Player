@@ -317,7 +317,7 @@ class AmbientBackground extends StatefulWidget {
   State<AmbientBackground> createState() => _AmbientBackgroundState();
 }
 
-class _AmbientBackgroundState extends State<AmbientBackground> with TickerProviderStateMixin, WidgetsBindingObserver {
+class _AmbientBackgroundState extends State<AmbientBackground> with CappedTickerProviderStateMixin, WidgetsBindingObserver {
   // ---------- цвета обложки ----------
   /// Цвета зон обложки — считаются по исходной картинке до размытия (после размытия они сливаются в серое)
   static final Expando<MeshColors> _meshOf = Expando();
@@ -362,6 +362,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
   /// Картинка фона сменилась: новые цвета переливов, переход плавный
   Future<void> _retint() async {
     if (_isFields) { _feedFields(); return; } // No parallel mesh crossfade while rendering Living Fields.
+    if (AmbientScope.style.value == 'cover') return; // Cover never paints the mesh palette.
     final seq = ++_auraSeq;
     final sourceSeq = _seq;
     final img = _image;
@@ -454,7 +455,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     if (_sourceFieldsOnly != null && _sourceFieldsOnly != _isFields) {
       unawaited(_sync());
     }
-    if (_isFields) {
+    if (_isFields || AmbientScope.style.value == 'cover') {
       _auraSeq++;
       _auraMix.stop();
     } else {
@@ -466,9 +467,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with TickerProvid
     } else {
       _still?.cancel();
       // Other background or effects disabled: release the shared scene immediately.
-      final old = _fields.frame.value;
-      _fields.frame.value = null;
-      old?.image.dispose();
+      _fields.releaseVisualResources();
     }
   }
 
@@ -1151,11 +1150,46 @@ class _SmoothGlowState extends State<SmoothGlow> with CappedTickerProviderStateM
   @override
   Duration get tickInterval => const Duration(milliseconds: 66);
 
-  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16))
-    ..repeat(reverse: true);
+  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(seconds: 16), value: .5);
+  bool _reduceMotion = false;
+
+  void _sync() {
+    final style = AmbientScope.style.value;
+    final noMotion = _reduceMotion || windowAway.value || AmbientScope.suspended.value ||
+        (style == 'fields'
+            ? const {'still', 'off'}.contains(AmbientScope.quality.value)
+            : AmbientScope.mode.value == 'still');
+    if (noMotion) {
+      if (_anim.isAnimating) _anim.stop();
+    } else if (!_anim.isAnimating) {
+      _anim.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    AmbientScope.style.addListener(_sync);
+    AmbientScope.mode.addListener(_sync);
+    AmbientScope.quality.addListener(_sync);
+    AmbientScope.suspended.addListener(_sync);
+    windowAway.addListener(_sync);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _sync();
+  }
 
   @override
   void dispose() {
+    AmbientScope.style.removeListener(_sync);
+    AmbientScope.mode.removeListener(_sync);
+    AmbientScope.quality.removeListener(_sync);
+    AmbientScope.suspended.removeListener(_sync);
+    windowAway.removeListener(_sync);
     _anim.dispose();
     super.dispose();
   }

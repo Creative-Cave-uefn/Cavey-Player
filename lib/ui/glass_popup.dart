@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'fields/glass.dart';
 import 'theme.dart';
 import '../app.dart' show Services;
+import '../core/render_performance.dart';
 
 /// Матовое стекло для всего, что всплывает поверх страниц: окна, меню, уведомления.
 /// Под панелью всё размывается, сама панель полупрозрачная — сквозь неё видны цвета фона,
@@ -54,9 +55,15 @@ Future<T?> showGlassDialog<T>({
       context: context,
       barrierDismissible: barrierDismissible,
       barrierColor: const Color(0x33000000),
-      builder: (ctx) => BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16, tileMode: TileMode.mirror),
+      builder: (ctx) => ValueListenableBuilder<DesktopRenderMode>(
+        valueListenable: desktopRenderMode,
         child: builder(ctx),
+        builder: (context, mode, child) => mode == DesktopRenderMode.economy
+            ? child!
+            : BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16, tileMode: TileMode.mirror),
+                child: child!,
+              ),
       ),
     );
 

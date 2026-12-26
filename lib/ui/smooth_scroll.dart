@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart' show navigatorKey;
+import '../core/render_performance.dart';
 import 'mouse_gesture.dart' show autoScrollSpeed;
 import 'theme.dart';
 
@@ -20,6 +22,35 @@ import 'theme.dart';
 class CaveBinding extends WidgetsFlutterBinding {
   static void ensureInitialized() {
     CaveBinding();
+  }
+
+  final _framePacer = FrameRequestPacer();
+
+  // All desktop frame producers converge here: independent 30fps timers,
+  // karaoke, transitions, the progress bar and background animations.
+  // Leave forced resize/lifecycle frames and warm-up frames to Flutter.
+  @override
+  void scheduleFrame() {
+    if (!Platform.isWindows) {
+      super.scheduleFrame();
+      return;
+    }
+    // Windows Flutter 3.27 exposes only the primary display's refresh rate.
+    // Do not bypass pacing based on that value: the player may be on a faster
+    // secondary monitor (or a driver may report an incorrect refresh rate).
+    _framePacer.request(
+      maxFps: desktopRenderMode.value.maxFps,
+      canRequest: () => framesEnabled && !hasScheduledFrame,
+      send: _scheduleUnpacedFrame,
+    );
+  }
+
+  void _scheduleUnpacedFrame() => super.scheduleFrame();
+
+  @override
+  void scheduleForcedFrame() {
+    _framePacer.cancel();
+    super.scheduleForcedFrame();
   }
 
   @override

@@ -484,7 +484,7 @@ class SeekEdgeSample extends StatefulWidget {
   State<SeekEdgeSample> createState() => _SeekEdgeSampleState();
 }
 
-class _SeekEdgeSampleState extends State<SeekEdgeSample> with SingleTickerProviderStateMixin {
+class _SeekEdgeSampleState extends State<SeekEdgeSample> with CappedTickerProviderStateMixin {
   late final AnimationController _flow = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400));
 
   @override

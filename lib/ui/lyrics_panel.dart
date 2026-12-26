@@ -793,13 +793,17 @@ class KaraokeText extends StatefulWidget {
   State<KaraokeText> createState() => _KaraokeTextState();
 }
 
-class _KaraokeTextState extends State<KaraokeText> with SingleTickerProviderStateMixin {
+class _KaraokeTextState extends State<KaraokeText> with CappedTickerProviderStateMixin {
+  // Limiting only paint in _onTick still requested a vsync on every monitor
+  // refresh. Cap requests as well, even in the native desktop render mode.
+  @override
+  Duration get tickInterval => const Duration(microseconds: 16666);
   // И5: раскладку текста и прямоугольники слов считаем один раз на текст, стиль и ширину;
   // каждый кадр меняется только степень заливки, а перерисовывается один CustomPaint
   final ValueNotifier<int> _frame = ValueNotifier(0);
   late final Ticker _ticker = createTicker(_onTick);
   Duration _lastFrame = Duration.zero;
-  int _frameSlot = -1;
+  bool _firstFrame = true;
   double _waveEnergy = 0;
   Duration? _wavePosition;
   String? _waveTrack;
@@ -820,7 +824,7 @@ class _KaraokeTextState extends State<KaraokeText> with SingleTickerProviderStat
   void _wake() {
     if (_ticker.isActive || !mounted) return;
     _lastFrame = Duration.zero;
-    _frameSlot = -1; // reset cadence when the ticker restarts
+    _firstFrame = true;
     _ticker.start();
   }
 
@@ -835,11 +839,8 @@ class _KaraokeTextState extends State<KaraokeText> with SingleTickerProviderStat
   }
 
   void _onTick(Duration elapsed) {
-    // Vsync for visible singing rows; the old 33ms ticker was capped at 30fps.
-    final slot = elapsed.inMicroseconds * 60 ~/ 1000000;
-    if (slot == _frameSlot) return;
-    final delta = _frameSlot < 0 ? 16.67 : (elapsed - _lastFrame).inMicroseconds / 1000;
-    _frameSlot = slot;
+    final delta = _firstFrame ? 16.67 : (elapsed - _lastFrame).inMicroseconds / 1000;
+    _firstFrame = false;
     _lastFrame = elapsed;
     _updateWave(delta);
     _frame.value++;
