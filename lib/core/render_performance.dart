@@ -18,6 +18,37 @@ enum DesktopRenderMode {
 
 final desktopRenderMode = ValueNotifier(DesktopRenderMode.balanced);
 
+/// A quiet audio player does not need interactive frame rates. Still allow
+/// immediate interaction/scrolling, then let passive visuals settle to 10fps.
+class InteractionRenderBudget {
+  InteractionRenderBudget({Duration Function()? now})
+      : _now = now ?? FrameRequestPacer._monotonicClock();
+  final Duration Function() _now;
+  Duration? _lastInput;
+  static const idleFps = 10;
+  static const activePeriod = Duration(milliseconds: 1100);
+
+  void noteInput() => _lastInput = _now();
+
+  int? fpsFor(DesktopRenderMode mode) {
+    if (mode != DesktopRenderMode.economy) return mode.maxFps;
+    final last = _lastInput;
+    return last != null && _now() - last < activePeriod
+        ? mode.maxFps : idleFps;
+  }
+}
+
+/// Notification policy only; never quantize the underlying playback clock.
+class ProgressUpdateGate {
+  int? _lastMs;
+  bool allow(int nowMs, {required bool economy, bool immediate = false}) {
+    final last = _lastMs;
+    if (economy && !immediate && last != null && nowMs - last < 200) return false;
+    _lastMs = nowMs;
+    return true;
+  }
+}
+
 /// Coalesces ordinary frame requests. We pace requests (not begin-frame
 /// callbacks) so a late vsync does not postpone the next request by another
 /// whole refresh interval. No timer runs unless a frame was requested.
@@ -33,6 +64,7 @@ class FrameRequestPacer {
   final Duration Function() _now;
   Duration? _lastRequest;
   Timer? _pending;
+  bool get hasPending => _pending?.isActive ?? false;
 
   void cancel() {
     _pending?.cancel();

@@ -21,9 +21,15 @@ import 'theme.dart';
 /// Нужно подставить вместо [WidgetsFlutterBinding], чтобы получать события указателя первыми
 class CaveBinding extends WidgetsFlutterBinding {
   static void ensureInitialized() {
-    CaveBinding();
+    final binding = CaveBinding();
+    HardwareKeyboard.instance.addHandler((event) {
+      binding._noteInput();
+      return false;
+    });
   }
 
+  static final _budget = InteractionRenderBudget();
+  static int? get frameLimit => _budget.fpsFor(desktopRenderMode.value);
   final _framePacer = FrameRequestPacer();
 
   // All desktop frame producers converge here: independent 30fps timers,
@@ -39,7 +45,7 @@ class CaveBinding extends WidgetsFlutterBinding {
     // Do not bypass pacing based on that value: the player may be on a faster
     // secondary monitor (or a driver may report an incorrect refresh rate).
     _framePacer.request(
-      maxFps: desktopRenderMode.value.maxFps,
+      maxFps: frameLimit,
       canRequest: () => framesEnabled && !hasScheduledFrame,
       send: _scheduleUnpacedFrame,
     );
@@ -53,8 +59,24 @@ class CaveBinding extends WidgetsFlutterBinding {
     super.scheduleForcedFrame();
   }
 
+  void _noteInput() {
+    _budget.noteInput();
+    // If a frame was deferred at the idle rate, re-evaluate its deadline
+    // immediately. Never request a frame solely because the mouse moved.
+    if (desktopRenderMode.value == DesktopRenderMode.economy && _framePacer.hasPending) {
+      scheduleFrame();
+    }
+  }
+
   @override
   void dispatchEvent(PointerEvent event, HitTestResult? hitTestResult) {
+    if (!event.synthesized &&
+        (event is PointerDownEvent || event is PointerUpEvent ||
+         event is PointerScrollEvent || event is PointerPanZoomUpdateEvent ||
+         ((event is PointerMoveEvent || event is PointerHoverEvent) &&
+          event.delta != Offset.zero))) {
+      _noteInput();
+    }
     var taken = false;
     if (hitTestResult != null) {
       try {

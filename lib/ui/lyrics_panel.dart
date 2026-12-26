@@ -126,7 +126,7 @@ class LyricsBody extends StatefulWidget {
   State<LyricsBody> createState() => _LyricsBodyState();
 }
 
-class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateMixin {
+class _LyricsBodyState extends State<LyricsBody> {
   PlayerController? _player;
   LyricsService? _lyrics;
   Lyrics? _synced;
@@ -138,15 +138,20 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
   final _active = _ActiveLine();
   Lyrics? _builtFor;
   LiveLyricsOptions _options = LiveLyricsOptions(false, 'cavey', 0.65, LiveLyricsOptions.defaults('cavey'));
-  late final Ticker _ticker = createTicker((_) => _tick());
+  Timer? _lineTimer;
+  bool _visible = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_player != null) return;
+    _visible = TickerMode.of(context);
+    if (_player != null) {
+      _syncLineTimer();
+      return;
+    }
     final app = Services.of(context);
-    // Строка переключается на каждый кадр, пока песня играет; на паузе кадры не тратятся.
-    // Перемотка и пауза будят проверку сразу
+    // Line checks use a clock timer, not vsync. An unchanged line must not
+    // cause a new Flutter/GPU frame. Real seek and pause events still wake it.
     _player = app.player
       ..position.addListener(_wake)
       ..addListener(_wake);
@@ -166,7 +171,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     _player?.removeListener(_wake);
     _lyrics?.removeListener(_onLyrics);
     _karaoke?.removeListener(_onLyrics);
-    _ticker.dispose();
+    _lineTimer?.cancel();
     _active.dispose();
     super.dispose();
   }
@@ -240,18 +245,24 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     return idx;
   }
 
-  /// Позиция или состояние плеера изменились (перемотка, пауза, пуск): проверяем строку сразу и,
-  /// если песня играет, снова включаем проверку на каждый кадр
   void _wake() {
     if (!mounted) return;
-    _updateIndex();
-    if (_player?.playing == true && !_ticker.isActive) _ticker.start();
+    if (_visible) _updateIndex();
+    _syncLineTimer();
   }
 
-  void _tick() {
-    if (!mounted) return;
-    _updateIndex();
-    if (_player?.playing != true && _ticker.isActive) _ticker.stop();
+  void _syncLineTimer() {
+    final run = mounted && _visible && _synced != null &&
+        _player?.playing == true && _player?.buffering == false;
+    if (!run) {
+      _lineTimer?.cancel();
+      _lineTimer = null;
+    } else {
+      _lineTimer ??= Timer.periodic(const Duration(milliseconds: 33), (_) {
+        if (mounted && _visible) _updateIndex();
+        _syncLineTimer();
+      });
+    }
   }
 
   /// Проверка текущей строки: сообщаем только когда она сменилась, и тогда перестраиваются только строки рядом с ней
@@ -442,6 +453,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     final t = widget.track;
     if (!lyrics.known(t)) {
       _synced = null;
+      _syncLineTimer();
       if (lyrics.failed(t) && !lyrics.loading(t)) {
         return _Note('Сервисы текстов сейчас недоступны.', onRetry: _retry);
       }
@@ -451,7 +463,8 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
       );
     }
     final ly = lyrics.cached(t);
-    _synced = (ly != null && ly.synced) ? ly : null;
+    _synced = (ly != null && ly.synced && !ly.instrumental) ? ly : null;
+    if (_synced == null) _syncLineTimer();
     if (ly == null) return _Note('Текст этой песни не нашёлся в доступных базах.', onRetry: _retry);
     if (ly.instrumental) return _Note('Это инструментальная композиция, слов нет.', onRetry: _retry);
     if (!ly.synced) {
@@ -495,8 +508,7 @@ class _LyricsBodyState extends State<LyricsBody> with CappedTickerProviderStateM
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _updateIndex();
-      if (_player?.playing == true && !_ticker.isActive) _ticker.start();
+      _wake();
     });
 
     final counts = <String, int>{};

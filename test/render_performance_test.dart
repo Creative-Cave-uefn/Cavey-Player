@@ -1,6 +1,7 @@
 import 'package:cave_player/core/render_performance.dart';
 import 'package:cave_player/ui/ambient.dart';
 import 'package:cave_player/ui/fields/glass.dart';
+import 'package:cave_player/ui/fields/engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -10,6 +11,67 @@ void main() {
     expect(DesktopRenderMode.parse('balanced').maxFps, 60);
     expect(DesktopRenderMode.parse('economy').maxFps, 30);
     expect(DesktopRenderMode.parse('native').maxFps, isNull);
+  });
+
+  test('economy drops to ten FPS only after inactivity', () {
+    var now = Duration.zero;
+    final budget = InteractionRenderBudget(now: () => now);
+    expect(budget.fpsFor(DesktopRenderMode.economy), 10);
+    budget.noteInput();
+    expect(budget.fpsFor(DesktopRenderMode.economy), 30);
+    now += const Duration(milliseconds: 900);
+    expect(budget.fpsFor(DesktopRenderMode.economy), 30);
+    budget.noteInput();
+    now += const Duration(milliseconds: 1050);
+    expect(budget.fpsFor(DesktopRenderMode.economy), 30);
+    now += const Duration(milliseconds: 51);
+    expect(budget.fpsFor(DesktopRenderMode.economy), 10);
+    expect(budget.fpsFor(DesktopRenderMode.balanced), 60);
+    expect(budget.fpsFor(DesktopRenderMode.native), isNull);
+  });
+
+  test('progress events coalesce without delaying a seek or pause', () {
+    final gate = ProgressUpdateGate();
+    expect(gate.allow(0, economy: true), isTrue);
+    for (var ms = 1; ms < 200; ms++) {
+      expect(gate.allow(ms, economy: true), isFalse);
+    }
+    expect(gate.allow(200, economy: true), isTrue);
+    expect(gate.allow(201, economy: true, immediate: true), isTrue);
+    expect(gate.allow(299, economy: true), isFalse);
+    expect(gate.allow(401, economy: true), isTrue);
+    expect(gate.allow(402, economy: false), isTrue);
+  });
+
+  test('economy fields use low resolution without overriding off or still', () {
+    for (final quality in FieldQuality.values) {
+      expect(effectiveFieldQuality(quality, economy: false), quality);
+      expect(effectiveFieldQuality(quality, economy: true),
+          quality == FieldQuality.off || quality == FieldQuality.still
+              ? quality : FieldQuality.low);
+    }
+  });
+
+  testWidgets('input releases a deferred idle frame at the interactive budget', (tester) async {
+    var now = Duration.zero;
+    final budget = InteractionRenderBudget(now: () => now);
+    final pacer = FrameRequestPacer(now: () => now);
+    var sent = 0;
+    void request() => pacer.request(maxFps: budget.fpsFor(DesktopRenderMode.economy),
+        canRequest: () => true, send: () { sent++; });
+    request();
+    expect(sent, 1);
+    now += const Duration(milliseconds: 40);
+    await tester.pump(const Duration(milliseconds: 40));
+    request();
+    expect(pacer.hasPending, isTrue);
+    budget.noteInput();
+    request();
+    expect(sent, 2);
+    expect(pacer.hasPending, isFalse);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(sent, 2);
+    pacer.cancel();
   });
 
   testWidgets('frame requests from multiple animations are coalesced', (tester) async {

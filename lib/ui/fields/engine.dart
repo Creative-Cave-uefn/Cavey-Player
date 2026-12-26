@@ -39,6 +39,15 @@ enum FieldQuality {
   static FieldQuality parse(String? s) => values.firstWhere((q) => q.name == s, orElse: () => balanced);
 }
 
+/// Keep the user's requested quality saved; economy only changes the
+/// effective runtime budget. Off/still have their own semantics.
+FieldQuality effectiveFieldQuality(FieldQuality requested, {required bool economy}) {
+  if (!economy || requested == FieldQuality.off || requested == FieldQuality.still) {
+    return requested;
+  }
+  return FieldQuality.low;
+}
+
 /// Скалярные значения профиля: у них своя пружина — смена экрана не сбрасывает ни форму, ни цвет
 class _ProfileVals {
   static const n = 12;

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'player.dart';
 import 'visibility.dart';
+import 'render_performance.dart';
 
 /// Позиция воспроизведения для полосы перемотки без рывков.
 /// Движок присылает позицию несколько раз в секунду, и полоса прыгает; здесь между такими сообщениями
@@ -14,12 +15,15 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   final Stopwatch _clock = Stopwatch()..start();
   int _anchorMs = 0;
   int _stampMs = 0;
-  bool _running = false;
+  final _gate = ProgressUpdateGate();
+  (String?, bool, bool, Duration)? _state;
+  Duration? _timerInterval;
 
   SmoothPosition(this.player) {
     _anchorMs = player.position.value.inMilliseconds;
     player.position.addListener(_onReal);
-    player.addListener(_wake);
+    player.addListener(_playerChanged);
+    _state = _playerState;
   }
 
   /// Одна на плеер: у всех полос общие часы
@@ -31,7 +35,7 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
   /// Предсказанное сейчас значение
   int _predictedMs() {
     final real = player.position.value.inMilliseconds;
-    if (!player.playing) return real;
+    if (!player.playing || player.buffering) return real;
     var v = _anchorMs + (_nowMs - _stampMs);
     final total = player.duration.inMilliseconds;
     if (total > 0 && v > total) v = total;
@@ -48,38 +52,90 @@ class SmoothPosition extends ChangeNotifier implements ValueListenable<Duration>
     // Небольшое расхождение гасим плавно; перемотка или новый трек — прыжок сразу
     _anchorMs = (diff.abs() < 350 && player.playing) ? predicted + (diff * 0.25).round() : real;
     _stampMs = _nowMs;
-    notifyListeners();
-    _wake();
+    _publish(immediate: diff.abs() >= 350 || !player.playing);
+    _refreshTimer();
   }
 
-  /// 30 раз в секунду по таймеру, а не на каждом кадре монитора (до 144 раз): полоса едет так же плавно,
-  /// а окно не перерисовывается впустую
+  (String?, bool, bool, Duration) get _playerState =>
+      (player.current?.id, player.playing, player.buffering, player.duration);
+
+  void _playerChanged() {
+    final next = _playerState;
+    if (_state != next) {
+      _state = next;
+      // Track changes, pause/resume, buffering and duration must be visible
+      // immediately even in economy. The precise playback clock is unchanged.
+      _anchorMs = player.position.value.inMilliseconds;
+      _stampMs = _nowMs;
+      _publish(immediate: true);
+    }
+    _refreshTimer();
+  }
+
+  void _publish({bool immediate = false}) {
+    if (!hasListeners || windowAway.value) return;
+    if (_gate.allow(_nowMs,
+        economy: desktopRenderMode.value == DesktopRenderMode.economy,
+        immediate: immediate)) {
+      notifyListeners();
+    }
+  }
+
   Timer? _timer;
 
-  void _wake() {
-    if (_running || !player.playing || !hasListeners) return;
-    // После паузы или перемотки отсчёт идёт от свежей позиции
-    _anchorMs = player.position.value.inMilliseconds;
-    _stampMs = _nowMs;
-    _running = true;
-    _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
+  void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+    _timerInterval = null;
   }
 
-  void _tick() {
-    if (!player.playing || !hasListeners) {
-      _timer?.cancel();
-      _timer = null;
-      _running = false;
+  void _refreshTimer() {
+    if (!player.playing || player.buffering || !hasListeners || windowAway.value) {
+      _stopTimer();
       return;
     }
-    // Окна не видно — полосу рисовать некому
-    if (windowAway.value) return;
-    notifyListeners();
+    final interval = desktopRenderMode.value == DesktopRenderMode.economy
+        ? const Duration(milliseconds: 200)
+        : const Duration(milliseconds: 33);
+    if (_timer != null && _timerInterval == interval) return;
+    _stopTimer();
+    _timerInterval = interval;
+    _timer = Timer.periodic(interval, (_) => _publish());
+  }
+
+  void _policyChanged() {
+    _refreshTimer();
+    _publish(immediate: true);
   }
 
   @override
   void addListener(VoidCallback listener) {
+    final first = !hasListeners;
     super.addListener(listener);
-    _wake();
+    if (first) {
+      desktopRenderMode.addListener(_policyChanged);
+      windowAway.addListener(_policyChanged);
+    }
+    _refreshTimer();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      desktopRenderMode.removeListener(_policyChanged);
+      windowAway.removeListener(_policyChanged);
+      _stopTimer();
+    }
+  }
+
+  @override
+  void dispose() {
+    desktopRenderMode.removeListener(_policyChanged);
+    windowAway.removeListener(_policyChanged);
+    player.position.removeListener(_onReal);
+    player.removeListener(_playerChanged);
+    _stopTimer();
+    super.dispose();
   }
 }

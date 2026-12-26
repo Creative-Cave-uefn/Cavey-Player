@@ -413,14 +413,14 @@ class _AppWorkSectionState extends State<_AppWorkSection> {
         Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
           const Expanded(child: HintTitle('Нагрузка на видеокарту',
             'Сбалансированный режим ограничивает интерфейс до 60 FPS. '
-            'Экономичный — до 30 FPS и упрощает стекло и размытие, не меняя звук. '
+            'Экономичный — до 30 FPS при управлении и до 10 FPS в покое; упрощает фон и стекло, не меняя звук. '
             'Без ограничения — частота монитора.')),
           const SizedBox(width: 16),
           GlassSelect<String>(
             value: desktopRenderMode.value.name,
             width: 210,
             options: const [('balanced', 'Сбалансированный (60 FPS)'),
-              ('economy', 'Экономичный (30 FPS)'), ('native', 'Без ограничения')],
+              ('economy', 'Экономичный (10–30 FPS)'), ('native', 'Без ограничения')],
             onChanged: (v) async {
               final mode = DesktopRenderMode.parse(v);
               if (mode == desktopRenderMode.value) return;

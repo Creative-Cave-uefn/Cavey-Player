@@ -386,7 +386,13 @@ class _ShellState extends State<Shell> {
       final old = _pagePos;
       if (old != null) {
         SmoothScroll.stopFor(old);
-        if (old.hasPixels && old.context.storageContext.mounted) old.jumpTo(old.pixels);
+        // A retained scroll position may refer to a ScrollableState that
+        // was disposed during navigation; State.context then throws.
+        final sc = old.context;
+        if ((sc is! ScrollableState || sc.mounted) &&
+            old.hasPixels && sc.storageContext.mounted) {
+          old.jumpTo(old.pixels);
+        }
       }
       _scrollTopVisible.value = false;
       _pagePos = null;
@@ -505,7 +511,7 @@ class _ShellState extends State<Shell> {
                               child: ClipRect(
                                 child: Material(
                                   type: MaterialType.transparency,
-                                  child: _navigationContent(nav, compact),
+                                  child: RepaintBoundary(child: _navigationContent(nav, compact)),
                                 ),
                               ),
                             ),

@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import '../app.dart';
 import '../core/beat_map.dart';
 import '../core/player.dart';
+import '../core/render_performance.dart';
 import '../core/store.dart';
 import '../core/visibility.dart';
 import 'aura.dart';
@@ -444,15 +445,32 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
 
   bool get _isFields => AmbientScope.style.value == 'fields';
 
+  bool get _economy => desktopRenderMode.value == DesktopRenderMode.economy;
+  bool get _economyOff => _economy && _isFields &&
+      AmbientScope.quality.value == 'off';
+  int get _ambientFps {
+    final fps = _isFields ? _fields.quality.fps : 30;
+    return _economy ? math.min(fps, InteractionRenderBudget.idleFps) : fps;
+  }
+
   /// «Живой свет»: собственная частота, независимая от анимации интерфейса.
   void _styleChanged() {
-    _fields.quality = FieldQuality.parse(AmbientScope.quality.value);
+    _fields.quality = effectiveFieldQuality(
+        FieldQuality.parse(AmbientScope.quality.value), economy: _economy);
     final t = _ticker;
     if (t is CappedTicker) {
-      t.interval = Duration(microseconds: _isFields ? (1000000 / _fields.quality.fps).round() : 33333);
+      t.interval = Duration(microseconds: (1000000 / _ambientFps).round());
     }
     _updateTicker();
-    if (_sourceFieldsOnly != null && _sourceFieldsOnly != _isFields) {
+    if (_economyOff) {
+      // Cancel pending background-only artwork work. The bar still uses its
+      // own independent cover cache. Re-enable starts from the current track.
+      _seq++;
+      _key = null;
+      _sourceFieldsOnly = null;
+      _retryTimer?.cancel();
+      _retryTimer = null;
+    } else if (_sourceFieldsOnly != _isFields) {
       unawaited(_sync());
     }
     if (_isFields || AmbientScope.style.value == 'cover') {
@@ -507,9 +525,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
     _stillQuiet = 0;
     if (_still?.isActive ?? false) return;
     _stillAge = 0;
-    _still = Timer.periodic(const Duration(milliseconds: 80), (timer) {
+    final interval = Duration(milliseconds: _economy ? 100 : 80);
+    _still = Timer.periodic(interval, (timer) {
       if (!mounted || !_isFields || _hidden || windowAway.value || AmbientScope.suspended.value) return timer.cancel();
-      _fieldsFrame(0.08);
+      _fieldsFrame(interval.inMilliseconds / 1000);
       final tk = _ticker;
       final running = tk is CappedTicker && !tk.muted;
       _stillAge++;
@@ -550,7 +569,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
     final calm = AmbientScope.mode.value == 'calm' || (_isFields && AmbientScope.mode.value == 'still');
     // «Живой свет» — своя частота по настройке качества
     final fields = _isFields;
-    final fps = fields ? _fields.quality.fps : 30;
+    final fps = _ambientFps;
     // Тикер сам ограничен; порог чуть ниже, чтобы дрожание таймера не съедало каждый второй кадр
     if (dt < 1 / (fps + 3)) return;
     _lastTick = elapsed;
@@ -613,6 +632,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
     AmbientScope.quality.value = Services.of(context).settings.viewOf('ambient.quality', 'balanced');
     AmbientScope.style.addListener(_styleChanged);
     AmbientScope.quality.addListener(_styleChanged);
+    desktopRenderMode.addListener(_styleChanged);
     AmbientScope.mode.addListener(_visualVisibilityChanged);
     AmbientScope.suspended.addListener(_visualVisibilityChanged);
     windowAway.addListener(_visualVisibilityChanged);
@@ -696,6 +716,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
     AmbientScope.mode.removeListener(_visualVisibilityChanged);
     AmbientScope.style.removeListener(_styleChanged);
     AmbientScope.quality.removeListener(_styleChanged);
+    desktopRenderMode.removeListener(_styleChanged);
     _still?.cancel();
     AmbientScope.suspended.removeListener(_visualVisibilityChanged);
     windowAway.removeListener(_visualVisibilityChanged);
@@ -723,9 +744,9 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
   }
 
   Future<void> _sync() async {
-    if (!mounted || _windowHidden) return;
+    if (!mounted || _windowHidden || _economyOff) return;
     final changed = await _syncSource();
-    if (!mounted || _windowHidden) return;
+    if (!mounted || _windowHidden || _economyOff) return;
     if (_isFields) {
       _feedFields(); // No-op when track, palette and profile are unchanged.
     } else if (changed) {
@@ -954,13 +975,16 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
         ValueListenableBuilder<String>(
           valueListenable: AmbientScope.style,
           builder: (context, style, cover) => style == 'fields'
-              ? ValueListenableBuilder<(double, double)>(
-                  valueListenable: AmbientScope.look,
-                  builder: (context, look, _) => FieldsSurface(
-                    engine: _fields,
-                    bright: 1.0,
-                    dpr: MediaQuery.devicePixelRatioOf(context),
-                  ),
+              ? ListenableBuilder(
+                  listenable: Listenable.merge([AmbientScope.look, AmbientScope.quality, desktopRenderMode]),
+                  builder: (context, _) => _economyOff
+                      ? const ColoredBox(key: ValueKey('economy-background-off'), color: C.bg)
+                      : FieldsSurface(
+                          engine: _fields,
+                          bright: 1.0,
+                          grainEnabled: !_economy,
+                          dpr: MediaQuery.devicePixelRatioOf(context),
+                        ),
                 )
               : style == 'prism'
               ? ValueListenableBuilder<(double, double)>(
@@ -1052,12 +1076,16 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
         ),
         ),
         // Свечение страницы — на всё окно, плавно появляется и исчезает
-        ValueListenableBuilder<Color?>(
-          valueListenable: AmbientScope.glow,
-          builder: (context, c, _) => AnimatedSwitcher(
-            duration: const Duration(milliseconds: 700),
-            child: c == null ? const SizedBox.expand(key: ValueKey('no-glow')) : SmoothGlow(key: ValueKey(c), color: c),
-          ),
+        ListenableBuilder(
+          listenable: Listenable.merge([AmbientScope.glow, AmbientScope.style, AmbientScope.quality, desktopRenderMode]),
+          builder: (context, _) {
+            if (_economyOff) return const SizedBox.expand();
+            final c = AmbientScope.glow.value;
+            return AnimatedSwitcher(
+              duration: const Duration(milliseconds: 700),
+              child: c == null ? const SizedBox.expand(key: ValueKey('no-glow')) : SmoothGlow(key: ValueKey(c), color: c),
+            );
+          },
         ),
           ]),
         ),

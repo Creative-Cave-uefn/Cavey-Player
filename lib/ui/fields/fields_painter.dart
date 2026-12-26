@@ -9,7 +9,8 @@ import 'engine.dart';
 class FieldsSurface extends StatefulWidget {
   final FieldsEngine engine;
   final double bright, dpr;
-  const FieldsSurface({super.key, required this.engine, required this.bright, required this.dpr});
+  final bool grainEnabled;
+  const FieldsSurface({super.key, required this.engine, required this.bright, required this.dpr, this.grainEnabled = true});
   @override
   State<FieldsSurface> createState() => _FieldsSurfaceState();
 }
@@ -30,7 +31,7 @@ class _FieldsSurfaceState extends State<FieldsSurface> {
   @override
   Widget build(BuildContext context) => CustomPaint(
     painter: FieldsPainter(engine: widget.engine, bright: widget.bright,
-      dpr: widget.dpr, shaderOf: _shaderOf, releaseShader: _release),
+      dpr: widget.dpr, grainEnabled: widget.grainEnabled, shaderOf: _shaderOf, releaseShader: _release),
     child: const SizedBox.expand(),
   );
 }
@@ -41,10 +42,11 @@ class FieldsPainter extends CustomPainter {
   final FieldsEngine engine;
   final double bright;
   final double dpr;
+  final bool grainEnabled;
   final ui.FragmentShader Function(ui.FragmentProgram)? shaderOf;
   final VoidCallback? releaseShader;
   FieldsPainter({required this.engine, required this.bright, required this.dpr,
-    this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab]));
+    this.grainEnabled = true, this.shaderOf, this.releaseShader}) : super(repaint: Listenable.merge([engine.frame, engine.appearance, engine.lab]));
 
   ui.FragmentShader? _grain;
   void _releaseGrain() {
@@ -70,7 +72,7 @@ class FieldsPainter extends CustomPainter {
     }
     final program = FieldsEngine.grainProgram;
     final amount = engine.grainAmount;
-    if (program != null && amount > 0) {
+    if (grainEnabled && program != null && amount > 0) {
       final g = shaderOf?.call(program) ?? (_grain ??= program.fragmentShader());
       g
         ..setFloat(0, size.width)
@@ -94,5 +96,5 @@ class FieldsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(FieldsPainter oldDelegate) =>
-      oldDelegate.bright != bright || oldDelegate.dpr != dpr || !identical(oldDelegate.engine, engine);
+      oldDelegate.grainEnabled != grainEnabled || oldDelegate.bright != bright || oldDelegate.dpr != dpr || !identical(oldDelegate.engine, engine);
 }

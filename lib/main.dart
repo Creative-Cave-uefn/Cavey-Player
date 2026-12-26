@@ -16,6 +16,7 @@ import 'core/log.dart';
 import 'core/perf.dart';
 import 'core/render_performance.dart';
 import 'ui/ambient.dart';
+import 'ui/fields/engine.dart';
 import 'core/beat_map.dart';
 import 'core/visibility.dart';
 import 'core/share_link.dart';
@@ -82,14 +83,22 @@ Future<void> main(List<String> args) async {
       final view = PlatformDispatcher.instance.views.firstOrNull;
       final size = view?.physicalSize;
       final refresh = PlatformDispatcher.instance.displays.firstOrNull?.refreshRate;
-      return 'режим=${desktopRenderMode.value.name}, '
+      return 'режим=${desktopRenderMode.value.name}, лимит=${CaveBinding.frameLimit ?? "native"} FPS, '
           'монитор=${refresh?.toStringAsFixed(1) ?? "?"} Гц, '
           'окно=${size?.width.toInt() ?? 0}×${size?.height.toInt() ?? 0}, '
           'DPR=${view?.devicePixelRatio.toStringAsFixed(2) ?? "?"}, '
           'фон=${AmbientScope.style.value}/${AmbientScope.mode.value}/${AmbientScope.quality.value}, '
+          'эффективное качество=${FieldsEngine.instance.quality.name}, тексты=${app.player.lyricsOpen.value}, '
           'скрыто=${windowAway.value}, играет=${app.player.playing}';
     };
     AppLog.info('Рендер: ${PerfLog.renderDetails!()}');
+    void logVisualChange() => scheduleMicrotask(() {
+      AppLog.info('Смена настроек рендера: ${PerfLog.renderDetails!()}');
+    });
+    AmbientScope.style.addListener(logVisualChange);
+    AmbientScope.mode.addListener(logVisualChange);
+    AmbientScope.quality.addListener(logVisualChange);
+    desktopRenderMode.addListener(logVisualChange);
     PerfLog.memoryDetails = () => 'обложки ${(app.covers.memoryBytes / 1048576).toStringAsFixed(1)} МиБ, '
         'ритм ${(BeatTracker.of(app.player).memoryBytes / 1048576).toStringAsFixed(1)} МиБ';
     app.covers.setLowMemory(windowAway.value);

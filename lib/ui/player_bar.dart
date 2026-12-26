@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../app.dart';
 import '../core/smooth_position.dart';
 import '../core/player.dart';
+import '../core/render_performance.dart';
 import 'cinema_view.dart';
 import 'glass_popup.dart';
 import 'shell.dart';
@@ -50,7 +51,7 @@ class PlayerBar extends StatelessWidget {
                   child: Stack(children: [
                     // Прослушанная часть — мягкое осветление фона капсулы
                     Positioned.fill(child: _Wash(player: p)),
-                    Positioned.fill(child: _content(context, app)),
+                    Positioned.fill(child: RepaintBoundary(child: _content(context, app))),
                   ]),
                 ),
               ),
@@ -338,6 +339,7 @@ class _WashState extends State<_Wash> with CappedTickerProviderStateMixin {
     super.initState();
     widget.player.addListener(_sync);
     seekEdgeWave.addListener(_sync);
+    desktopRenderMode.addListener(_sync);
     widget.player.fadeInfo.addListener(_syncTail);
   }
 
@@ -373,6 +375,7 @@ class _WashState extends State<_Wash> with CappedTickerProviderStateMixin {
   void dispose() {
     widget.player.removeListener(_sync);
     seekEdgeWave.removeListener(_sync);
+    desktopRenderMode.removeListener(_sync);
     widget.player.fadeInfo.removeListener(_syncTail);
     _tailTick?.dispose();
     _flow.dispose();
@@ -381,7 +384,8 @@ class _WashState extends State<_Wash> with CappedTickerProviderStateMixin {
 
   /// Тикер крутится, только пока волна включена и музыка играет: на паузе волна замирает и ничего не тратит
   void _sync() {
-    final run = seekEdgeWave.value && widget.player.playing;
+    final run = seekEdgeWave.value && widget.player.playing &&
+        desktopRenderMode.value != DesktopRenderMode.economy;
     if (run && !_flow.isAnimating) {
       _flow.repeat();
     } else if (!run && _flow.isAnimating) {
@@ -594,81 +598,89 @@ class _TopSeekState extends State<_TopSeek> {
               _seekPreview.value = null;
               p.seek(Duration(milliseconds: v.round()));
             },
-            child: ValueListenableBuilder<Duration>(
-              valueListenable: SmoothPosition.of(p),
-              builder: (context, pos, _) {
-                final total = p.duration.inMilliseconds.toDouble();
-                final value = _drag ?? pos.inMilliseconds.toDouble();
-                final f = total <= 0 ? 0.0 : (value / total).clamp(0.0, 1.0);
-                final on = (_hoverX != null || _drag != null) && p.current != null;
-                final hx = _hoverX;
-                final hoverMs = hx == null || total <= 0 ? null : (hx / w).clamp(0.0, 1.0) * total;
-                // Точка — текущее место в треке; облачко с временем едет вместе с ней
-                final dotX = f * w;
-                // Метка под курсором: если она налезает на облачко точки, виден только тот, что под курсором
-                final showMark = hx != null && hoverMs != null && (hx - dotX).abs() > 8;
-                final overlaps = showMark && (hx - dotX).abs() < 56;
-                final nearEnd = dotX > w - 54 || (showMark && hx > w - 54);
-                return Stack(clipBehavior: Clip.none, children: [
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 1,
-                    height: 4,
-                    child: AnimatedOpacity(
-                      opacity: on ? 1 : 0,
-                      duration: const Duration(milliseconds: 120),
-                      // Скруглённые концы: радиус — половина толщины
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(2),
-                        child: Stack(children: [
-                          const Positioned.fill(child: ColoredBox(color: Color(0x33FFFFFF))),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: FractionallySizedBox(widthFactor: f, heightFactor: 1, child: const ColoredBox(color: Color(0xE6FFFFFF))),
-                          ),
-                        ]),
-                      ),
-                    ),
-                  ),
-                  if (on && hx != null)
-                    Positioned(
-                      left: hx - 1,
-                      top: 0,
-                      width: 2,
-                      height: 14,
-                      child: DecoratedBox(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(1))),
-                    ),
-                  if (on) ...[
-                    Positioned(
-                      left: dotX - 5,
-                      top: -3,
-                      width: 10,
-                      height: 10,
-                      child: const IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle))),
-                    ),
-                    if (!overlaps)
+            child: ValueListenableBuilder<DesktopRenderMode>(
+              valueListenable: desktopRenderMode,
+              builder: (context, mode, _) {
+                if (mode == DesktopRenderMode.economy && _hoverX == null && _drag == null) {
+                  return const SizedBox.expand();
+                }
+                return ValueListenableBuilder<Duration>(
+                  valueListenable: SmoothPosition.of(p),
+                  builder: (context, pos, _) {
+                    final total = p.duration.inMilliseconds.toDouble();
+                    final value = _drag ?? pos.inMilliseconds.toDouble();
+                    final f = total <= 0 ? 0.0 : (value / total).clamp(0.0, 1.0);
+                    final on = (_hoverX != null || _drag != null) && p.current != null;
+                    final hx = _hoverX;
+                    final hoverMs = hx == null || total <= 0 ? null : (hx / w).clamp(0.0, 1.0) * total;
+                    // Точка — текущее место в треке; облачко с временем едет вместе с ней
+                    final dotX = f * w;
+                    // Метка под курсором: если она налезает на облачко точки, виден только тот, что под курсором
+                    final showMark = hx != null && hoverMs != null && (hx - dotX).abs() > 8;
+                    final overlaps = showMark && (hx - dotX).abs() < 56;
+                    final nearEnd = dotX > w - 54 || (showMark && hx > w - 54);
+                    return Stack(clipBehavior: Clip.none, children: [
                       Positioned(
-                        left: dotX - 30,
-                        top: -30,
-                        width: 60,
-                        child: IgnorePointer(child: Center(child: _label(formatDuration(Duration(milliseconds: value.round()))))),
-                      ),
-                    if (!nearEnd)
-                      Positioned(
+                        left: 0,
                         right: 0,
-                        top: -30,
-                        child: IgnorePointer(child: _label(formatDuration(p.duration))),
+                        top: 1,
+                        height: 4,
+                        child: AnimatedOpacity(
+                          opacity: on ? 1 : 0,
+                          duration: const Duration(milliseconds: 120),
+                          // Скруглённые концы: радиус — половина толщины
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: Stack(children: [
+                              const Positioned.fill(child: ColoredBox(color: Color(0x33FFFFFF))),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(widthFactor: f, heightFactor: 1, child: const ColoredBox(color: Color(0xE6FFFFFF))),
+                              ),
+                            ]),
+                          ),
+                        ),
                       ),
-                    if (showMark)
-                      Positioned(
-                        left: hx - 30,
-                        top: -30,
-                        width: 60,
-                        child: IgnorePointer(child: Center(child: _label(formatDuration(Duration(milliseconds: hoverMs!.round()))))),
-                      ),
-                  ],
-                ]);
+                      if (on && hx != null)
+                        Positioned(
+                          left: hx - 1,
+                          top: 0,
+                          width: 2,
+                          height: 14,
+                          child: DecoratedBox(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(1))),
+                        ),
+                      if (on) ...[
+                        Positioned(
+                          left: dotX - 5,
+                          top: -3,
+                          width: 10,
+                          height: 10,
+                          child: const IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle))),
+                        ),
+                        if (!overlaps)
+                          Positioned(
+                            left: dotX - 30,
+                            top: -30,
+                            width: 60,
+                            child: IgnorePointer(child: Center(child: _label(formatDuration(Duration(milliseconds: value.round()))))),
+                          ),
+                        if (!nearEnd)
+                          Positioned(
+                            right: 0,
+                            top: -30,
+                            child: IgnorePointer(child: _label(formatDuration(p.duration))),
+                          ),
+                        if (showMark)
+                          Positioned(
+                            left: hx - 30,
+                            top: -30,
+                            width: 60,
+                            child: IgnorePointer(child: Center(child: _label(formatDuration(Duration(milliseconds: hoverMs!.round()))))),
+                          ),
+                      ],
+                    ]);
+                  },
+                );
               },
             ),
           ),
