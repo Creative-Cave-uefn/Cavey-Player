@@ -3,8 +3,7 @@ name: Android
 # Сборка APK для телефона. Подпись — всегда одним и тем же ключом из секретов,
 # поэтому SHA-1 для Google Sign-In не меняется от сборки к сборке,
 # а новая версия ставится поверх старой без удаления.
-# Android builds and publication now run locally on Windows by default.
-# Keep workflow_dispatch only for an explicit emergency CI build.
+# mobile/**: тестовые пререлизы в репозитории исходников; android/release: обычный канал.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +11,7 @@ on:
         description: 'Build all supported ABIs (test branches only)'
         type: boolean
         default: false
-  # Тестовые сборки новой мобильной версии: APK уходит в черновик релиза, телефоны его не подхватывают
+  # Тестовые сборки новой мобильной версии: APK доступен только в явно выбранном тестовом канале
   push:
     branches: ['mobile/**', 'android/release']
 
@@ -25,6 +24,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref_type == 'branch' && (startsWith(github.ref_name, 'mobile/') || github.ref_name == 'android/release')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -61,7 +61,7 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/mobile_main.dart lib/mobile
 
       - name: Тесты
-        run: flutter test --no-pub test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart test/mobile_ambient_pixels_test.dart test/mobile_sleep_timer_test.dart test/wrapped_test.dart test/mobile_library_filter_test.dart test/deezer_catalog_link_test.dart test/mobile_youtube_url_test.dart test/mobile_download_job_test.dart test/mobile_secret_gate_test.dart test/mobile_design_logic_test.dart
+        run: flutter test --no-pub test/cover_cache_test.dart test/fullscreen_cover_test.dart test/offline_settings_test.dart test/mobile_settings_motion_test.dart test/mobile_ambient_source_test.dart test/mobile_ambient_pixels_test.dart test/mobile_sleep_timer_test.dart test/wrapped_test.dart test/mobile_library_filter_test.dart test/deezer_catalog_link_test.dart test/mobile_youtube_url_test.dart test/mobile_download_job_test.dart test/mobile_secret_gate_test.dart test/mobile_design_logic_test.dart test/mobile_updater_test.dart
 
       # Host-only tests of portable Python audio processing. No Deezer
       # network access, credentials, or protected audio implementation.
@@ -150,6 +150,10 @@ jobs:
           echo "::notice title=SHA-1 подписи::$SHA1 (пакет app.cavey.cave_player)"
           echo "### SHA-1 подписи: \`$SHA1\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Пакет: \`app.cavey.cave_player\`. Он должен совпадать с Android OAuth-клиентом в Google Cloud." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${SHA1,,}" != '9e0fcbd2d70cea814ec8244f49378afe5ee4bf78' ]]; then
+            echo '::error::Подпись APK отличается от опубликованной Android 1.1.124'
+            exit 1
+          fi
           if grep -qi "Android Debug" certs.txt; then
             echo "::error::APK подписан отладочным ключом"
             exit 1
@@ -164,19 +168,24 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Пререлиз android-v<версия>: Windows-плеер смотрит только теги v*, test-* и beta-*, так что их не заденет.
-      # Приложение на телефоне ищет именно android-v* и ставит самую новую.
-      - name: Черновик для тестовой ветки
+      # Тесты публикуются отдельно от обычных релизов. Ветка и версия входят в тег.
+      - name: Опубликовать тестовую сборку
         if: startsWith(github.ref_name, 'mobile/')
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          NOTES: ${{ github.event.head_commit.message }}
         run: |
-          gh release create "android-test-$APP_VERSION" dist/CaveyPlayer.apk --repo "${{ github.repository }}" \
-            --draft --title "Android тест $APP_VERSION (${{ github.ref_name }})" --notes "Тестовая сборка ${{ github.sha }}"
-          echo "::notice::Черновик android-test-$APP_VERSION создан"
+          slug="$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')"
+          tag="android-test-$slug-v$APP_VERSION"
+          notes="${NOTES:-Тестовая сборка $GITHUB_SHA}"
+          gh release create "$tag" dist/CaveyPlayer.apk --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Android тест $APP_VERSION ($BRANCH)" --notes "$notes"
+          echo "Тестовый APK: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Опубликовать в релизы
-        if: ${{ !startsWith(github.ref_name, 'mobile/') }}
+        if: github.ref_name == 'android/release'
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           NOTES: ${{ github.event.head_commit.message }}

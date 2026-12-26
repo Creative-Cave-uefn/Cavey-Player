@@ -20,12 +20,15 @@ class MobileBuild {
   final String url;
   final int size;
   final String? sha256;
+  final String branch;
+  bool get isTest => branch.isNotEmpty;
   const MobileBuild({
     required this.version,
     required this.notes,
     required this.url,
     required this.size,
     this.sha256,
+    this.branch = '',
   });
 }
 
@@ -35,11 +38,20 @@ class MobileBuild {
 class MobileUpdater extends ChangeNotifier {
   static const _channel = MethodChannel('cavey/installer');
   static final _tag = RegExp(r'^android-v(\d+(?:\.\d+)*)$');
+  static final _testTag = RegExp(r'^android-test-([a-z0-9-]+)-v(\d+(?:\.\d+)*)$');
   static const _asset = 'CaveyPlayer.apk';
+  static const _testRepo = 'Creative-Cave-uefn/Cavey-Player';
+  static const _stableRepo = 'Creative-Cave-uefn/Cavey-Player-Releases';
 
   bool get enabled => kAppVersion.isNotEmpty && Platform.isAndroid;
+  String get channel => kBuildChannel.startsWith('mobile/') ? kBuildChannel : '';
+  bool canInstall(MobileBuild build) => enabled && isUpgrade(build, kAppVersion);
 
   MobileBuild? available;
+  List<MobileBuild> testBuilds = const [];
+  MobileBuild? stableBuild;
+  bool loadingTestBuilds = false;
+  String? testError;
   bool checking = false;
   bool upToDate = false;
   double? progress;
@@ -59,55 +71,116 @@ class MobileUpdater extends ChangeNotifier {
     super.dispose();
   }
 
+  static bool isUpgrade(MobileBuild build, String installedVersion) =>
+      Updater.isNewer(build.version, installedVersion);
+
+  @visibleForTesting
+  static List<MobileBuild> buildsFrom(List<dynamic> releases, {required bool tests}) {
+    final latest = <String, MobileBuild>{};
+    for (final r in releases.whereType<Map>()) {
+      if (r['draft'] == true) continue;
+      final tag = '${r['tag_name']}';
+      final m = (tests ? _testTag : _tag).firstMatch(tag);
+      if (m == null) continue;
+      final v = m.group(tests ? 2 : 1)!;
+      var branch = '';
+      if (tests) {
+        if (r['prerelease'] != true) continue;
+        final name = '${r['name']}';
+        final prefix = 'Android тест $v (';
+        if (!name.startsWith(prefix) || !name.endsWith(')')) continue;
+        branch = name.substring(prefix.length, name.length - 1);
+        if (!branch.startsWith('mobile/') || Updater.slugOf(branch) != m.group(1)) continue;
+      }
+      final asset = (r['assets'] as List? ?? const [])
+          .whereType<Map>()
+          .where((a) => a['name'] == _asset && a['state'] == 'uploaded')
+          .firstOrNull;
+      if (asset == null) continue;
+      final url = '${asset['browser_download_url'] ?? ''}';
+      if (Uri.tryParse(url)?.scheme != 'https') continue;
+      final previous = latest[branch];
+      if (previous != null && !Updater.isNewer(v, previous.version)) continue;
+      final digest = '${asset['digest'] ?? ''}';
+      latest[branch] = MobileBuild(
+        version: v, branch: branch, notes: _cleanNotes('${r['body'] ?? ''}'),
+        url: url, size: (asset['size'] as num?)?.toInt() ?? 0,
+        sha256: digest.startsWith('sha256:') ? digest.substring(7) : null,
+      );
+    }
+    return latest.values.toList()
+      ..sort((a, b) => Updater.isNewer(a.version, b.version) ? -1 :
+          Updater.isNewer(b.version, a.version) ? 1 : a.branch.compareTo(b.branch));
+  }
+
+  @visibleForTesting
+  static MobileBuild? buildForChannel(List<MobileBuild> builds, String channel) =>
+      builds.where((b) => b.branch == channel).firstOrNull;
+
+  Future<List<MobileBuild>> _fetchBuilds({required bool tests}) async {
+    final client = http.Client();
+    try {
+      final repo = tests ? _testRepo : _stableRepo;
+      final releases = <dynamic>[];
+      for (var page = 1; page <= 5; page++) {
+        final res = await client.get(
+          Uri.parse('https://api.github.com/repos/$repo/releases?per_page=100&page=$page'),
+          headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'CaveyAndroid/$kAppVersion'},
+        ).timeout(const Duration(seconds: 20));
+        if (res.statusCode != 200) throw 'GitHub ответил ${res.statusCode}';
+        final items = jsonDecode(res.body) as List;
+        releases.addAll(items);
+        if (items.length < 100) break;
+      }
+      return buildsFrom(releases, tests: tests);
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> loadTestBuilds() async {
+    if (!enabled || loadingTestBuilds) return;
+    loadingTestBuilds = true;
+    testError = null;
+    notifyListeners();
+    try {
+      final builds = await Future.wait([
+        _fetchBuilds(tests: true),
+        _fetchBuilds(tests: false),
+      ]);
+      testBuilds = builds[0];
+      stableBuild = buildForChannel(builds[1], '');
+    } catch (e) {
+      AppLog.info('Тестовые сборки Android: $e');
+      testError = 'Не удалось загрузить список сборок';
+    } finally {
+      loadingTestBuilds = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> check({bool manual = false}) async {
     if (!enabled || checking || progress != null) return;
     checking = true;
     error = null;
     if (manual) notifyListeners();
-    final client = http.Client();
     try {
-      final res = await client
-          .get(
-            Uri.parse('https://api.github.com/repos/$kReleasesRepo/releases?per_page=40'),
-            headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'CaveyAndroid/$kAppVersion'},
-          )
-          .timeout(const Duration(seconds: 20));
-      if (res.statusCode != 200) throw 'GitHub ответил ${res.statusCode}';
-      MobileBuild? best;
-      for (final r in (jsonDecode(res.body) as List).whereType<Map>()) {
-        if (r['draft'] == true) continue;
-        final m = _tag.firstMatch('${r['tag_name']}');
-        if (m == null) continue;
-        final v = m.group(1)!;
-        if (best != null && !Updater.isNewer(v, best.version)) continue;
-        final asset = (r['assets'] as List? ?? const [])
-            .whereType<Map>()
-            .where((a) => a['name'] == _asset)
-            .firstOrNull;
-        if (asset == null) continue;
-        final digest = '${asset['digest'] ?? ''}';
-        best = MobileBuild(
-          version: v,
-          notes: _cleanNotes('${r['body'] ?? ''}'),
-          url: '${asset['browser_download_url']}',
-          size: (asset['size'] as num?)?.toInt() ?? 0,
-          sha256: digest.startsWith('sha256:') ? digest.substring(7) : null,
-        );
-      }
+      final builds = await _fetchBuilds(tests: channel.isNotEmpty);
+      final best = buildForChannel(builds, channel);
       checkedAt = DateTime.now();
-      if (best != null && Updater.isNewer(best.version, kAppVersion)) {
+      if (best != null && canInstall(best)) {
         available = best;
         upToDate = false;
         AppLog.info('Обновления Android: доступна ${best.version}, у меня $kAppVersion');
       } else {
         available = null;
-        upToDate = true;
+        upToDate = best != null;
+        if (best == null && manual) error = 'Для текущего канала нет опубликованных сборок';
       }
     } catch (e) {
       AppLog.info('Обновления Android: проверка не удалась: $e');
       if (manual) error = 'Не удалось проверить обновления';
     } finally {
-      client.close();
       checking = false;
       notifyListeners();
     }
@@ -120,20 +193,20 @@ class MobileUpdater extends ChangeNotifier {
 
   /// Скачивает APK и открывает системный установщик. Возвращает false, если нужно разрешение:
   /// тогда открывается экран настроек «Установка неизвестных приложений».
-  Future<bool> install() async {
-    final build = available;
-    if (build == null || progress != null) return false;
+  Future<bool> install({MobileBuild? selected}) async {
+    final build = selected ?? available;
+    if (build == null || !canInstall(build) || progress != null) return false;
     error = null;
-    if (await _channel.invokeMethod<bool>('canInstall') != true) {
-      await _channel.invokeMethod<void>('openSettings');
-      return false;
-    }
     progress = 0;
     notifyListeners();
     // Обычный потоковый клиент Dart: нативный (см. NativeHttpClient) отдаёт тело целиком,
     // а установщик весит ~100 МБ и показывает ход скачивания
     final client = IOClient();
     try {
+      if (await _channel.invokeMethod<bool>('canInstall') != true) {
+        await _channel.invokeMethod<void>('openSettings');
+        return false;
+      }
       final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
       if (dir.existsSync()) dir.deleteSync(recursive: true);
       dir.createSync(recursive: true);
