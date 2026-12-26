@@ -1015,7 +1015,7 @@ class _TracksPageState extends State<TracksPage> {
             child: Tooltip(message: names[id]!, child: content),
           )),
           if (resize) Positioned(right: 0, top: 0, bottom: 0, width: 10, child: _resizeHandle(id, layout)),
-          if (over.isNotEmpty) const Positioned(left: 0, top: 0, bottom: 0, width: 2, child: ColoredBox(color: C.accent)),
+          if (over.isNotEmpty) Positioned(left: 0, top: 0, bottom: 0, width: 2, child: ColoredBox(color: C.accent)),
         ]),
       ));
     }
