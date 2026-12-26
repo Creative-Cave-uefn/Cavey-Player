@@ -1,4 +1,4 @@
-import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/gestures.dart' show DragStartBehavior, PointerEvent, kPrimaryButton;
 import 'package:flutter/material.dart';
 
 import '../core/track_table_layout.dart';
@@ -27,6 +27,8 @@ class TrackColumnHeader extends StatefulWidget {
 
 class _TrackColumnHeaderState extends State<TrackColumnHeader> {
   final _surface = GlobalKey();
+  int? _pointer;
+  String? _pressedColumn;
   String? _dragged;
   String? _target;
   double _grabOffset = 0;
@@ -47,7 +49,7 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
       (_surface.currentContext!.findRenderObject() as RenderBox).globalToLocal(global);
 
   void _start(String id, DragStartDetails details) {
-    if (_dragged != null) return;
+    if (_dragged != null || _pointer == null || _pressedColumn != id) return;
     Tooltip.dismissAllToolTips();
     final at = _local(details.globalPosition).dx;
     final left = _offsets(widget.layout.order)[id]!;
@@ -59,23 +61,33 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
     });
   }
 
-  void _update(String id, DragUpdateDetails details) {
+  String? _targetAt(Offset point) => point.dy >= -24 && point.dy <= 56
+      ? widget.layout.columnAt(point.dx)
+      : null;
+
+  void _update(String id, Offset globalPosition) {
     if (_dragged != id) return;
-    final point = _local(details.globalPosition);
+    final point = _local(globalPosition);
     final width = widget.layout.widths[id]!;
     // Hit-test the original slots, not the animated destinations. Otherwise
     // swapping headings under a stationary mouse oscillates between targets.
-    final target = point.dy >= -24 && point.dy <= 56
-        ? widget.layout.columnAt(point.dx)
-        : null;
+    final target = _targetAt(point);
+    final left = (point.dx - _grabOffset).clamp(0.0, _extent - width).toDouble();
+    if (_target == target && _feedbackLeft == left) return;
     setState(() {
       _target = target;
-      _feedbackLeft = (point.dx - _grabOffset).clamp(0.0, _extent - width).toDouble();
+      _feedbackLeft = left;
     });
   }
 
-  void _finish({required bool commit}) {
-    final from = _dragged, to = _target;
+  // An accepted Flutter drag can call onHorizontalDragEnd on PointerCancel.
+  // Commit only on a real release of the original primary pointer.
+  void _endPointer(PointerEvent event, {required bool commit}) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    _pressedColumn = null;
+    final from = _dragged;
+    final to = commit && from != null ? _targetAt(_local(event.position)) : null;
     if (from == null) return;
     setState(() {
       _dragged = null;
@@ -87,9 +99,11 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
   @override
   void didUpdateWidget(covariant TrackColumnHeader oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_dragged != null &&
-        (!widget.layout.order.contains(_dragged) ||
-         (_target != null && !widget.layout.order.contains(_target)))) {
+    if ((_pressedColumn != null && !widget.layout.order.contains(_pressedColumn)) ||
+        (_dragged != null && !widget.layout.order.contains(_dragged)) ||
+        (_target != null && !widget.layout.order.contains(_target))) {
+      _pointer = null;
+      _pressedColumn = null;
       _dragged = null;
       _target = null;
     }
@@ -116,18 +130,29 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
             width: widget.layout.widths[id]!,
             child: Stack(fit: StackFit.expand, children: [
               Positioned.fill(right: id == 'likes' ? 0 : 10,
-                child: GestureDetector(
-                  key: ValueKey('column-drag:$id'),
+                child: Listener(
                   behavior: HitTestBehavior.opaque,
-                  dragStartBehavior: DragStartBehavior.down,
-                  onHorizontalDragStart: (d) => _start(id, d),
-                  onHorizontalDragUpdate: (d) => _update(id, d),
-                  onHorizontalDragEnd: (_) => _finish(commit: true),
-                  onHorizontalDragCancel: () => _finish(commit: false),
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 120),
-                    opacity: drag == id ? .28 : 1,
-                    child: widget.labelBuilder(id, drag != null),
+                  onPointerDown: (event) {
+                    if (_pointer != null || event.buttons != kPrimaryButton) return;
+                    _pointer = event.pointer;
+                    _pressedColumn = id;
+                  },
+                  onPointerMove: (event) {
+                    if (event.pointer == _pointer) _update(id, event.position);
+                  },
+                  onPointerUp: (event) => _endPointer(event, commit: true),
+                  onPointerCancel: (event) => _endPointer(event, commit: false),
+                  child: GestureDetector(
+                    key: ValueKey('column-drag:$id'),
+                    behavior: HitTestBehavior.opaque,
+                    dragStartBehavior: DragStartBehavior.down,
+                    onHorizontalDragStart: (d) => _start(id, d),
+                    onHorizontalDragUpdate: (d) => _update(id, d.globalPosition),
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 120),
+                      opacity: drag == id ? .28 : 1,
+                      child: widget.labelBuilder(id, drag != null),
+                    ),
                   ),
                 ),
               ),
