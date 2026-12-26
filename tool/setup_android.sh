@@ -91,6 +91,15 @@ for action, kind in (("android.intent.action.SEND", "text/plain"), ("android.int
     ET.SubElement(f, "action", {f"{{{ANDROID}}}name": action})
     ET.SubElement(f, "category", {f"{{{ANDROID}}}name": "android.intent.category.DEFAULT"})
     ET.SubElement(f, "data", {f"{{{ANDROID}}}mimeType": kind})
+# Deep links shared from Cavey use the same scheme as desktop.
+if not any(d.get(f"{{{ANDROID}}}scheme") == "caveplayer" for d in activity.iter("data")):
+    f = ET.SubElement(activity, "intent-filter")
+    ET.SubElement(f, "action", {f"{{{ANDROID}}}name": "android.intent.action.VIEW"})
+    ET.SubElement(f, "category", {f"{{{ANDROID}}}name": "android.intent.category.DEFAULT"})
+    ET.SubElement(f, "category", {f"{{{ANDROID}}}name": "android.intent.category.BROWSABLE"})
+    ET.SubElement(f, "data", {f"{{{ANDROID}}}scheme": "caveplayer"})
+if not any(m.get(f"{{{ANDROID}}}name") == "flutter_deeply_linking_enabled" for m in activity.findall("meta-data")):
+    ET.SubElement(activity, "meta-data", {f"{{{ANDROID}}}name": "flutter_deeply_linking_enabled", f"{{{ANDROID}}}value": "false"})
 # Виджеты рабочего стола
 for cls, label, info in ((".PlateWidget", "Cavey: плашка", "cavey_widget_plate_info"),
                          (".NowPlayingWidget", "Cavey: сейчас играет", "cavey_widget_now_info"),

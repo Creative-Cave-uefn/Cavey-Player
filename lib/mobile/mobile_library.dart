@@ -382,15 +382,18 @@ class _SongsPageState extends State<SongsPage> {
           ])),
           if (!_selecting && _layout == 2) Row(children: [const SizedBox(width: 16), const Icon(Icons.photo_size_select_small_rounded, color: C.muted), Expanded(child: Slider(value: _gridSize, min: 96, max: 220, divisions: 4, onChanged: (v) => setState(() => _gridSize = v), onChangeEnd: (_) => unawaited(_saveSort()))), const Icon(Icons.photo_size_select_large_rounded, color: C.muted), const SizedBox(width: 16)]),
           if (list.isEmpty) const Expanded(child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted))))
-          else if (!_selecting && _layout == 2) Expanded(child: GridView.builder(
+          else if (_layout == 2) Expanded(child: GridView.builder(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: _gridSize, childAspectRatio: .77, crossAxisSpacing: 10, mainAxisSpacing: 10),
             itemCount: list.length, itemBuilder: (_, i) {
               final t = list[i];
-              return InkWell(borderRadius: BorderRadius.circular(12), onTap: () => playTracks(context, s, list, i),
+              return InkWell(borderRadius: BorderRadius.circular(12), onTap: () => _selecting ? _select(t.id) : playTracks(context, s, list, i),
                 onLongPress: () => _select(t.id),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: LayoutBuilder(builder: (_, box) => TrackCover(services: s, track: t, size: math.min(box.maxWidth, box.maxHeight), radius: 8))),
+                  Expanded(child: LayoutBuilder(builder: (_, box) => Stack(children: [
+                    TrackCover(services: s, track: t, size: math.min(box.maxWidth, box.maxHeight), radius: 8),
+                    if (_selecting) Positioned(top: 0, right: 0, child: Checkbox(value: _selected.contains(t.id), onChanged: (_) => _select(t.id))),
+                  ]))),
                   Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   Text(t.displayArtist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: C.muted)),
                 ]));

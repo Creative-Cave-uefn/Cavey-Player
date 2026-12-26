@@ -34,6 +34,7 @@ final ValueNotifier<bool> playerShown = ValueNotifier(false);
 
 /// Вид обложки в плеере: квадрат под ручкой или полотно во всю ширину, которое растворяется в фон
 final ValueNotifier<String> playerCoverMode = ValueNotifier('square');
+final ValueNotifier<bool> mobileDockPinned = ValueNotifier(false);
 
 /// Где сейчас мини-плеер на экране: из этого места плеер раскрывается и в него же сворачивается
 class MiniBarSpot {
@@ -806,16 +807,20 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
             ),
             const SizedBox(height: 6),
             Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              _PressCircle(size: 72, onTap: pl.previous, child: const Icon(Icons.fast_rewind_rounded, size: 44, color: Colors.white)),
+              Tooltip(message: switch (pl.repeat) { RepeatSetting.off => 'Повтор выключен', RepeatSetting.all => 'Повтор очереди', RepeatSetting.one => 'Повтор трека' },
+                child: _PressCircle(size: 40, onTap: pl.cycleRepeat, child: Icon(pl.repeat == RepeatSetting.one ? Icons.repeat_one_rounded : Icons.repeat_rounded, size: 24, color: pl.repeat == RepeatSetting.off ? C.muted : C.accent))),
+              _PressCircle(size: 56, onTap: pl.previous, child: const Icon(Icons.fast_rewind_rounded, size: 38, color: Colors.white)),
               _PressCircle(
-                size: 84,
+                size: 76,
                 onTap: () {
                   HapticFeedback.lightImpact();
                   pl.toggle();
                 },
                 child: Icon(pl.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 58, color: Colors.white),
               ),
-              _PressCircle(size: 72, onTap: pl.next, child: const Icon(Icons.fast_forward_rounded, size: 44, color: Colors.white)),
+              _PressCircle(size: 56, onTap: pl.next, child: const Icon(Icons.fast_forward_rounded, size: 38, color: Colors.white)),
+              Tooltip(message: pl.shuffle ? 'Случайное воспроизведение включено' : 'Случайное воспроизведение выключено',
+                child: _PressCircle(size: 40, onTap: pl.toggleShuffle, child: Icon(Icons.shuffle_rounded, size: 24, color: pl.shuffle ? C.accent : C.muted))),
             ]),
             const SizedBox(height: 8),
             if (s.wave.active && w < 390 && lv < 0.5) Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1138,6 +1143,7 @@ class _PillButton extends StatelessWidget {
 
 /// Вид плеера из настроек: обложка и фон. Читается при запуске и после смены в настройках
 void loadPlayerLook(MobileServices s) {
+  mobileDockPinned.value = s.settings.viewOf('mobile.dockPinned', '0') == '1';
   playerCoverMode.value = s.settings.viewOf('mobile.cover', 'square') == 'full' ? 'full' : 'square';
   final bg = s.settings.viewOf('mobile.bg', 'live');
   MobileAmbient.mode.value = const ['live', 'soft', 'reactive'].contains(bg) ? bg : 'live';
@@ -1263,6 +1269,14 @@ class _PlayerLookPageState extends State<PlayerLookPage> {
           _row(Icons.waves_rounded, 'Живой', 'Цвета из обложки медленно плывут', bg == 'live', () => _set('mobile.bg', 'live')),
           _row(Icons.image_outlined, 'Спокойный', 'Неподвижный фон. Меньше расход батареи', bg != 'live', () => _set('mobile.bg', 'soft')),
         ], foot: 'Если в Android выключены анимации, фон всегда спокойный.'),
+        _group('Нижняя панель', [
+          SwitchListTile(
+            title: const Text('Закрепить мини-плеер'),
+            subtitle: const Text('Не сворачивать нижнюю панель при прокрутке'),
+            value: mobileDockPinned.value,
+            onChanged: (v) => _set('mobile.dockPinned', v ? '1' : '0'),
+          ),
+        ]),
       ],
     );
   }

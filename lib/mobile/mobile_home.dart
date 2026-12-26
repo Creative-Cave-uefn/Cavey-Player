@@ -16,6 +16,8 @@ import '../core/image_tools.dart' show isGifBytes;
 import '../core/covers.dart' show CoverService;
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/share_link.dart';
+import 'mobile_library_filter.dart';
 import '../core/player.dart' show PlayerController, RepeatSetting;
 import '../core/social.dart' show Member, formatListened;
 import '../core/wrapped.dart';
@@ -27,7 +29,6 @@ import 'mobile_download_job.dart';
 import 'mobile_design_logic.dart';
 import 'mobile_kit.dart';
 import 'mobile_lyrics.dart';
-import 'mobile_media.dart';
 import 'mobile_pages.dart';
 import 'mobile_social.dart';
 import 'mobile_system.dart';
@@ -36,6 +37,7 @@ import 'mobile_updater.dart';
 
 part 'mobile_motion.dart';
 part 'mobile_player.dart';
+part 'mobile_collection_tracks.dart';
 part 'mobile_settings.dart';
 part 'mobile_diagnostics.dart';
 part 'mobile_extras.dart';
@@ -404,6 +406,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   void initState() {
     super.initState();
     loadPlayerLook(s);
+    mobileDockPinned.addListener(_dockPinChanged);
     _loadHotbar();
     // «Скачивать любимое»: новые лайки сразу ставятся в загрузки
     s.library.addListener(_autoLiked);
@@ -413,7 +416,15 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     _messages = s.library.messages.stream.listen(toast);
     // «Поделиться» из других приложений, виджеты рабочего стола и кнопка «Моя волна» в уведомлении
     PhoneBridge.onSharedText = (text) {
-      if (mounted) showAddMusic(context, s, link: firstLink(text) ?? text);
+      if (!mounted) return;
+      final link = firstLink(text) ?? text;
+      final uri = Uri.tryParse(link);
+      final redirect = Uri.parse(kShareRedirectUrl);
+      final cavey = uri?.scheme == 'caveplayer' ||
+          (uri?.host == redirect.host && uri?.path == redirect.path);
+      final target = cavey ? shareTargetFromLink(link) : null;
+      if (target != null) { _openShare(target); }
+      else { showAddMusic(context, s, link: link); }
     };
     PhoneBridge.onSharedFiles = (files) {
       if (mounted) showAddMusic(context, s, files: files);
@@ -421,8 +432,41 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
     PhoneBridge.onWidgetAction = (a) {
       if (a == 'wave') unawaited(s.wave.start());
     };
-    CaveyAudioHandler.onWave = () => s.wave.start();
     WidgetsBinding.instance.addPostFrameCallback((_) => PhoneBridge.listen());
+  }
+
+  void _openShare(ShareTarget target) {
+    final lib = s.library;
+    switch (target.kind) {
+      case ShareKind.track:
+        final id = lib.data.resolve(target.key);
+        final track = lib.allTracks.where((t) => t.id == id).firstOrNull;
+        if (track != null) { play([track], 0); return; }
+        break;
+      case ShareKind.playlist:
+        final pl = lib.playlist(target.key);
+        if (pl != null && lib.canSeePlaylist(pl)) {
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CollectionPage(services: s, title: pl.name, tracks: lib.playlistTracks(pl.id), playlistId: pl.id)));
+          return;
+        }
+        break;
+      case ShareKind.album:
+        final album = lib.album(target.key);
+        if (album != null) {
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CollectionPage(services: s, title: album.title, tracks: album.tracks, cover: album.coverTrack)));
+          return;
+        }
+        break;
+      case ShareKind.artist:
+        final artist = lib.artist(target.key);
+        if (artist != null) {
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LocalArtistPage(services: s, keyName: artist.key, fallback: artist)));
+          return;
+        }
+        break;
+      case ShareKind.tag: break;
+    }
+    toast('Объект не найден или недоступен в вашей библиотеке');
   }
 
   int _likedSeen = -1;
@@ -438,6 +482,7 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
   @override
   void dispose() {
     _messages?.cancel();
+    mobileDockPinned.removeListener(_dockPinChanged);
     PhoneBridge.onSharedText = null;
     PhoneBridge.onSharedFiles = null;
     PhoneBridge.onWidgetAction = null;
@@ -569,7 +614,11 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
         return Column(children: [
           pageTitle('Любимое', '${s.library.liked.length} ${plural(s.library.liked.length, 'песня', 'песни', 'песен')}'),
           const SizedBox(height: 8),
-          Expanded(child: TrackList(services: s, tracks: mobileLikedTracks(s.library), onPlay: play, onToast: toast)),
+          Expanded(child: AnimatedBuilder(animation: Listenable.merge([s.library, s.cache]), builder: (_, __) =>
+            CustomScrollView(slivers: [
+              _CollectionTrackSection(services: s, tracks: mobileLikedTracks(s.library), liked: true,
+                onPlay: (list, i) { play(list, i); }),
+            ]))),
         ]);
       default:
         return Column(children: [
@@ -830,10 +879,13 @@ class _MobileShellState extends State<MobileShell> with TickerProviderStateMixin
 
   /// Свернуть или развернуть нижнюю панель пружиной (без пересборки страниц)
   void setDockCollapsed(bool v) {
+    if (v && mobileDockPinned.value) return;
     if (dockCollapsed == v) return;
     dockCollapsed = v;
     springTo(dockC, v ? 1 : 0, response: 0.4, reduce: reduceMotion);
   }
+
+  void _dockPinChanged() { if (mobileDockPinned.value) setDockCollapsed(false); }
 
   Widget navItem(int i) {
     final m = tabMeta[i]!;
@@ -1848,7 +1900,7 @@ class DownloadButton extends StatelessWidget {
 // ───────────────────────────── страница альбома / списка ─────────────────────────────
 
 class CollectionPage extends StatelessWidget {
-  const CollectionPage({super.key, required this.services, required this.title, required this.tracks, this.cover, this.coverFile, this.playlistId});
+  const CollectionPage({super.key, required this.services, required this.title, required this.tracks, this.cover, this.coverFile, this.playlistId, this.likedCollection = false});
   final MobileServices services;
   final String title;
   final List<Track> tracks;
@@ -1857,6 +1909,7 @@ class CollectionPage extends StatelessWidget {
   /// Страница плейлиста: треки, название и обложка берутся из библиотеки и обновляются после правок,
   /// обложка — мозаика, есть «Изменить» и «Добавить треки»
   final String? playlistId;
+  final bool likedCollection;
 
   /// Своя картинка плейлиста (из папки covers на Диске) — вместо обложки первого трека
   final String? coverFile;
@@ -1905,6 +1958,9 @@ class CollectionPage extends StatelessWidget {
 
   Widget _body(BuildContext context, Playlist? pl) {
     final lib = services.library;
+    final album = likedCollection || pl != null ? null : _album;
+    final share = pl != null ? ShareTarget(ShareKind.playlist, pl.id) :
+        album != null ? ShareTarget(ShareKind.album, album.key) : null;
     final c = cover ?? (tracks.isEmpty ? null : tracks.first);
     final canEdit = pl != null && (pl.by.isEmpty || pl.by == lib.me);
     // Плейлист без своей картинки — мозаика, та же, что на плитке
@@ -2000,13 +2056,14 @@ class CollectionPage extends StatelessWidget {
                           height: 46,
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
                             const SizedBox(width: 4),
-                            SizedBox(
+                            if (share != null) SizedBox(
                               width: 52,
                               child: IconButton(
                                   tooltip: 'Поделиться',
-                                  onPressed: () {
-                                    Clipboard.setData(ClipboardData(text: sub.isEmpty ? title : '$sub — $title'));
-                                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Название скопировано')));
+                                  onPressed: () async {
+                                    await Clipboard.setData(ClipboardData(text: shareLinkText(share.kind, share.key)));
+                                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+                                      pl != null && !lib.isPlaylistPublic(pl.id) ? 'Ссылка скопирована. Плейлист приватный.' : 'Ссылка скопирована')));
                                   },
                                   icon: const Icon(Icons.ios_share_rounded, size: 22, color: Colors.white)),
                             ),
@@ -2073,16 +2130,11 @@ class CollectionPage extends StatelessWidget {
               SliverToBoxAdapter(
                 child: Container(margin: const EdgeInsets.symmetric(horizontal: 18), height: 1, color: const Color(0x1AFFFFFF)),
               ),
-              SliverList.builder(
-                itemCount: tracks.length,
-                itemBuilder: (_, i) => _AlbumRow(
-                  services: services,
-                  track: tracks[i],
-                  index: i + 1,
-                  onTap: () { if (playlistId != null) rememberHomePlaylist(services, playlistId!); playTracks(context, services, tracks, i); },
-                  onToast: (m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m))),
-                ),
-              ),
+              _CollectionTrackSection(services: services, tracks: tracks, liked: likedCollection,
+                onPlay: (list, i) {
+                  if (playlistId != null) rememberHomePlaylist(services, playlistId!);
+                  playTracks(context, services, list, i);
+                }),
               const SliverToBoxAdapter(child: SizedBox(height: 120)),
             ]);
           },
@@ -2127,19 +2179,6 @@ class CollectionPage extends StatelessWidget {
               Navigator.pop(sheet);
             },
           ),
-          ListTile(
-            leading: const Icon(Icons.checklist_rounded),
-            title: const Text('Выбрать треки'),
-            onTap: () async {
-              final nav = Navigator.of(context);
-              final route = ModalRoute.of(sheet);
-              Navigator.pop(sheet);
-              if (route != null) await route.completed;
-              if (nav.mounted) await nav.push(MaterialPageRoute<void>(builder: (_) => SongsPage(
-                services: services, title: title, trackIds: tracks.map((t) => t.id).toSet(), initialSelection: true,
-              )));
-            },
-          ),
           Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 12), child: DownloadButton(services: services, tracks: tracks)),
         ]),
       ),
@@ -2162,83 +2201,6 @@ class _CircleBtn extends StatelessWidget {
           child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 50, height: 50, child: Icon(icon, size: 23, color: color))),
         ),
       );
-}
-
-/// Строка трека на странице альбома, как в макете: номер или значок эквалайзера, название, скачивание, «ещё»
-class _AlbumRow extends StatelessWidget {
-  const _AlbumRow({required this.services, required this.track, required this.index, required this.onTap, required this.onToast});
-  final MobileServices services;
-  final Track track;
-  final int index;
-  final VoidCallback onTap;
-  final void Function(String) onToast;
-
-  @override
-  Widget build(BuildContext context) {
-    final playing = services.player.current?.id == track.id;
-    final cache = services.cache;
-    final marked = cache.isTrackOffline(track.id);
-    final ready = marked && cache.has(track.id);
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        child: SizedBox(
-          height: 48,
-          child: Row(children: [
-            SizedBox(
-              width: 30,
-              child: playing
-                  ? Icon(services.player.playing ? Icons.graphic_eq_rounded : Icons.pause_rounded, size: 20, color: C.accent)
-                  : Text('$index', style: const TextStyle(fontSize: 15, color: Color(0x8CFFFFFF), fontFeatures: [ui.FontFeature.tabularFigures()])),
-            ),
-            Expanded(
-              child: Container(
-                height: 48,
-                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0x1AFFFFFF)))),
-                child: Row(children: [
-                  Expanded(
-                    child: Text(track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: playing ? C.accent : C.text)),
-                  ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      final on = !marked;
-                      cache.setTracksOffline([track.id], on);
-                      onToast(on ? 'Скачиваем «${track.title}»' : 'Убрано из загрузок');
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-                      child: Container(
-                        width: 20,
-                        height: 20,
-                        decoration: BoxDecoration(shape: BoxShape.circle, color: ready ? C.accent : const Color(0x33FFFFFF)),
-                        child: marked && !ready
-                            ? const Padding(padding: EdgeInsets.all(4), child: CircularProgressIndicator(strokeWidth: 2))
-                            : Icon(ready ? Icons.check_rounded : Icons.arrow_downward_rounded, size: 13, color: ready ? C.accentInk : const Color(0xBFFFFFFF)),
-                      ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 30,
-                    height: 32,
-                    child: IconButton(
-                        padding: EdgeInsets.zero,
-                        tooltip: 'Ещё',
-                        onPressed: () => showTrackMenu(context, services, track, onToast: onToast),
-                        icon: const Icon(Icons.more_horiz_rounded, size: 22, color: Color(0xBFFFFFFF))),
-                  ),
-                ]),
-              ),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
 }
 
 // ───────────────────────────── профиль и обновления ─────────────────────────────
@@ -2905,11 +2867,14 @@ class _TrackMenu extends StatelessWidget {
             child: const ColoredBox(color: Colors.transparent),
           ),
         ),
-        SafeArea(
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: close,
+          child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Transform.scale(
+                GestureDetector(onTap: () {}, child: Transform.scale(
                   scale: 1.02,
                   child: Container(
                   height: 58,
@@ -2936,8 +2901,9 @@ class _TrackMenu extends StatelessWidget {
                   ]),
                   ),
                 ),
+                ),
                 const SizedBox(height: 14),
-                ClipRRect(
+                GestureDetector(onTap: () {}, child: ClipRRect(
                   borderRadius: BorderRadius.circular(26),
                   child: Builder(
                     builder: (_) => Container(
@@ -2961,9 +2927,10 @@ class _TrackMenu extends StatelessWidget {
                             onToast?.call(on ? 'Скачиваем «${track.title}»' : 'Убрано из загрузок');
                           }, color: offline ? C.accent : C.text),
                           quick(Icons.ios_share_rounded, 'Поделиться', () {
-                            Clipboard.setData(ClipboardData(text: '${track.displayArtist} — ${track.title}'));
+                            Clipboard.setData(ClipboardData(text: shareLinkText(ShareKind.track, track.id)));
                             close();
-                            onToast?.call('Название скопировано');
+                            if (onToast != null) { onToast!('Ссылка скопирована'); }
+                            else { CaveyAndroid.messengerKey.currentState?.showSnackBar(const SnackBar(content: Text('Ссылка скопирована'))); }
                           }),
                         ]),
                         sep,
@@ -3018,10 +2985,11 @@ class _TrackMenu extends StatelessWidget {
                       ]),
                     ),
                   ),
-                ),
+                )),
               ]),
             ),
           ),
+        ),
         ),
       ]),
     );

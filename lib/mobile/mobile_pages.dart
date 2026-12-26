@@ -347,6 +347,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
   String? error;
   Timer? debounce;
   int gen = 0;
+  final selected = <int>{};
 
   @override
   void initState() {
@@ -357,7 +358,8 @@ class _WebSearchSectionState extends State<WebSearchSection> {
   @override
   void didUpdateWidget(WebSearchSection old) {
     super.didUpdateWidget(old);
-    if (old.query != widget.query) schedule();
+    if (old.query != widget.query) { selected.clear(); results = null; schedule(); }
+    if (old.kind != widget.kind) selected.clear();
   }
 
   @override
@@ -419,10 +421,11 @@ class _WebSearchSectionState extends State<WebSearchSection> {
     final showArtists = (widget.kind == 0 || widget.kind == 3) && r.artists.isNotEmpty;
     final showAlbums = (widget.kind == 0 || widget.kind == 2) && r.albums.isNotEmpty;
     final showTracks = (widget.kind == 0 || widget.kind == 1) && r.tracks.isNotEmpty;
+    selected.retainAll(r.tracks.map((t) => t.id).toSet());
     final header = <Widget>[
       if (loading) const LinearProgressIndicator(minHeight: 2),
       if (error != null) Padding(padding: const EdgeInsets.all(16), child: Text(error!, style: const TextStyle(color: C.danger))),
-      if (showArtists) ...[
+      if (showArtists && widget.kind == 0) ...[
         const SectionTitle('Исполнители'),
         SizedBox(
           height: 130,
@@ -434,7 +437,7 @@ class _WebSearchSectionState extends State<WebSearchSection> {
           ),
         ),
       ],
-      if (showAlbums) ...[
+      if (showAlbums && widget.kind == 0) ...[
         const SectionTitle('Альбомы'),
         SizedBox(
           height: 204,
@@ -447,14 +450,46 @@ class _WebSearchSectionState extends State<WebSearchSection> {
           ),
         ),
       ],
-      if (showTracks) const SectionTitle('Треки'),
+      if (showTracks) ...[
+        const SectionTitle('Треки'),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Row(children: [
+          Expanded(child: Text('Выбрано ${selected.length} из ${r.tracks.length}', style: const TextStyle(color: C.muted))),
+          TextButton(onPressed: () => setState(() {
+            if (r.tracks.every((t) => selected.contains(t.id))) { selected.clear(); }
+            else { selected.addAll(r.tracks.map((t) => t.id)); }
+          }), child: Text(r.tracks.every((t) => selected.contains(t.id)) ? 'Снять выбор' : 'Выбрать все')),
+        ])),
+      ],
       if (!loading && !showArtists && !showAlbums && !showTracks)
         const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('Ничего не найдено', style: TextStyle(color: C.muted)))),
     ];
-    return CustomScrollView(cacheExtent: 300, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
+    return Column(children: [
+      Expanded(child: CustomScrollView(cacheExtent: 300, keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
       SliverList(delegate: SliverChildListDelegate(header)),
-      if (showTracks) SliverList.builder(itemCount: r.tracks.length, itemBuilder: (_, i) => WebTrackTile(key: ValueKey(r.tracks[i].id), services: s, track: r.tracks[i])),
+      if (showArtists && widget.kind == 3)
+        SliverPadding(padding: const EdgeInsets.all(14), sliver: SliverGrid.builder(
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 128, mainAxisExtent: 124, crossAxisSpacing: 8, mainAxisSpacing: 12),
+          itemCount: r.artists.length, itemBuilder: (_, i) => _ArtistChip(services: s, artist: r.artists[i]),
+        )),
+      if (showAlbums && widget.kind == 2)
+        SliverPadding(padding: const EdgeInsets.all(14), sliver: SliverGrid.builder(
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 182, childAspectRatio: .70, crossAxisSpacing: 6, mainAxisSpacing: 10),
+          itemCount: r.albums.length, itemBuilder: (_, i) => LayoutBuilder(builder: (_, box) => WebAlbumCard(services: s, album: r.albums[i], width: box.maxWidth)),
+        )),
+      if (showTracks) SliverList.builder(itemCount: r.tracks.length, itemBuilder: (_, i) => WebTrackTile(
+        key: ValueKey(r.tracks[i].id), services: s, track: r.tracks[i],
+        selecting: selected.isNotEmpty, selected: selected.contains(r.tracks[i].id), onSelect: () => setState(() {
+          if (!selected.add(r.tracks[i].id)) selected.remove(r.tracks[i].id);
+        }),
+      )),
       const SliverToBoxAdapter(child: SizedBox(height: 16)),
+      ])),
+      if (showTracks && selected.isNotEmpty)
+        Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: SizedBox(width: double.infinity, child: FilledButton.icon(
+          icon: const Icon(Icons.download_rounded), label: Text('Добавить музыку · ${selected.length}'),
+          onPressed: () => showAddMusic(context, s, initialDeezer: true,
+            initialTracks: r.tracks.where((t) => selected.contains(t.id)).toList()),
+        ))),
     ]);
   }
 }
@@ -505,10 +540,11 @@ class WebAlbumCard extends StatelessWidget {
 
 /// Трек из интернета: отрывок 30 секунд; если такой трек уже есть в библиотеке — нажатие включает его целиком
 class WebTrackTile extends StatelessWidget {
-  const WebTrackTile({super.key, required this.services, required this.track, this.showCover = true});
+  const WebTrackTile({super.key, required this.services, required this.track, this.showCover = true, this.selected = false, this.selecting = false, this.onSelect});
   final MobileServices services;
   final WebTrack track;
-  final bool showCover;
+  final bool showCover, selected, selecting;
+  final VoidCallback? onSelect;
 
   Track? inLibrary() => services.library.existing(track.artist, track.title, album: track.album, duration: track.seconds > 0 ? track.seconds.toDouble() : null);
 
@@ -523,10 +559,13 @@ class WebTrackTile extends StatelessWidget {
         if (mine != null) Padding(padding: const EdgeInsets.only(right: 5), child: Icon(Icons.check_circle_rounded, size: 14, color: C.accent)),
         Expanded(child: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 13))),
       ]),
-      onTap: mine != null ? () => playTracks(context, services, [mine], 0) : (track.preview.isEmpty ? null : () => services.preview.toggle(track)),
+      selected: selected,
+      onLongPress: onSelect,
+      onTap: selecting ? onSelect : mine != null ? () => playTracks(context, services, [mine], 0) : (track.preview.isEmpty ? null : () => services.preview.toggle(track)),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        IconButton(tooltip: 'Добавить музыку', icon: const Icon(Icons.download_rounded), onPressed: () => showAddMusic(context, services, link: 'https://www.deezer.com/track/${track.id}', initialDeezer: true)),
         DeezerPreviewButton(services: services, track: track),
+        if (onSelect != null) Checkbox(value: selected, onChanged: (_) => onSelect!())
+        else IconButton(tooltip: 'Добавить музыку', icon: const Icon(Icons.download_rounded), onPressed: () => showAddMusic(context, services, link: 'https://www.deezer.com/track/${track.id}', initialDeezer: true)),
       ]),
     );
   }
