@@ -82,8 +82,9 @@ class AmbientScope {
   /// Качество «Живого света»: high, balanced, low, still, off (см. FieldQuality)
   static final ValueNotifier<String> quality = ValueNotifier('balanced');
 
-  /// Палитра «Призмы»: 'cobalt', 'amethyst', 'ember' или 'cover' — по обложке
+  /// Палитра и форма «Призмы» задаются независимо.
   static final ValueNotifier<String> prism = ValueNotifier('cobalt');
+  static final ValueNotifier<PrismForm> prismForm = ValueNotifier(PrismForm.lenses);
 
   /// Настройка фона: (яркость, контраст), 1 — как есть. Меняется в настройках и сразу видна
   static final ValueNotifier<(double, double)> look = ValueNotifier((1.0, 1.0));
@@ -637,6 +638,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
     AmbientScope.mode.value = AmbientScope.modeOf(Services.of(context).settings);
     AmbientScope.style.value = AmbientScope.styleOf(Services.of(context).settings);
     AmbientScope.prism.value = PrismPalette.idOf(Services.of(context).settings);
+    AmbientScope.prismForm.value = PrismForm.of(Services.of(context).settings);
     AmbientScope.quality.value = Services.of(context).settings.viewOf('ambient.quality', 'balanced');
     AmbientScope.style.addListener(_styleChanged);
     AmbientScope.quality.addListener(_styleChanged);
@@ -1001,12 +1003,13 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
               : style == 'prism'
               ? ValueListenableBuilder<(double, double)>(
                   valueListenable: AmbientScope.look,
-                  builder: (context, look, _) => ValueListenableBuilder<String>(
-                    valueListenable: AmbientScope.prism,
-                    builder: (context, id, _) => CustomPaint(
+                  builder: (context, look, _) => ListenableBuilder(
+                    listenable: Listenable.merge([AmbientScope.prism, AmbientScope.prismForm]),
+                    builder: (context, _) => CustomPaint(
                       painter: PrismPainter(
                         clock: _clock,
-                        palette: () => PrismPalette.fixed(id) ?? _prismNow(),
+                        palette: () => PrismPalette.fixed(AmbientScope.prism.value) ?? _prismNow(),
+                        form: AmbientScope.prismForm.value,
                         glow: look.$1,
                         dpr: MediaQuery.devicePixelRatioOf(context),
                         repaint: Listenable.merge([_clock, _auraMix]),

@@ -11,40 +11,54 @@ import 'fields/oklab.dart';
 import 'fields/palette.dart';
 import 'theme.dart';
 
-/// Тема «Призма»: фон shaders/prism.frag — свет, прошедший через стекло: две огромные световые линзы
-/// на почти чёрном, радужная кайма по кромке и плёночное зерно поверх. Палитры — по мотивам
-/// шумовых градиентов: Кобальт (линзы с радугой), Аметист (фиолетово-розовое облако), Жар (красно-оранжевое
-/// на чёрном) и «По обложке» — та же форма в оттенках текущей обложки.
+/// Геометрия «Призмы» не зависит от палитры. Старые настройки без этого
+/// ключа используют две линзы — исходную форму «Кобальта» и «По обложке».
+enum PrismForm {
+  flare('Блик', .15),
+  lenses('Две линзы', 1);
 
+  const PrismForm(this.label, this.sharp);
+
+  final String label;
+  final double sharp;
+  static const settingsKey = 'ambient.prismForm';
+
+  static PrismForm parse(String? id) =>
+      id == flare.name ? flare : lenses;
+
+  static PrismForm of(Settings s) => parse(s.view[settingsKey]);
+}
+
+/// Цвета «Призмы» (shaders/prism.frag), отдельно от формы свечения.
 @immutable
 class PrismPalette {
   final Color bg, deep, body, core;
 
-  /// Сила радужной каймы 0..1 и резкость кромки (1 — линза, 0 — облако)
-  final double fringe, sharp;
+  /// Доля спектральных оттенков каймы линз (0 — только цвета палитры).
+  final double fringe;
 
   /// Акцент темы — если человек не выбрал свой
   final Color accent;
 
-  const PrismPalette(this.bg, this.deep, this.body, this.core, this.fringe, this.sharp, this.accent);
+  const PrismPalette(this.bg, this.deep, this.body, this.core, this.fringe, this.accent);
 
   static const cobalt = PrismPalette(
-      Color(0xFF05060E), Color(0xFF1A2470), Color(0xFF4A6BEA), Color(0xFFE6ECFF), 1, 1, Color(0xFF8FA8FF));
+      Color(0xFF05060E), Color(0xFF1A2470), Color(0xFF4A6BEA), Color(0xFFE6ECFF), 1, Color(0xFF8FA8FF));
   static const amethyst = PrismPalette(
-      Color(0xFF0B0914), Color(0xFF2B2290), Color(0xFF6A63F0), Color(0xFFE7C9F2), 0.25, 0.15, Color(0xFFC6A8FF));
+      Color(0xFF0B0914), Color(0xFF2B2290), Color(0xFF6A63F0), Color(0xFFE7C9F2), 0.25, Color(0xFFC6A8FF));
   static const ember = PrismPalette(
-      Color(0xFF050302), Color(0xFF5A0E06), Color(0xFFF0300F), Color(0xFFFF8A3D), 0.35, 0.35, Color(0xFFFF7A45));
+      Color(0xFF050302), Color(0xFF5A0E06), Color(0xFFF0300F), Color(0xFFFF8A3D), 0.35, Color(0xFFFF7A45));
 
   static const graphite = PrismPalette(
-      Color(0xFF08090A), Color(0xFF25282B), Color(0xFF84898E), Color(0xFFE9EAEC), 0, .7, Color(0xFFB4B8BD));
+      Color(0xFF08090A), Color(0xFF25282B), Color(0xFF84898E), Color(0xFFE9EAEC), 0, Color(0xFFB4B8BD));
   static const emerald = PrismPalette(
-      Color(0xFF030A08), Color(0xFF114B33), Color(0xFF39AA73), Color(0xFFC9F5D7), .12, .7, Color(0xFF78DDA5));
+      Color(0xFF030A08), Color(0xFF114B33), Color(0xFF39AA73), Color(0xFFC9F5D7), .12, Color(0xFF78DDA5));
   static const lagoon = PrismPalette(
-      Color(0xFF03090D), Color(0xFF104B60), Color(0xFF39ACB9), Color(0xFFC2F5F7), .15, .8, Color(0xFF83E0E7));
+      Color(0xFF03090D), Color(0xFF104B60), Color(0xFF39ACB9), Color(0xFFC2F5F7), .15, Color(0xFF83E0E7));
   static const amber = PrismPalette(
-      Color(0xFF110A04), Color(0xFF634012), Color(0xFFCC932E), Color(0xFFFFE6A7), .12, .5, Color(0xFFF9C96C));
+      Color(0xFF110A04), Color(0xFF634012), Color(0xFFCC932E), Color(0xFFFFE6A7), .12, Color(0xFFF9C96C));
   static const rose = PrismPalette(
-      Color(0xFF10060C), Color(0xFF642649), Color(0xFFD2699C), Color(0xFFF9D1E6), .12, .45, Color(0xFFF2A5D1));
+      Color(0xFF10060C), Color(0xFF642649), Color(0xFFD2699C), Color(0xFFF9D1E6), .12, Color(0xFFF2A5D1));
 
   /// Варианты для настроек: id, подпись, палитра (null — по обложке)
   static const choices = <(String, String, PrismPalette?)>[
@@ -79,7 +93,7 @@ class PrismPalette {
       final light = art.lightness.clamp(0.0, 1.0);
       return PrismPalette(neutral(.075, .2), neutral(.21 + .05 * light, .6),
           neutral(.42 + .22 * light, 1), neutral(.83 + .09 * light, .7),
-          0, .65, neutral(.74, 1));
+          0, neutral(.74, 1));
     }
     var primary = colors.first;
     var best = -1.0;
@@ -108,7 +122,7 @@ class PrismPalette {
       shade(secondary, .26, .85, .12),
       shade(primary, (.43 + .28 * primary.l).clamp(.43, .71), 1.1, .24),
       shade(secondary, .88, .6, .09),
-      0, .75,
+      0,
       shade(primary, .74, .85, .16),
     );
   }
@@ -131,12 +145,11 @@ class PrismPalette {
         Color.lerp(a.body, b.body, t)!,
         Color.lerp(a.core, b.core, t)!,
         ui.lerpDouble(a.fringe, b.fringe, t)!,
-        ui.lerpDouble(a.sharp, b.sharp, t)!,
         Color.lerp(a.accent, b.accent, t)!,
       );
 
   bool same(PrismPalette o) =>
-      o.bg == bg && o.deep == deep && o.body == body && o.core == core && o.fringe == fringe && o.sharp == sharp;
+      o.bg == bg && o.deep == deep && o.body == body && o.core == core && o.fringe == fringe;
 }
 
 /// Акцент с учётом темы: свой выбранный — всегда главнее; иначе у «Призмы» с готовой палитрой — её акцент
@@ -238,9 +251,10 @@ class AmbientGrainPainter extends CustomPainter {
 class PrismPainter extends CustomPainter {
   final ValueListenable<double> clock;
   final PrismPalette Function() palette;
+  final PrismForm form;
   final double glow;
   final double dpr;
-  PrismPainter({required this.clock, required this.palette, required this.dpr, this.glow = 1, required Listenable repaint})
+  PrismPainter({required this.clock, required this.palette, required this.form, required this.dpr, this.glow = 1, required Listenable repaint})
       : super(repaint: repaint) {
     PrismShader.ensure();
   }
@@ -260,7 +274,19 @@ class PrismPainter extends CustomPainter {
       canvas.drawRect(Offset.zero & size, Paint()..color = pal.bg);
       final c = size.center(Offset.zero);
       final r = size.shortestSide * 0.7;
-      canvas.drawCircle(c, r, Paint()..shader = ui.Gradient.radial(c, r, [pal.body.withValues(alpha: 0.55), pal.body.withValues(alpha: 0)]));
+      if (form == PrismForm.lenses) {
+        final n = Offset(.81, .58);
+        for (final (center, radius) in [(c - n * r, r), (c + n * r * .8, r * .8)]) {
+          canvas.drawCircle(center, radius, Paint()..shader = ui.Gradient.radial(
+            center, radius, [pal.body.withValues(alpha: .12),
+              pal.body.withValues(alpha: .48), pal.core.withValues(alpha: .28),
+              pal.body.withValues(alpha: 0)], [0, .75, .96, 1],
+          ));
+        }
+      } else {
+        canvas.drawCircle(c, r, Paint()..shader = ui.Gradient.radial(c, r,
+          [pal.body.withValues(alpha: .55), pal.body.withValues(alpha: 0)]));
+      }
     } else {
       final sw = math.max(1, (size.width / _down).ceil());
       final sh = math.max(1, (size.height / _down).ceil());
@@ -281,7 +307,7 @@ class PrismPainter extends CustomPainter {
       col(pal.body);
       col(pal.core);
       f(pal.fringe);
-      f(pal.sharp);
+      f(form.sharp);
       f(glow);
       final rec = ui.PictureRecorder();
       Canvas(rec).drawRect(Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()), Paint()..shader = s);

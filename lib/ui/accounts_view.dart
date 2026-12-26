@@ -1630,6 +1630,13 @@ class _LookSectionState extends State<_LookSection> {
           AmbientScope.prism.value = id;
           _applyThemeAccent(app);
         }),
+        if (style == 'prism') dropdown('Форма', PrismForm.of(settings).name,
+          [for (final form in PrismForm.values) (form.name, form.label)], (id) {
+          final form = PrismForm.parse(id);
+          setState(() => settings.view[PrismForm.settingsKey] = form.name);
+          AmbientScope.prismForm.value = form;
+          save();
+        }),
         slider(fields ? 'Интенсивность света' : 'Яркость', 'ambient.bright', bright, .4, 1.8,
           null),
         if (!fields) slider('Контраст', 'ambient.contrast', contrast, .5, 1.8, null),

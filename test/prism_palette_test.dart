@@ -1,3 +1,4 @@
+import 'package:cave_player/core/store.dart';
 import 'package:cave_player/ui/prism.dart';
 import 'package:cave_player/ui/fields/palette.dart';
 import 'package:cave_player/ui/fields/oklab.dart';
@@ -5,6 +6,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('prism form defaults to lenses independently of all palettes', () {
+    final s = Settings();
+    expect(PrismForm.of(s), PrismForm.lenses);
+    expect(PrismForm.lenses.sharp, 1);
+    expect(PrismForm.flare.sharp, lessThan(.3));
+    for (final (id, _, _) in PrismPalette.choices) {
+      s.view['ambient.prism'] = id;
+      expect(PrismForm.of(s), PrismForm.lenses);
+      expect(PrismPalette.idOf(s), id);
+    }
+    s.view[PrismForm.settingsKey] = 'unknown';
+    expect(PrismForm.of(s), PrismForm.lenses);
+  });
+
+  test('prism form choice survives palette switches and settings round trip', () {
+    final s = Settings();
+    s.view[PrismForm.settingsKey] = PrismForm.flare.name;
+    for (final (id, _, _) in PrismPalette.choices) {
+      s.view['ambient.prism'] = id;
+      final restored = Settings.fromJson(s.toJson());
+      expect(PrismForm.of(restored), PrismForm.flare);
+      expect(PrismPalette.idOf(restored), id);
+      restored.view[PrismForm.settingsKey] = PrismForm.lenses.name;
+      expect(PrismPalette.idOf(restored), id);
+    }
+  });
+
   test('neutral covers and small colored marks do not produce a vivid prism', () {
     final art = ArtworkInfo.synthetic([
       (const Lab(.35, 0, 0), .70),
