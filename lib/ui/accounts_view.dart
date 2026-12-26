@@ -1633,8 +1633,8 @@ class _LookSectionState extends State<_LookSection> {
         slider(fields ? 'Интенсивность света' : 'Яркость', 'ambient.bright', bright, .4, 1.8,
           null),
         if (!fields) slider('Контраст', 'ambient.contrast', contrast, .5, 1.8, null),
+        slider('Зернистость', 'fields.grain', value('fields.grain'), 0, 2, 'Общая настройка для всех типов фона.'),
         if (fields) ...[
-          slider('Зернистость', 'fields.grain', value('fields.grain'), 0, 2, null),
           slider('Спектральные переливы', 'fields.optics', value('fields.optics'), 0, 2, null),
         ],
               ]),

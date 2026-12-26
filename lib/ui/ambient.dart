@@ -88,6 +88,9 @@ class AmbientScope {
   /// Настройка фона: (яркость, контраст), 1 — как есть. Меняется в настройках и сразу видна
   static final ValueNotifier<(double, double)> look = ValueNotifier((1.0, 1.0));
 
+  // Keep the existing persisted key so upgrades retain the user's grain level.
+  static final ValueNotifier<double> grain = ValueNotifier(1.0);
+
   static (double, double) lookOf(Settings s) =>
       (s.viewNum('ambient.bright', 1).clamp(0.4, 1.8).toDouble(), s.viewNum('ambient.contrast', 1).clamp(0.5, 1.8).toDouble());
 
@@ -96,9 +99,10 @@ class AmbientScope {
       final v = s.viewNum(key, 1);
       return v.isFinite ? v.clamp(0.0, max).toDouble() : 1.0;
     }
+    grain.value = value('fields.grain', 2.0);
     final engine = FieldsEngine.instance;
     engine.appearance.value = (
-      lookOf(s).$1, value('fields.grain', 2.0), value('fields.optics', 2.0), value('fields.glassGrain', 2.0),
+      lookOf(s).$1, grain.value, value('fields.optics', 2.0), value('fields.glassGrain', 2.0),
     );
     engine.musicReaction.value = s.viewNum('fields.musicReaction', 0).clamp(0.0, 2.0).toDouble();
     engine.glassOptics.value = (
@@ -322,6 +326,7 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
   // ---------- цвета обложки ----------
   /// Цвета зон обложки — считаются по исходной картинке до размытия (после размытия они сливаются в серое)
   static final Expando<MeshColors> _meshOf = Expando();
+  static final Expando<PrismPalette> _prismOf = Expando();
   MeshColors _auraFrom = MeshColors.fallback;
   MeshColors _auraTo = MeshColors.fallback;
   late final AnimationController _auraMix = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200), value: 1);
@@ -331,8 +336,8 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
 
   // Select the dominant hue once per cover, not once per intermediate mesh.
   // Choosing it in paint() can jump between hues halfway through a crossfade.
-  PrismPalette _prismFrom = PrismPalette.fromMesh(MeshColors.fallback);
-  PrismPalette _prismTo = PrismPalette.fromMesh(MeshColors.fallback);
+  PrismPalette _prismFrom = PrismPalette.cobalt;
+  PrismPalette _prismTo = PrismPalette.cobalt;
   PrismPalette _prismNow() => PrismPalette.lerp(
       _prismFrom, _prismTo, Curves.easeInOut.transform(_auraMix.value));
 
@@ -378,14 +383,17 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
       target = MeshColors.fallback;
     }
     if (!mounted || _windowHidden || _isFields || seq != _auraSeq || sourceSeq != _seq) return;
-    if (target.same(_auraTo)) {
+    final prism = img != null
+        ? _prismOf[img] ?? PrismPalette.fromMesh(target)
+        : color != null ? PrismPalette.fromMesh(target) : PrismPalette.cobalt;
+    if (target.same(_auraTo) && prism.same(_prismTo)) {
       if (_auraMix.value < 1 && !_auraMix.isAnimating) _auraMix.forward();
       return;
     }
     _auraFrom = _auraNow();
     _prismFrom = _prismNow();
     _auraTo = target;
-    _prismTo = PrismPalette.fromMesh(target);
+    _prismTo = prism;
     _auraMix.forward(from: 0);
   }
 
@@ -941,6 +949,10 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
       finally { picture.dispose(); }
       ownedBase = base;
       _meshOf[base] = await meshColorsOf(src);
+      // Cache both palettes with the decoded image. Analysis happens once per
+      // cover, so switching styles or painting never reruns clustering.
+      final artwork = await ArtworkInfo.of(src);
+      _prismOf[base] = artwork == null ? PrismPalette.fromMesh(_meshOf[base]!) : PrismPalette.fromArtwork(artwork);
       // Пятно: та же картинка, но края уходят в прозрачность — плавающие слои без видимых границ
       final rec2 = ui.PictureRecorder();
       final c2 = Canvas(rec2);
@@ -1039,6 +1051,18 @@ class _AmbientBackgroundState extends State<AmbientBackground> with CappedTicker
             );
           },
         ),
+        ),
+        // Global grain: Living Fields uses its existing scene shader; all
+        // other backgrounds share a tiny cached texture and the same clock.
+        ListenableBuilder(
+          listenable: Listenable.merge([AmbientScope.style, desktopRenderMode]),
+          builder: (context, _) => _isFields || _economy
+              ? const SizedBox.shrink()
+              : IgnorePointer(child: CustomPaint(
+                  painter: AmbientGrainPainter(clock: _clock, amount: AmbientScope.grain,
+                    dpr: MediaQuery.devicePixelRatioOf(context)),
+                  child: const SizedBox.expand(),
+                )),
         ),
         // Всё затемнение — в отдельном слое: оно не меняется, и каждый кадр перерисовывается только движущийся фон
         RepaintBoundary(

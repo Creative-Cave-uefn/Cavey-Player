@@ -82,6 +82,7 @@ class FieldsPainter extends CustomPainter {
         ..setFloat(4, f.image.width.toDouble())
         ..setFloat(5, f.image.height.toDouble())
         ..setFloat(6, bright)
+        ..setFloat(7, engine.grainFrame.toDouble())
         ..setImageSampler(0, f.image);
       canvas.drawRect(rect, Paint()..shader = g);
     } else {

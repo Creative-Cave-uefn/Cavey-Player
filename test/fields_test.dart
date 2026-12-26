@@ -272,6 +272,19 @@ void main() {
       expect(worst, lessThan(0.05));
     });
 
+    test('grain uses the background clock and freezes with reduced motion', () {
+      final e = FieldsEngine()..quality = FieldQuality.balanced;
+      e.time = 1;
+      expect(e.grainFrame, 12);
+      e.time = 1.1;
+      expect(e.grainFrame, 13);
+      e.quality = FieldQuality.still;
+      expect(e.grainFrame, 0);
+      e.quality = FieldQuality.balanced;
+      e.reducedMotion = true;
+      expect(e.grainFrame, 0);
+    });
+
     test('photographic controls and adaptive raster hysteresis', () {
       final e = FieldsEngine();
       e.appearance.value = (1.0, 0.0, 1.0, 1.0);

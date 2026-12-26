@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 
 import '../core/store.dart';
 import 'aura.dart';
+import 'fields/oklab.dart';
+import 'fields/palette.dart';
 import 'theme.dart';
 
 /// Тема «Призма»: фон shaders/prism.frag — свет, прошедший через стекло: две огромные световые линзы
@@ -33,11 +35,27 @@ class PrismPalette {
   static const ember = PrismPalette(
       Color(0xFF050302), Color(0xFF5A0E06), Color(0xFFF0300F), Color(0xFFFF8A3D), 0.35, 0.35, Color(0xFFFF7A45));
 
+  static const graphite = PrismPalette(
+      Color(0xFF08090A), Color(0xFF25282B), Color(0xFF84898E), Color(0xFFE9EAEC), 0, .7, Color(0xFFB4B8BD));
+  static const emerald = PrismPalette(
+      Color(0xFF030A08), Color(0xFF114B33), Color(0xFF39AA73), Color(0xFFC9F5D7), .12, .7, Color(0xFF78DDA5));
+  static const lagoon = PrismPalette(
+      Color(0xFF03090D), Color(0xFF104B60), Color(0xFF39ACB9), Color(0xFFC2F5F7), .15, .8, Color(0xFF83E0E7));
+  static const amber = PrismPalette(
+      Color(0xFF110A04), Color(0xFF634012), Color(0xFFCC932E), Color(0xFFFFE6A7), .12, .5, Color(0xFFF9C96C));
+  static const rose = PrismPalette(
+      Color(0xFF10060C), Color(0xFF642649), Color(0xFFD2699C), Color(0xFFF9D1E6), .12, .45, Color(0xFFF2A5D1));
+
   /// Варианты для настроек: id, подпись, палитра (null — по обложке)
   static const choices = <(String, String, PrismPalette?)>[
     ('cobalt', 'Кобальт', cobalt),
     ('amethyst', 'Аметист', amethyst),
     ('ember', 'Жар', ember),
+    ('graphite', 'Графит', graphite),
+    ('emerald', 'Изумруд', emerald),
+    ('lagoon', 'Лагуна', lagoon),
+    ('amber', 'Янтарь', amber),
+    ('rose', 'Роза', rose),
     ('cover', 'По обложке', null),
   ];
 
@@ -49,31 +67,62 @@ class PrismPalette {
   /// Готовая палитра по id; для «По обложке» — null
   static PrismPalette? fixed(String id) => choices.firstWhere((c) => c.$1 == id, orElse: () => choices.first).$3;
 
-  /// Та же форма в цветах обложки: самый сочный цвет зон — основной свет, фон — почти чёрный в его тон
-  static PrismPalette fromMesh(MeshColors m) {
-    var best = m.c.first;
-    var score = -1.0;
-    for (final c in m.c) {
-      final h = HSVColor.fromColor(c);
-      final s = h.saturation * (0.4 + h.value);
-      if (s > score) {
-        score = s;
-        best = c;
-      }
+  /// Use the original artwork, not one exceptionally saturated mesh zone.
+  /// Neutral covers stay neutral; no artificial rainbow edge in cover mode.
+  static PrismPalette fromArtwork(ArtworkInfo? art) {
+    if (art == null || art.clusters.isEmpty) return cobalt;
+    final colors = art.clusters;
+    if (art.chroma < .027) {
+      final tint = colors.first;
+      final c = math.min(.012, art.chroma * .65);
+      Color neutral(double l, double scale) => Lab.lch(l, c * scale, tint.hue).toColor();
+      final light = art.lightness.clamp(0.0, 1.0);
+      return PrismPalette(neutral(.075, .2), neutral(.21 + .05 * light, .6),
+          neutral(.42 + .22 * light, 1), neutral(.83 + .09 * light, .7),
+          0, .65, neutral(.74, 1));
     }
-    final h = HSLColor.fromColor(best);
-    // Серая обложка — свет остаётся кобальтовым, а не грязно-серым
-    if (h.saturation < 0.12) return cobalt;
-    HSLColor at(double dh, double s, double l) => HSLColor.fromAHSL(1, (h.hue + dh) % 360, s, l);
+    var primary = colors.first;
+    var best = -1.0;
+    for (var i = 0; i < colors.length; i++) {
+      final c = colors[i];
+      final weight = i < art.weights.length ? art.weights[i] : 1 / colors.length;
+      final score = weight * math.min(.15, c.chroma) * (.55 + .45 * c.l);
+      if (score > best) { best = score; primary = c; }
+    }
+    // A second significant family adds depth, without inventing complementary colors.
+    var secondary = primary;
+    var secondScore = 0.0;
+    for (var i = 0; i < colors.length; i++) {
+      final c = colors[i];
+      if (c.chroma < .035 || hueDelta(primary.hue, c.hue).abs() < 30) continue;
+      final weight = i < art.weights.length ? art.weights[i] : 1 / colors.length;
+      if (weight < .08) continue;
+      final score = weight * c.chroma;
+      if (score > secondScore) { secondScore = score; secondary = c; }
+    }
+    final strength = (art.chroma / .09).clamp(.3, 1.0);
+    Color shade(Lab source, double l, double factor, double cap) =>
+        Lab.lch(l, math.min(cap, source.chroma * factor * strength), source.hue).toColor();
     return PrismPalette(
-      at(0, 0.45, 0.03).toColor(),
-      at(-8, 0.7, 0.22).toColor(),
-      at(0, 0.8, 0.58).toColor(),
-      at(12, 0.9, 0.93).toColor(),
-      0.8,
-      0.85,
-      at(0, 0.85, 0.72).toColor(),
+      shade(primary, .075, .25, .02),
+      shade(secondary, .26, .85, .12),
+      shade(primary, (.43 + .28 * primary.l).clamp(.43, .71), 1.1, .24),
+      shade(secondary, .88, .6, .09),
+      0, .75,
+      shade(primary, .74, .85, .16),
     );
+  }
+
+  /// Fallback for seeds and legacy mesh-only sources.
+  static PrismPalette fromMesh(MeshColors m) {
+    final colors = m.c.map(Lab.fromColor).toList();
+    final count = colors.length;
+    return fromArtwork(ArtworkInfo(
+      clusters: colors, weights: List.filled(count, 1 / count),
+      chroma: colors.fold<double>(0, (v, c) => v + c.chroma) / count,
+      lightness: colors.fold<double>(0, (v, c) => v + c.l) / count,
+      contrast: 0, detail: 0, brightX: 0, brightY: 0, symmetry: 1,
+    ));
   }
 
   static PrismPalette lerp(PrismPalette a, PrismPalette b, double t) => PrismPalette(
@@ -101,10 +150,9 @@ Color themeAccent(Settings s) {
   return C.defaultAccent;
 }
 
-/// Загрузка шейдера и текстуры зерна — один раз на всё приложение
+/// Загрузка шейдера — один раз на всё приложение
 class PrismShader {
   static ui.FragmentProgram? program;
-  static ui.Image? grain;
   static bool _asked = false;
 
   static void ensure() {
@@ -119,31 +167,72 @@ class PrismShader {
     } catch (e) {
       debugPrint('Призма: шейдер не загрузился: $e');
     }
-    try {
-      grain = await _makeGrain();
-    } catch (e) {
-      debugPrint('Призма: зерно не создалось: $e');
-    }
   }
 
-  /// Плёночное зерно 256×256 вокруг середины серого: в режиме «перекрытие» серый не меняет картинку,
-  /// светлее/темнее — добавляют зерно. Каналы чуть расходятся — зерно цветное, как на плёнке
+}
+
+class AmbientGrain {
+  static final image = ValueNotifier<ui.Image?>(null);
+  static bool _loading = false;
+
+  static void ensure() {
+    if (_loading) return;
+    _loading = true;
+    _makeGrain().then<void>((value) { image.value = value; }, onError: (Object e) {
+      debugPrint('Зерно фона: $e');
+      _loading = false;
+    });
+  }
+
+  /// A repeatable 256×256 translucent grain layer. Premultiplied black/white
+  /// specks composite correctly even above an animated switcher's own layer.
   static Future<ui.Image> _makeGrain() {
     const n = 256;
     final rnd = math.Random(7);
     final px = Uint8List(n * n * 4);
     for (var i = 0; i < n * n; i++) {
-      final mono = rnd.nextDouble();
+      final noise = rnd.nextDouble() * 2 - 1;
+      final alpha = (noise.abs() * 28).round();
+      final value = noise > 0 ? alpha : 0;
       for (var ch = 0; ch < 3; ch++) {
-        final v = mono * 0.8 + rnd.nextDouble() * 0.2;
-        px[i * 4 + ch] = (127.5 + (v - 0.5) * 2 * 0.22 * 127.5).round().clamp(0, 255);
+        px[i * 4 + ch] = value;
       }
-      px[i * 4 + 3] = 255;
+      px[i * 4 + 3] = alpha;
     }
     final done = Completer<ui.Image>();
     ui.decodeImageFromPixels(px, n, n, ui.PixelFormat.rgba8888, done.complete);
     return done.future;
   }
+}
+
+/// A single tiled texture, shifted at 12 steps per second of the existing
+/// background clock. No extra ticker or full-resolution intermediate image.
+class AmbientGrainPainter extends CustomPainter {
+  final ValueListenable<double> clock, amount;
+  final double dpr;
+  AmbientGrainPainter({required this.clock, required this.amount, required this.dpr})
+      : super(repaint: Listenable.merge([clock, amount, AmbientGrain.image])) {
+    if (amount.value > 0) AmbientGrain.ensure();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strength = amount.value.clamp(0.0, 2.0);
+    if (strength == 0 || size.isEmpty) return;
+    final grain = AmbientGrain.image.value;
+    if (grain == null) { AmbientGrain.ensure(); return; }
+    final frame = (clock.value * 12).floor();
+    final m = Matrix4.identity()
+      ..scale(1 / dpr, 1 / dpr)
+      ..translate(((frame * 97) % 256).toDouble(), ((frame * 61) % 256).toDouble());
+    canvas.drawRect(Offset.zero & size, Paint()
+      ..color = Colors.white.withValues(alpha: strength / 2)
+      ..shader = ImageShader(grain, TileMode.repeated, TileMode.repeated, m.storage));
+  }
+
+  @override
+  bool shouldRepaint(AmbientGrainPainter oldDelegate) =>
+      oldDelegate.dpr != dpr || oldDelegate.clock != clock || oldDelegate.amount != amount;
 }
 
 class PrismPainter extends CustomPainter {
@@ -158,7 +247,7 @@ class PrismPainter extends CustomPainter {
 
   ui.FragmentShader? _shader;
 
-  /// Форма — крупная и мягкая, поэтому шейдер считается в кадре в 4 раза меньше; зерно — во всё разрешение
+  /// Форма — крупная и мягкая, поэтому шейдер считается в кадре в 4 раза меньше
   static const _down = 4.0;
 
   @override
@@ -205,21 +294,7 @@ class PrismPainter extends CustomPainter {
       );
       img.dispose();
     }
-    final grain = PrismShader.grain;
-    if (grain != null) {
-      // Одно зерно — один физический пиксель; рисунок зерна сдвигается 12 раз в секунду времени фона
-      final frame = (clock.value * 12).floor();
-      final dx = (frame * 97) % 256, dy = (frame * 61) % 256;
-      final m = Matrix4.identity()
-        ..scale(1 / dpr, 1 / dpr)
-        ..translate(dx.toDouble(), dy.toDouble());
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()
-          ..blendMode = BlendMode.overlay
-          ..shader = ImageShader(grain, TileMode.repeated, TileMode.repeated, m.storage),
-      );
-    }
+
   }
 
   @override

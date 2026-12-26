@@ -288,8 +288,8 @@ bool WindowsTaskbar::ResetOverlayIcon() {
 
 bool WindowsTaskbar::SetWindowTitle(std::string title) {
   ResetLastError();
-  if (!::IsWindowVisible(window_)) {
-    LOG_ERROR("SetWindowTitle failed: Window is not visible.");
+  if (!::IsWindow(window_)) {
+    LOG_ERROR("SetWindowTitle failed: Invalid window handle.");
     return false;
   }
 
@@ -299,8 +299,14 @@ bool WindowsTaskbar::SetWindowTitle(std::string title) {
     ::GetWindowTextW(window_, window_title_.get(),
                      ::GetWindowTextLengthW(window_) + 1);
   }
-  return ::SetWindowTextW(window_, Utf16FromUtf8(title).c_str());
-  return false;
+  if (!::SetWindowTextW(window_, Utf16FromUtf8(title).c_str())) {
+    LOG_ERROR("SetWindowTitle failed.");
+    return false;
+  }
+  // Notify the shell/accessibility clients that the actual top-level window
+  // has a new name (including after returning from the notification area).
+  ::NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, window_, OBJID_WINDOW, 0 /* CHILDID_SELF */);
+  return true;
 }
 
 bool WindowsTaskbar::ResetWindowTitle() {

@@ -56,6 +56,7 @@ Future<ui.Image> fullFrame(FieldsEngine e, int w, int h, {double down = 3.2, boo
       ..setFloat(4, lw.toDouble())
       ..setFloat(5, lh.toDouble())
       ..setFloat(6, 1)
+      ..setFloat(7, e.grainFrame.toDouble())
       ..setImageSampler(0, low);
     c.drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = g);
   } else {

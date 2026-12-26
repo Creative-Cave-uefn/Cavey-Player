@@ -108,15 +108,21 @@ class AppIcon {
     try {
       final full = File(path).isAbsolute ? path : '${File(Platform.resolvedExecutable).parent.path}\\data\\flutter_assets\\$path';
       final user32 = DynamicLibrary.open('user32.dll');
-      final find = user32.lookupFunction<IntPtr Function(Pointer<Utf16>, Pointer<Utf16>), int Function(Pointer<Utf16>, Pointer<Utf16>)>('FindWindowW');
+      final find = user32.lookupFunction<IntPtr Function(IntPtr, IntPtr, Pointer<Utf16>, Pointer<Utf16>), int Function(int, int, Pointer<Utf16>, Pointer<Utf16>)>('FindWindowExW');
+      final getPid = user32.lookupFunction<Uint32 Function(IntPtr, Pointer<Uint32>), int Function(int, Pointer<Uint32>)>('GetWindowThreadProcessId');
+      final owner = calloc<Uint32>();
       final load = user32.lookupFunction<IntPtr Function(IntPtr, Pointer<Utf16>, Uint32, Int32, Int32, Uint32),
           int Function(int, Pointer<Utf16>, int, int, int, int)>('LoadImageW');
       final send = user32.lookupFunction<IntPtr Function(IntPtr, Uint32, IntPtr, IntPtr), int Function(int, int, int, int)>('SendMessageW');
       final cls = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
       final file = full.toNativeUtf16();
       try {
-        final hwnd = find(cls, nullptr);
-        if (hwnd == 0) return;
+        var hwnd = 0;
+        do {
+          hwnd = find(0, hwnd, cls, nullptr);
+          if (hwnd == 0) return;
+          getPid(hwnd, owner);
+        } while (owner.value != pid);
         const imageIcon = 1, loadFromFile = 0x10, wmSetIcon = 0x80;
         final big = load(0, file, imageIcon, 32, 32, loadFromFile);
         final small = load(0, file, imageIcon, 16, 16, loadFromFile);
@@ -125,6 +131,7 @@ class AppIcon {
       } finally {
         malloc.free(cls);
         malloc.free(file);
+        calloc.free(owner);
       }
     } catch (e) {
       AppLog.warn('Значок окна не сменился', e);

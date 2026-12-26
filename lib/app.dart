@@ -326,7 +326,7 @@ class AppServices {
       AppLog.info('Значок акцента: $path');
       await tray.setIcon(path);
       final changed = !isDefault || settings.viewOf('exeIcon', '').isNotEmpty;
-      if (changed) await AppIcon.applyToWindow(path);
+      await AppIcon.applyToWindow(path);
       // Ярлыки (панель задач, «Пуск», рабочий стол) получают значок сразу, без перезапуска
       // (повторно — только после смены цвета или обновления: установщик пересоздаёт ярлыки со стандартным значком)
       final lnkWant = '${isDefault ? '' : path}@$kAppVersion';

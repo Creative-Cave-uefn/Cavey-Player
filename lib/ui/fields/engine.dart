@@ -636,6 +636,10 @@ class FieldsEngine {
     return renderImage(program, w, h, debugMode: 0);
   }
 
+  // Same motion clock and frame budget as the field itself. Freeze grain
+  // in still/reduced-motion modes, even while palette transitions settle.
+  int get grainFrame => quality == FieldQuality.still || reducedMotion ? 0 : (time * 12).floor() % 256;
+
   /// Сила зерна фона (для отдельного прохода во всё разрешение)
   double get grainAmount => 0.22 * appearance.value.$2 * (lab.enabled ? (lab.grainOn ? lab.grain : 0.0) : 1.0);
 

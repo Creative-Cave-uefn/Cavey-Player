@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:windows_taskbar/windows_taskbar.dart';
 
 import 'log.dart';
-import 'models.dart';
 import 'player.dart';
 import 'store.dart';
 import 'visibility.dart';
@@ -110,6 +110,10 @@ class TrayController with TrayListener, WindowListener {
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
       trayHidden.value = false;
+      // Explorer can rebuild the taskbar entry after a hidden window returns.
+      _windowTitle = null;
+      _signature = '';
+      await _refresh();
       await windowManager.focus();
     } catch (e) {
       AppLog.warn('Не получилось показать окно', e);
@@ -128,7 +132,7 @@ class TrayController with TrayListener, WindowListener {
         _refreshAgain = false;
         final t = player.current;
         final playing = player.playing;
-        final title = t == null ? 'Cavey' : _short('Cavey — ${t.title} — ${t.displayArtist}', 160);
+        final title = t == null ? 'Cavey' : _short('${t.title} - ${t.displayArtist}', 160);
         final sig = '${t?.id}|$title|$playing';
         if (sig == _signature) continue;
         _signature = sig;
@@ -138,14 +142,17 @@ class TrayController with TrayListener, WindowListener {
           // Windows process display name comes from VERSIONINFO FileDescription.
           if (_windowTitle != title) {
             try {
-              await windowManager.setTitle(title);
+              // The native plugin addresses the top-level HWND explicitly.
+              // Fall back to window_manager if it cannot update the title.
+              try { await WindowsTaskbar.setWindowTitle(title); }
+              catch (_) { await windowManager.setTitle(title); }
               _windowTitle = title;
             } catch (e) {
               AppLog.warn('Не удалось обновить заголовок окна', e);
             }
           }
           if (_quitting || !_ready) break;
-          await trayManager.setToolTip(t == null ? 'Cavey' : _tip(t, playing));
+          await trayManager.setToolTip(t == null ? 'Cavey' : _short(title, 120));
           if (_quitting || !_ready) break;
           await trayManager.setContextMenu(Menu(items: [
             MenuItem(key: 'show', label: 'Открыть Cavey'),
@@ -167,8 +174,6 @@ class TrayController with TrayListener, WindowListener {
   }
 
   static String _short(String s, int max) => s.length <= max ? s : '${s.substring(0, max - 1)}…';
-
-  static String _tip(Track t, bool playing) => _short('${playing ? '▶' : '⏸'} ${t.title} — ${t.displayArtist}', 120);
 
   // ---------- значок ----------
 
