@@ -34,16 +34,7 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
   double _grabOffset = 0;
   double _feedbackLeft = 0;
 
-  double get _extent => widget.layout.widths.values.fold(0.0, (a, b) => a + b);
-  Map<String, double> _offsets(Iterable<String> order) {
-    var x = 0.0;
-    final offsets = <String, double>{};
-    for (final id in order) {
-      offsets[id] = x;
-      x += widget.layout.widths[id]!;
-    }
-    return offsets;
-  }
+  double get _extent => widget.layout.width - TrackTablePreferences.fixedSpace;
 
   Offset _local(Offset global) =>
       (_surface.currentContext!.findRenderObject() as RenderBox).globalToLocal(global);
@@ -52,7 +43,7 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
     if (_dragged != null || _pointer == null || _pressedColumn != id) return;
     Tooltip.dismissAllToolTips();
     final at = _local(details.globalPosition).dx;
-    final left = _offsets(widget.layout.order)[id]!;
+    final left = widget.layout.leftOf(id);
     setState(() {
       _dragged = id;
       _target = id;
@@ -113,9 +104,8 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
   Widget build(BuildContext context) {
     final drag = _dragged;
     final preview = drag != null && _target != null
-        ? widget.layout.previewOrder(drag, _target!)
-        : widget.layout.order;
-    final offsets = _offsets(preview);
+        ? widget.layout.previewLayout(drag, _target!)
+        : widget.layout;
     return SizedBox(
       key: _surface,
       width: _extent,
@@ -126,8 +116,8 @@ class _TrackColumnHeaderState extends State<TrackColumnHeader> {
             key: ValueKey('column-position:$id'),
             duration: const Duration(milliseconds: 150),
             curve: Curves.easeOutCubic,
-            top: 0, bottom: 0, left: offsets[id]!,
-            width: widget.layout.widths[id]!,
+            top: 0, bottom: 0, left: preview.leftOf(id),
+            width: preview.widths[id]!,
             child: Stack(fit: StackFit.expand, children: [
               Positioned.fill(right: id == 'likes' ? 0 : 10,
                 child: Listener(

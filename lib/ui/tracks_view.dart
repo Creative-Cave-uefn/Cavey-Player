@@ -479,8 +479,8 @@ class _TracksPageState extends State<TracksPage> {
       dragStartBehavior: DragStartBehavior.down,
       onHorizontalDragStart: (d) {
         _resizeOrigin = d.globalPosition.dx;
-        _resizeWidth = layout.widths[id]!;
-        _resizeSnapshot = Map.of(layout.widths);
+        _resizeWidth = layout.resizeWidths[id]!;
+        _resizeSnapshot = Map.of(layout.resizeWidths);
       },
       onHorizontalDragUpdate: (d) {
         if (_resizeOrigin == null) return;
@@ -1241,9 +1241,14 @@ class _TracksPageState extends State<TracksPage> {
       builder: (context, _) => LayoutBuilder(builder: (context, box) {
         final inset = pad - 12;
         final available = max(0.0, box.maxWidth - 2 * inset);
-        final layout = TrackColumns.preferences.value.layout(
-          TrackColumns.visible(app.lib, compact: widget.compact, albumDetail: widget.albumDetail,
-            playlist: widget.playlistId != null), available);
+        // Calculate albums against the same enabled columns as playlists.
+        // Context-only omissions then reserve their original widths.
+        final reference = TrackColumns.preferences.value.layout(
+          TrackColumns.visible(app.lib, compact: widget.compact, albumDetail: false,
+            playlist: widget.playlistId != null || widget.albumDetail), available);
+        final layout = widget.albumDetail
+            ? reference.withoutColumns({'album', 'padded'})
+            : reference;
         final contentWidth = max(box.maxWidth, layout.width + 2 * inset);
         final overflow = contentWidth > box.maxWidth + .5;
         // Only the table scrolls visually; the hero, search and footer remain
@@ -1556,11 +1561,14 @@ class TrackRow extends StatelessWidget {
       }))];
     }
     return [
-      for (final id in layout.order)
+      if (layout.leadingGap > 0) SizedBox(width: layout.leadingGap),
+      for (final id in layout.order) ...[
         SizedBox(width: layout.widths[id], child: ClipRect(child: Padding(
           padding: EdgeInsets.only(right: id == 'likes' ? 0 : 10),
           child: cell(id),
         ))),
+        if (layout.gapAfter(id) > 0) SizedBox(width: layout.gapAfter(id)),
+      ],
       const Spacer(),
     ];
   }

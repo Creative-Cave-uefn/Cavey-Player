@@ -84,15 +84,66 @@ class TrackTablePreferences {
 class TrackTableLayout {
   final List<String> order;
   final Map<String, double> widths;
-  const TrackTableLayout(this.order, this.widths);
+  /// Space reserved for context-specific columns removed from the reference
+  /// layout. Only spaces adjacent to the title are used to widen that cell.
+  final double leadingGap;
+  final Map<String, double> gapsAfter;
+  final TrackTableLayout? reference;
+  const TrackTableLayout(this.order, this.widths, {
+    this.leadingGap = 0, this.gapsAfter = const {}, this.reference,
+  });
+
+  // Resizing from an album must not save its temporarily widened title.
+  Map<String, double> get resizeWidths => reference?.widths ?? widths;
+
+  double gapAfter(String id) => gapsAfter[id] ?? 0;
+  double leftOf(String id) {
+    var x = leadingGap;
+    for (final column in order) {
+      if (column == id) return x;
+      x += widths[column]! + gapAfter(column);
+    }
+    return x;
+  }
+
+  /// Keep the positions of shared columns when album-only omissions occur.
+  /// If the user reordered an omitted column elsewhere, retain its space
+  /// without manufacturing a blank, draggable heading or data cell.
+  TrackTableLayout withoutColumns(Set<String> omitted) {
+    final ids = <String>[];
+    final actual = <String, double>{};
+    final gaps = <String, double>{};
+    var leading = 0.0;
+    for (final id in order) {
+      final w = widths[id]!;
+      if (!omitted.contains(id)) {
+        ids.add(id);
+        actual[id] = w;
+      } else if (ids.isEmpty) {
+        leading += w;
+      } else if (ids.last == 'title') {
+        actual['title'] = actual['title']! + w;
+      } else {
+        final previous = ids.last;
+        gaps[previous] = (gaps[previous] ?? 0) + w;
+      }
+    }
+    return TrackTableLayout(ids, actual,
+      leadingGap: leading, gapsAfter: gaps, reference: this);
+  }
+
   /// Fixed content slots for a drag preview; hovering an animated header
-  /// does not alter this geometry.
+  /// does not alter this geometry. Reserved gaps are not drop targets.
   String? columnAt(double x) {
-    if (x < 0) return null;
+    if (x < leadingGap) return null;
+    x -= leadingGap;
     for (final id in order) {
       final w = widths[id]!;
       if (x < w) return id;
       x -= w;
+      final gap = gapAfter(id);
+      if (x < gap) return null;
+      x -= gap;
     }
     return null;
   }
@@ -106,5 +157,14 @@ class TrackTableLayout {
     return next;
   }
 
-  double get width => TrackTablePreferences.fixedSpace + widths.values.fold(0.0, (a, b) => a + b);
+  TrackTableLayout previewLayout(String from, String to) {
+    final base = reference;
+    if (base == null) return TrackTableLayout(previewOrder(from, to), widths);
+    final moved = TrackTableLayout(base.previewOrder(from, to), base.widths);
+    return moved.withoutColumns(base.order.toSet().difference(order.toSet()));
+  }
+
+  double get width => TrackTablePreferences.fixedSpace + leadingGap
+      + widths.values.fold(0.0, (a, b) => a + b)
+      + gapsAfter.values.fold(0.0, (a, b) => a + b);
 }
