@@ -103,6 +103,10 @@ void main() {
       await s.token(force: true);
       final again = await VpsSession.resume(saved); // ответ потерялся: на устройстве остался прежний токен
       expect(await again.token(), isNotEmpty);
+      // Просроченные входы убираются сами, действующие остаются
+      await gatewayTest(server, {'run': "CacheService.getScriptCache().put('swept','1',-1);put_('S_old',{u:'id-friend',x:1});put_('S_live',{u:'id-friend',x:now_()+999})"});
+      await again.token(force: true);
+      expect((await gatewayTest(server, {'run': "[get_('S_old')===null,get_('S_live')!==null].join()"}))['result'], 'true,true');
       await gatewayTest(server, {'run': "(function(){var u=get_('U_id-friend');u.disabled=true;put_('U_id-friend',u);})()"});
       await expectLater(s.getJson('/v1/about'), _status(401));
       await gatewayTest(server, {'run': "(function(){var u=get_('U_id-friend');u.disabled=false;put_('U_id-friend',u);})()"});

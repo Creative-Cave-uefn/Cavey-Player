@@ -246,6 +246,7 @@ var OPEN_ = {
       u.id = s.u;
       s.x = Math.min(s.x, now_() + REFRESH_GRACE_SEC);
       put_(k, s);
+      sweep_();
       return issue_(u);
     });
   },
@@ -525,6 +526,18 @@ var AUTHED_ = {
     });
   }
 };
+
+/**
+ * Просроченные входы, коды и приглашения. Каждое обновление входа (раз в час с устройства) оставляет запись, а места
+ * в свойствах скрипта всего 500 КБ: не дожидаясь суточной уборки, убираем их здесь же, не чаще раза в полчаса
+ */
+function sweep_() {
+  var c = CacheService.getScriptCache();
+  if (c.get('swept')) return;
+  c.put('swept', '1', 1800);
+  var all = P_().getProperties();
+  Object.keys(all).forEach(function (k) { if (/^[SPI]_/.test(k) && JSON.parse(all[k]).x < now_()) P_().deleteProperty(k); });
+}
 
 /** Кого можно менять: не владельца, не себя, а модератора — только владельцу */
 function target_(r, u) {
