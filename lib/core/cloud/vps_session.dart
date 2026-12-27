@@ -71,8 +71,8 @@ class VpsSession {
   /// Соединение живёт между треками: новое (TCP и TLS) добавляет к старту до полусекунды, а стандартные 15 с короче паузы между нажатиями
   static http.Client _client() => IOClient(HttpClient()..idleTimeout = const Duration(minutes: 3));
 
-  /// Размер файла в хранилище, если он известен без запроса
-  int? sizeOf(String id) => null;
+  /// Размер и версия файла в хранилище, если они известны без запроса
+  (int, int)? known(String id) => null;
 
   VpsCredentials get credentials => VpsCredentials(base.toString(), _refresh, user);
 

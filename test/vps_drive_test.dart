@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:cave_player/core/auth.dart';
 import 'package:cave_player/core/cloud/gdrive_session.dart';
+import 'package:cave_player/core/cloud/track_heads.dart';
 import 'package:cave_player/core/cloud/vps_drive.dart';
 import 'package:cave_player/core/cloud/vps_media_proxy.dart';
 import 'package:cave_player/core/vps/e2ee.dart';
@@ -205,6 +206,49 @@ void main() {
         if (size > 2 * 1024 * 1024) expect(await read(2000000, 2100000), audio.sublist(2000000, 2100000));
         expect(await read(0, size), audio);
       }
+    });
+
+    test('saved beginning: plays without waiting, big cover included, stale one is dropped', () async {
+      final hub = await drive.createFolder(me, 'heads');
+      final dir = await Directory.systemTemp.createTemp('heads-test');
+      final heads = VpsDriveApi.heads = TrackHeads(Directory('${dir.path}/h')..createSync(), 50 * 1024 * 1024);
+      addTearDown(() async {
+        VpsDriveApi.heads = null;
+        await dir.delete(recursive: true);
+      });
+      final rnd = Random(5);
+      const cover = 700 * 1024;
+      for (final size in [100, v2ChunkSize + 1, 5 * 1024 * 1024 + 99]) {
+        final audio = Uint8List.fromList(List.generate(size, (_) => rnd.nextInt(256)));
+        if (size > cover) audio.setAll(0, [0x49, 0x44, 0x33, 3, 0, 0, cover >> 21 & 127, cover >> 14 & 127, cover >> 7 & 127, cover & 127]);
+        final up = await drive.uploadNew(hub, File('${dir.path}/h$size.mp3')..writeAsBytesSync(audio));
+        await drive.listChildren(me, hub);
+        await drive.openReader(up.id, warm: true, quiet: true, keep: true);
+        final known = drive.session.known(up.id);
+        if (known == null) continue; // прежний сервер версий без запроса не сообщает
+        final kept = (await heads.read(up.id, known.$1, known.$2))!;
+        if (size > cover) expect(kept.head.length, greaterThan(cover + 90 * 1024));
+        // Конец файла тоже на месте, если он не попал в начало
+        expect(kept.tail, kept.head.length >= known.$1 ? isEmpty : isNotEmpty, reason: '$size: ${kept.head.length} из ${known.$1}');
+        final r = await drive.openReader(up.id, warm: true, quiet: true);
+        r.onPlay?.call();
+        expect([for (final p in await r.read(0, size).toList()) ...p], audio);
+        expect([for (final p in await r.read(max(0, size - 128), size).toList()) ...p], audio.sublist(max(0, size - 128)));
+        expect(await heads.read(up.id, known.$1, known.$2 + 1), isNull);
+        expect(await heads.has(up.id), isFalse);
+      }
+      final small = TrackHeads(Directory('${dir.path}/s')..createSync(), 1000);
+      for (var i = 0; i < 5; i++) {
+        await small.write('t$i', 1, 1, Uint8List(300), Uint8List(0));
+      }
+      expect([for (var i = 0; i < 5; i++) await small.has('t$i')], [false, false, true, true, true]);
+    });
+
+    test('where the sound starts', () {
+      expect(bytesToSound(Uint8List.fromList([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 2, 1, 0])), 10 + 257 + 96 * 1024);
+      final flac = Uint8List(100)..setAll(0, [0x66, 0x4C, 0x61, 0x43, 0, 0, 0, 34]);
+      flac.setAll(42, [0x86, 0x10, 0, 0]);
+      expect(bytesToSound(flac), 46 + 0x100000 + 384 * 1024);
     });
 
     test('another library key cannot read the files', () async {
