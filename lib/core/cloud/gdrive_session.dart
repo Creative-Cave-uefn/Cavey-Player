@@ -357,6 +357,9 @@ class GdriveSession extends VpsSession {
     };
   }
 
+  @override
+  int? sizeOf(String id) => catalog.byId[id]?.size;
+
   // ───────── те же адреса, что у сервера Cavey ─────────
 
   static http.Response _reply(Object body, [Map<String, String> headers = const {}]) =>

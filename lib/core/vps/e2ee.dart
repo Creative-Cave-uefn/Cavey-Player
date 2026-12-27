@@ -125,6 +125,8 @@ class V2Reader {
   int get plainSize => header.plainSize;
   final _cipherCache = <int,Uint8List>{};
   bool cacheCiphertext=false;
+  /// The first record is already in memory: ask for it alone instead of a four-record range
+  bool headReady=false;
   void clearCache()=>_cipherCache.clear();
   static Future<V2Reader> open(Uint8List root, String id, int total, CipherRange fetch) async {
     final h = V2Header.parse(await fetch(0, v2HeaderSize), total);
@@ -142,7 +144,7 @@ class V2Reader {
       var ct=_cipherCache.remove(i);
       if(ct==null){
         var j=i;
-        while(j<last&&j<i+3&&!_cipherCache.containsKey(j+1)){j++;}
+        while(!(headReady&&i==0)&&j<last&&j<i+3&&!_cipherCache.containsKey(j+1)){j++;}
         final offset=header.offsetAt(i);
         final stop=header.offsetAt(j)+header.lengthAt(j)+v2TagSize;
         final data=await _fetch(offset,stop);
