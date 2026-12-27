@@ -90,6 +90,8 @@ void main() {
     // Друг лайкает — владелец видит
     b.lib.toggleLike(t.id);
     await b.lib.flushNow();
+    // Чужую запись поиск Google отдаёт через секунды, а частые сверки сливаются в одну (4 с)
+    await Future<void>.delayed(const Duration(milliseconds: 4500));
     await a.lib.reload();
     expect(a.lib.data.likes[t.id], containsAll(['e2e@example.com', 'friend@example.com']));
   }, skip: skip);

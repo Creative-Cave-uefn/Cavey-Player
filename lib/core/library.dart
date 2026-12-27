@@ -24,6 +24,8 @@ import 'broker.dart';
 import 'cloud/vps_drive.dart';
 import 'upload_queue.dart';
 
+part 'library_journal.dart';
+
 /// Внутренний сигнал: библиотеку отключили или сменили, пока шло сохранение
 class _Abandoned implements Exception {}
 
@@ -142,6 +144,7 @@ class LibraryController extends ChangeNotifier {
   final Map<String, String> _shown = {};
   String? _libModified;
   String? _libVersion;
+  _Journal? _journal;
   bool _flushing = false;
   Timer? _flushTimer;
   Timer? _pollTimer;
@@ -683,6 +686,7 @@ class LibraryController extends ChangeNotifier {
   /// [ifChanged] — скачивать, только если файл на Диске не тот, что уже лежит в кэше
   Future<void> reload({Map<String, dynamic>? known, bool ifChanged = false}) async {
     if (!hasHub) return;
+    if (await _journalMode()) return _reloadJournal();
     final elapsed = Stopwatch()..start();
     final gen = _flushGen;
     Uint8List? raw;
@@ -795,6 +799,7 @@ class LibraryController extends ChangeNotifier {
     _lastPollAt = DateTime.now();
     try {
       if (await _storeReplaced()) return;
+      if (await _journalMode()) return await _reloadJournal();
       final meta = await _withHub((e) => drive.getFile(e, settings.libFileId!, fields: 'id,modifiedTime,version'));
       if (meta['modifiedTime'] != _libModified ||
           (_libVersion != null && meta['version']?.toString() != _libVersion)) {
@@ -865,8 +870,17 @@ class LibraryController extends ChangeNotifier {
     _flushing = true;
     final batch = List<Map<String, dynamic>>.of(_pending);
     final libAtStart = settings.libFileId;
+    var journaled = false;
     try {
       await _withHub((email) async {
+        if (await _journalMode()) {
+          await _writeJournal(email, batch);
+          journaled = true;
+          if (settings.libFileId != libAtStart || _pending.length < batch.length) throw _Abandoned();
+          _pending.removeRange(0, batch.length);
+          _flushGen++;
+          return;
+        }
         // File version (monotonic) detects concurrent writes even when two
         // modifiedTime values are equal. A local snapshot is mandatory:
         // commit() may mutate data while this network request is awaiting.
@@ -937,7 +951,8 @@ class LibraryController extends ChangeNotifier {
       }
       final now = DateTime.now();
       for (final op in batch) {
-        if (op['oid'] is String) _recentOps.add((op, now));
+        // Запись журнала никто не перепишет: страховка от чужой устаревшей копии не нужна
+        if (!journaled && op['oid'] is String) _recentOps.add((op, now));
       }
       _pruneRecentOps();
       // Persist the reconciliation ledger BEFORE clearing pending_ops on disk.
@@ -1262,6 +1277,7 @@ class LibraryController extends ChangeNotifier {
       }
     }
     if (members.isNotEmpty) commit({'op': 'members', 'm': members});
+    upserts.removeWhere((id, j) => !data.upsertChanges(id, j as Map)); // иначе одни и те же тысячи треков уходили бы каждые 10 минут
     if (upserts.isNotEmpty) commit({'op': 'upsertTracks', 'tracks': upserts});
 
     scan
@@ -1371,7 +1387,7 @@ class LibraryController extends ChangeNotifier {
         folderIds?.add(folder);
         for (final c in childrenBatch[i]) {
           if (c.isFolder) {
-            if ((c.name == dataFolderName || c.name == coversFolderName) && folder == settings.hubId) continue;
+            if ((c.name == dataFolderName || c.name == coversFolderName || c.name == _journalFolderName) && folder == settings.hubId) continue;
             if (depth < 10) queue.add((c.id, path.isEmpty ? c.name : '$path/${c.name}', depth + 1));
           } else if (audioExt.hasMatch(c.name) || c.mimeType.startsWith('audio/')) {
             found.add(_Found(c, folder, path));

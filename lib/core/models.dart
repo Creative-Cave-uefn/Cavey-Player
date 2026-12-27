@@ -3,6 +3,8 @@
 // свежую версию файла, применяет свои операции поверх и загружает обратно.
 // Так правки двух друзей одновременно не затирают друг друга.
 
+import 'dart:convert';
+
 import 'tags.dart';
 
 class Source {
@@ -232,6 +234,8 @@ class LibraryData {
   /// edits it contains, so peers can recover an edit lost by a stale writer.
   /// Bounded to avoid growing library.json indefinitely.
   final Map<String, int> appliedOps = {};
+  /// Записи журнала правок, уже влитые в этот снимок (см. library_journal.dart)
+  final Set<String> absorbed = {};
   final Set<String> hidden = {}; // скрытые треки (например, дубликаты)
 
   /// Объединённые дубликаты: id скрытой копии → id той, что осталась.
@@ -274,6 +278,7 @@ class LibraryData {
         'members': members,
         'edits': edits,
         if (appliedOps.isNotEmpty) 'appliedOps': appliedOps,
+        if (absorbed.isNotEmpty) 'absorbed': absorbed.toList(),
         'hidden': hidden.toList(),
         if (merged.isNotEmpty) 'merged': merged,
         if (deleted.isNotEmpty) 'deleted': deleted,
@@ -326,6 +331,9 @@ class LibraryData {
       e.forEach((k, v) {
         if (v is Map) d.edits['$k'] = v.map((a, b) => MapEntry('$a', '$b'));
       });
+    }
+    for (final a in (j['absorbed'] as List? ?? const [])) {
+      d.absorbed.add('$a');
     }
     for (final h in (j['hidden'] as List? ?? const [])) {
       d.hidden.add('$h');
@@ -544,6 +552,17 @@ class LibraryData {
         }
       }
     }
+  }
+
+  /// Изменит ли что-нибудь запись трека из сканирования: ручные правки поверх неё могут всё вернуть как было
+  bool upsertChanges(String id, Map j) {
+    final old = tracks[id];
+    if (old == null) return true;
+    tracks[id] = Track.fromJson(id, j);
+    _overlay(id);
+    final changed = jsonEncode(tracks[id]!.toJson()) != jsonEncode(old.toJson());
+    tracks[id] = old;
+    return changed;
   }
 
   /// Накладывает ручные правки (название, исполнитель, альбом, длительность, обложка) поверх тегов файла

@@ -160,6 +160,7 @@ def copy(url, key, data, state):
                 replaced += r["id"] in done or bool(old)
                 todo.append(r)
         log.flush()
+        todo = todo[:int(os.environ.get("LIMIT", len(todo)))]  # trial run
         total, sent, start, failed = sum(r["size"] for r in todo), [0, 0], time.time(), []
 
         def one(r, j):
