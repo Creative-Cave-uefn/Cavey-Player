@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cave_player/ui/fields/engine.dart';
+import 'package:cave_player/ui/fields/noise.dart';
 import 'package:cave_player/ui/fields/glass.dart';
 import 'package:cave_player/ui/fields/palette.dart';
 import 'package:cave_player/ui/fields/states.dart';
@@ -57,7 +58,8 @@ Future<ui.Image> fullFrame(FieldsEngine e, int w, int h, {double down = 3.2, boo
       ..setFloat(5, lh.toDouble())
       ..setFloat(6, 1)
       ..setFloat(7, e.grainFrame.toDouble())
-      ..setImageSampler(0, low);
+      ..setImageSampler(0, low)
+      ..setImageSampler(1, FieldsNoise.grain!);
     c.drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = g);
   } else {
     c.drawImageRect(low, ui.Rect.fromLTWH(0, 0, lw.toDouble(), lh.toDouble()), ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
@@ -73,6 +75,7 @@ Future<ui.Image> fullFrame(FieldsEngine e, int w, int h, {double down = 3.2, boo
 }
 
 Future<void> loadPrograms() async {
+  await FieldsNoise.load();
   FieldsEngine.program = await ui.FragmentProgram.fromAsset('shaders/fields.frag');
   FieldsEngine.grainProgram = await ui.FragmentProgram.fromAsset('shaders/fields_grain.frag');
 }
