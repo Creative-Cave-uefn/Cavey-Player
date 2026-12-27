@@ -10,6 +10,7 @@ import 'config.dart';
 import 'core/audio_engine.dart';
 import 'core/cloud/gdrive_session.dart';
 import 'core/cloud/vps_accounts.dart';
+import 'core/cloud/track_heads.dart';
 import 'core/cloud/vps_drive.dart';
 import 'core/cloud/vps_media_proxy.dart';
 import 'core/preview.dart';
@@ -117,6 +118,7 @@ class AppServices {
     // Хранилище Cavey (шлюз на Google Диске или свой сервер): файлы шифруются на устройстве
     selectStorage(settings, kCaveyServer);
     GdriveSession.catalogFile = File('${store.sub('catalog').path}${Platform.pathSeparator}files.json');
+    VpsDriveApi.heads = TrackHeads(store.sub('heads'), 500 * 1024 * 1024);
     final vpsMode = settings.backend == 'vps';
     final AccountManager accounts =
         vpsMode ? VpsAccountManager(store, settings, SecretStore.platform(store.sub('secrets'))) : AccountManager(store, settings);
@@ -172,6 +174,18 @@ class AppServices {
     PerfLog.start(); // И1: раз в минуту в журнал — кадры и время отрисовки
     accounts.addListener(lib.saveSettings);
     await lib.start();
+    if (drive is VpsDriveApi) {
+      // Любимое, плейлисты и новинки начинаем качать, когда запуск уже позади
+      Timer(const Duration(seconds: 25), () {
+        final fresh = lib.allTracks.toList()..sort((a, b) => b.added.compareTo(a.added));
+        final ids = {
+          for (final t in lib.liked) t.id,
+          for (final p in lib.data.playlists) ...lib.playlistTracks(p.id).map((t) => t.id),
+          for (final t in fresh) t.id,
+        };
+        unawaited(drive.fillHeads([for (final id in ids) if (!cache.has(id)) id]));
+      });
+    }
     // Картинки первых треков читаем с диска заранее, чтобы список открылся уже с обложками
     unawaited(covers.warm(lib.allTracks));
     updater.start();

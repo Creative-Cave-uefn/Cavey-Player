@@ -39,8 +39,7 @@ class VpsMediaProxy {
 
   /// Заранее открыть трек (заголовок и первый кусок), чтобы старт был мгновенным
   Future<void> prefetch(String id) async {
-    final r = await _reader(id);
-    if (r.plainSize > 0) await r.read(0, min(r.plainSize, 64 * 1024)).drain<void>();
+    await _reader(id, quiet: true);
   }
 
   /// Аудио заменили под тем же ID — забыть старый размер и ключ
@@ -49,10 +48,10 @@ class VpsMediaProxy {
     _order.remove(id);
   }
 
-  Future<V2Reader> _reader(String id) {
+  Future<V2Reader> _reader(String id, {bool quiet = false}) {
     final cached = _readers[id];
     if (cached != null) return cached;
-    final f = drive.openReader(id, warm: true);
+    final f = drive.openReader(id, warm: true, quiet: quiet);
     _readers[id] = f;
     _order.add(id);
     while (_order.length > _keep) {
@@ -75,6 +74,7 @@ class VpsMediaProxy {
         return;
       }
       final reader = await _reader(parts[1]);
+      reader.onPlay?.call();
       final size = reader.plainSize;
       var start = 0, end = size; // end — не включительно
       final range = req.headers.value(HttpHeaders.rangeHeader);

@@ -559,7 +559,7 @@ class _TracksPageState extends State<TracksPage> {
         _warmTimer = Timer(const Duration(milliseconds: 320), () {
           if (!mounted || !owner.same(nav.value)) return;
           final player = Services.of(context).player;
-          for (final t in widget.tracks.take(2)) {
+          for (final t in widget.tracks.take(8)) {
             player.warmUp(t);
           }
         });

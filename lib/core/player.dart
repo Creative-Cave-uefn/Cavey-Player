@@ -687,7 +687,7 @@ class PlayerController extends ChangeNotifier {
     _hovered = t.id;
     _hoverTimer?.cancel();
     if(remoteMedia==null)_proxy.warmUp();
-    _hoverTimer = Timer(const Duration(milliseconds: 250), () => warmUp(t));
+    _hoverTimer = Timer(const Duration(milliseconds: 120), () => warmUp(t));
   }
 
   // ---------- плавный переход ----------
@@ -1146,7 +1146,14 @@ class PlayerController extends ChangeNotifier {
       AppLog.info('Включаю «${t.title}» ${fromDisk ? 'с компьютера' : (remoteMedia != null ? 'из хранилища Cavey' : 'с Google Диска')}');
       final media = await _mediaFor(t);
       if (seq != _openSeq) return; // пока готовили, включили другой трек
-      cache.touch(t);
+      // Целиком трек докачиваем чуть позже: четыре потока сразу отнимали бы канал у первых секунд звука
+      if (fromDisk || remoteMedia == null) {
+        cache.touch(t);
+      } else {
+        Timer(const Duration(seconds: 3), () {
+          if (current?.id == t.id) cache.touch(t);
+        });
+      }
       await _p.open(media, play: at == null && play);
       _openedAt = DateTime.now();
       if (at != null) {

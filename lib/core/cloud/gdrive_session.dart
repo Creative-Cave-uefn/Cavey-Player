@@ -226,6 +226,12 @@ class GdriveSession extends VpsSession {
     }
   }
 
+  /// Содержимое файла. Адрес для скачивания отвечает на 0,2–0,3 с раньше обычного (замер 27.12.2026)
+  Uri _media(String gid) {
+    final u = _api('files/$gid', {'alt': 'media'});
+    return u.host == 'www.googleapis.com' ? u.replace(path: '/download${u.path}') : u;
+  }
+
   Uri _api(String path, Map<String, String> q) => driveBase.replace(path: '${driveBase.path}/$path', queryParameters: q);
 
   Future<void> _ready() => _loading ??= () async {
@@ -358,7 +364,10 @@ class GdriveSession extends VpsSession {
   }
 
   @override
-  int? sizeOf(String id) => catalog.byId[id]?.size;
+  (int, int)? known(String id) {
+    final e = catalog.byId[id];
+    return e == null || e.state == 'd' ? null : (e.size, e.modified);
+  }
 
   // ───────── те же адреса, что у сервера Cavey ─────────
 
@@ -459,7 +468,7 @@ class GdriveSession extends VpsSession {
     if (e.size == 0) return http.Response.bytes(const [], 200, headers: {'x-cavey-version': '${e.modified}'});
     final http.Response res;
     try {
-      res = await _google(_api('files/${e.gid}', {'alt': 'media'}), headers: headers, timeout: timeout, firstByte: firstByte);
+      res = await _google(_media(e.gid), headers: headers, timeout: timeout, firstByte: firstByte);
     } on DriveException catch (x) {
       if (x.status == 416) await _fresh(id);
       if (x.status == 416) throw DriveException(409, 'Файл изменился во время чтения');

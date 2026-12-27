@@ -16,6 +16,8 @@ import 'package:http/http.dart' as http;
 
 import '../drive.dart';
 import '../vps/e2ee.dart';
+import '../log.dart';
+import 'track_heads.dart';
 import 'vps_accounts.dart';
 import 'gdrive_session.dart';
 import 'vps_session.dart';
@@ -184,17 +186,21 @@ class VpsDriveApi extends DriveApi {
   /// обрываем и повторяем на новом, пока mpv (30 с) не сдался
   static const _firstByte = Duration(seconds: 6);
 
+  /// Начала треков на диске: с ними нескачанный трек играет сразу. Папку задаёт приложение
+  static TrackHeads? heads;
+
   /// Расшифровывающий читатель файла: проверяет каждый кусок 256 КиБ до выдачи данных.
   /// warm — для проигрывания: одним запросом берём начало файла (из ответа же узнаём размер и версию),
   /// параллельно — последний кусок (там теги и индекс m4a, mpv читает их при старте), и держим их
   /// у читателя: при пинге ~200 мс это экономит 2–3 последовательных запроса на старте трека
-  Future<V2Reader> openReader(String id, {bool quick = false, bool warm = false}) async {
+  Future<V2Reader> openReader(String id, {bool quick = false, bool warm = false, bool quiet = false, bool keep = false}) async {
     if (warm) {
+      if (!keep) _urgent = DateTime.now().add(const Duration(seconds: 4));
       try {
-        return await _openWarm(id, quick);
+        return await _openWarm(id, quick, quiet, keep);
       } on DriveException catch (e) {
         if (e.status != 409) rethrow;
-        return _openWarm(id, quick);
+        return _openWarm(id, quick, quiet, keep);
       }
     }
     final (stored, _) = await _sizeOf(id);
@@ -208,31 +214,50 @@ class VpsDriveApi extends DriveApi {
     }
   }
 
-  Future<V2Reader> _openWarm(String id, bool quick) async {
+  /// Человек что-то открывает: до этого момента фоновая подгрузка начал уступает ему канал
+  DateTime _urgent = DateTime(0);
+
+  /// [quiet] — трек только готовим: продолжение не качаем, пока его не включат.
+  /// [keep] — дождаться, пока начало ляжет на диск (фоновая подгрузка); человеку этого ждать нельзя
+  Future<V2Reader> _openWarm(String id, bool quick, bool quiet, bool keep) async {
+    final clock = Stopwatch()..start();
     const step = v2ChunkSize + v2TagSize;
     final parts = <(int, int), Future<Uint8List?>>{};
-    void ahead(int a, int b) => parts[(a, b)] ??= _cipherRange(id, a, b, quick: quick).then<Uint8List?>((x) => x, onError: (Object _) => null);
-    // Размер известен заранее — начало, продолжение и конец просим сразу, а не друг за другом. Продолжение
-    // нужно до первого звука, если в файле большая обложка; конец — там теги и индекс m4a
-    void around(int total) {
-      final last = (total - v2HeaderSize - 1) ~/ step;
-      if (last < 1) return;
-      ahead(warmHead, min(warmHead + 4 * step, total));
-      if (last > 4) ahead(v2HeaderSize + last * step, total);
+    void ahead(int a, int b) {
+      if (a < b) parts[(a, b)] ??= _cipherRange(id, a, b, quick: quick).then<Uint8List?>((x) => x, onError: (Object _) => null);
     }
 
-    final guess = session.sizeOf(id) ?? _stored[id]?.$1;
-    if (guess != null && guess > 0) around(guess);
-    final res = await _headOf(id, quick);
-    final head = res.bodyBytes;
-    final range = RegExp(r'/(\d+)$').firstMatch(res.headers['content-range'] ?? '');
-    final total = range != null ? int.parse(range[1]!) : head.length;
-    final version = int.tryParse(res.headers['x-cavey-version'] ?? '');
-    if (total == 0) throw DriveException(416, 'Пустой файл');
-    if (version != null) _stored[id] = (total, version);
-    if (guess != total) {
-      parts.clear();
-      around(total);
+    int tailAt(int total) => v2HeaderSize + (total - v2HeaderSize - 1) ~/ step * step;
+    // Размер известен заранее — начало, продолжение и конец просим сразу, а не друг за другом
+    void around(int total, int from) {
+      if (!quiet) ahead(from, min(from + 4 * step, total));
+      if (tailAt(total) >= from + (quiet ? 0 : 4 * step)) ahead(tailAt(total), total);
+    }
+
+    final known = session.known(id);
+    final saved = known == null ? null : await heads?.read(id, known.$1, known.$2);
+    final Uint8List head;
+    final int total;
+    if (saved != null) {
+      head = saved.head;
+      total = known!.$1;
+      _stored[id] = known;
+      if (saved.tail.isNotEmpty) parts[(total - saved.tail.length, total)] = Future.value(saved.tail);
+      around(total, head.length);
+    } else {
+      final guess = known?.$1 ?? _stored[id]?.$1;
+      if (guess != null && guess > 0) around(guess, warmHead);
+      final res = await _headOf(id, quick);
+      head = res.bodyBytes;
+      final range = RegExp(r'/(\d+)$').firstMatch(res.headers['content-range'] ?? '');
+      total = range != null ? int.parse(range[1]!) : head.length;
+      final version = int.tryParse(res.headers['x-cavey-version'] ?? '');
+      if (total == 0) throw DriveException(416, 'Пустой файл');
+      if (version != null) _stored[id] = (total, version);
+      if (guess != total) {
+        parts.clear();
+        around(total, head.length);
+      }
     }
     Future<Uint8List> fetch(int a, int b) async {
       if (b <= head.length) return Uint8List.sublistView(head, a, b);
@@ -244,7 +269,62 @@ class VpsDriveApi extends DriveApi {
       return _cipherRange(id, a, b, quick: quick);
     }
 
-    return (await V2Reader.open(vault.root, id, total, fetch))..headReady = true;
+    final reader = await V2Reader.open(vault.root, id, total, fetch);
+    reader
+      ..headChunks = head.length >= total ? reader.header.count : (head.length - v2HeaderSize) ~/ step
+      ..onPlay = quiet ? () => ahead(head.length, min(head.length + 4 * step, total)) : null;
+    if (saved == null && heads != null) {
+      final kept = _keepHead(id, reader, head, total, fetch);
+      if (keep) await kept;
+    }
+    if (!quiet) AppLog.info('Начало трека ${saved != null ? 'сохранено' : 'с Google Диска'}: ${clock.elapsedMilliseconds} мс');
+    return reader;
+  }
+
+  Future<void> _keepHead(String id, V2Reader reader, Uint8List head, int total, CipherRange fetch) async {
+    try {
+      const step = v2ChunkSize + v2TagSize;
+      final version = _stored[id]?.$2;
+      if (version == null) return;
+      final first = [for (final p in await reader.read(0, min(reader.plainSize, v2ChunkSize)).toList()) ...p];
+      // Большая обложка стоит перед звуком: берём столько кусков, чтобы звук в них попал, но не больше 2 МБ
+      final chunks = (bytesToSound(Uint8List.fromList(first)) / v2ChunkSize).ceil().clamp(1, 8);
+      final end = min(v2HeaderSize + chunks * step, total);
+      final tailStart = v2HeaderSize + (total - v2HeaderSize - 1) ~/ step * step;
+      final b = BytesBuilder(copy: false)..add(Uint8List.sublistView(head, 0, min(head.length, end)));
+      for (var at = b.length; at < end; at = b.length) {
+        b.add(await fetch(at, min(at + 4 * step, end)));
+      }
+      final tail = end >= total ? Uint8List(0) : await fetch(tailStart, total);
+      if (_stored[id] == (total, version)) await heads!.write(id, total, version, b.takeBytes(), tail);
+    } catch (_) {} // не вышло — трек просто откроется как раньше
+  }
+
+  /// Фоном запоминает начала треков, начиная с самых нужных, пока есть место
+  Future<void> fillHeads(List<String> ids) async {
+    final store = heads;
+    if (store == null) return;
+    var next = 0, failed = 0, done = 0;
+    await Future.wait([
+      for (var w = 0; w < 2; w++)
+        () async {
+          while (next < ids.length && failed < 5 && await store.hasRoom()) {
+            final id = ids[next++];
+            if (await store.has(id)) continue;
+            while (DateTime.now().isBefore(_urgent)) {
+              await Future<void>.delayed(const Duration(milliseconds: 500));
+            }
+            try {
+              await openReader(id, warm: true, quiet: true, keep: true);
+              failed = 0;
+              done++;
+            } catch (_) {
+              failed++;
+            }
+          }
+        }()
+    ]);
+    if (done > 0) AppLog.info('Начала треков: сохранено $done');
   }
 
   /// Начало трека. Google иногда думает секунду-другую: не ответил быстро — просим ещё раз и берём первый ответ

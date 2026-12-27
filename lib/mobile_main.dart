@@ -3,6 +3,7 @@ import 'core/auth.dart';
 import 'core/audio_engine.dart';
 import 'core/cloud/gdrive_session.dart';
 import 'core/cloud/vps_accounts.dart';
+import 'core/cloud/track_heads.dart';
 import 'core/cloud/vps_drive.dart';
 import 'core/cloud/vps_media_proxy.dart';
 import 'mobile/mobile_vps.dart';
@@ -129,6 +130,7 @@ class MobileServices {
     // Хранилище Cavey (шлюз на Google Диске или свой сервер): файлы шифруются на устройстве
     selectStorage(settings, kCaveyServer);
     GdriveSession.catalogFile = File('${store.sub('catalog').path}${Platform.pathSeparator}files.json');
+    VpsDriveApi.heads = TrackHeads(store.sub('heads'), 150 * 1024 * 1024);
     final vpsMode = settings.backend == 'vps';
     final AccountManager accounts = vpsMode
         ? VpsAccountManager(store, settings, AndroidSecrets(), googleIdToken: mobileGoogleIdToken)
