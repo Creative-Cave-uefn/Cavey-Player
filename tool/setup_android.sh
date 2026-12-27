@@ -203,6 +203,30 @@ if artifact not in text:
 print("Android Media3 dependency installed")
 PY
 
+# Flutter 3.27 создаёт проект с Kotlin 1.8.22, AGP 8.1 и SDK 35, а сканеру QR (mobile_scanner, CameraX 1.5)
+# и плагинам нужны Kotlin 2.1, AGP 8.6+ и SDK 36. Версии меняем вместе: AGP 8.9.1 требует Gradle 8.11.1
+python3 - <<'PY'
+from pathlib import Path
+import re
+
+def edit(names, rules):
+    p = next(x for x in map(Path, names) if x.exists())
+    text = p.read_text(encoding="utf-8")
+    for pattern, value in rules:
+        text, n = re.subn(pattern, lambda m: m.group(1) + value, text)
+        if n != 1:
+            raise RuntimeError(f"{p}: expected one match for {pattern}, got {n}")
+    p.write_text(text, encoding="utf-8")
+
+edit(["android/settings.gradle.kts", "android/settings.gradle"], [
+    (r'(org\.jetbrains\.kotlin\.android"\)?\s+version\s+")[^"]+', "2.1.0"),
+    (r'(com\.android\.application"\)?\s+version\s+")[^"]+', "8.9.1"),
+])
+edit(["android/gradle/wrapper/gradle-wrapper.properties"], [(r"(distributions/gradle-)[^\s]+", "8.11.1-all.zip")])
+edit(["android/app/build.gradle.kts", "android/app/build.gradle"], [(r"(compileSdk\s*=\s*)[\w.]+", "36")])
+print("Kotlin 2.1.0, AGP 8.9.1, Gradle 8.11.1, compileSdk 36")
+PY
+
 # Reusable Gradle task outputs; no configuration cache (Flutter/plugin compatibility).
 python3 - <<'PY'
 from pathlib import Path
