@@ -84,6 +84,19 @@ abstract class QueueFeeder {
   void heard(Track t, Duration listened, {required bool skipped});
 }
 
+/// Где в [queue] лежит [part] целиком и подряд; -1 — нигде
+int findPart(List<String> queue, List<String> part) {
+  if (part.isEmpty) return -1;
+  for (var i = 0; i + part.length <= queue.length; i++) {
+    var j = 0;
+    while (j < part.length && queue[i + j] == part[j]) {
+      j++;
+    }
+    if (j == part.length) return i;
+  }
+  return -1;
+}
+
 /// Очередь и воспроизведение. Звук идёт потоком прямо с Google Диска:
 /// плеер (libmpv) сам запрашивает нужные куски файла с токеном в заголовке.
 class PlayerController extends ChangeNotifier {
@@ -277,30 +290,34 @@ class PlayerController extends ChangeNotifier {
     }
     _subs.clear();
     _subs.add(p.stream.position.listen((d) {
+      if (mirroring) return;
       if (_resumeAt == null && _takePosition(d)) {position.value=d;_countHistory(d);}
       if (d > Duration.zero && duration > Duration.zero) _lastFrac = (d.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0).toDouble();
       _maybeCrossfade(d);
     }));
     _subs.add(p.stream.duration.listen((d) {
-      if (_resumeAt != null && d == Duration.zero) return;
+      if (mirroring || (_resumeAt != null && d == Duration.zero)) return;
       duration = d;
       notifyListeners();
     }));
     _subs.add(p.stream.playing.listen((v) {
+      if (mirroring) return;
       playing = v;
       _anchorClock();
       notifyListeners();
       _saveSession();
     }));
     _subs.add(p.stream.buffering.listen((v) {
+      if (mirroring) return;
       buffering = v;
       _anchorClock();
       notifyListeners();
     }));
     _subs.add(p.stream.completed.listen((done) {
-      if (done) _onCompleted();
+      if (done && !mirroring) _onCompleted();
     }));
     _subs.add(p.stream.error.listen((e) {
+      if (mirroring) return;
       error = e;
       AppLog.warn('Плеер: ${current?.title ?? ''}', e);
       notifyListeners();
@@ -329,7 +346,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Track? get current => (index >= 0 && index < queue.length) ? lib.data.tracks[queue[index]] : null;
-  double get volume => settings.volume;
+  double get volume => mirroring ? _mirrorVolume : settings.volume;
   List<Track> get upcoming => [
         for (final id in queue.skip(index + 1))
           if (lib.data.tracks[id] != null) lib.data.tracks[id]!
@@ -618,6 +635,7 @@ class PlayerController extends ChangeNotifier {
   /// Следующий трек заранее скачиваем в кэш: переход будет без паузы на буферизацию.
   /// Пока он качается целиком, его начало и конец уже лежат в памяти прокси.
   void _preloadNext() {
+    if (mirroring) return;
     String? nextId;
     if (index + 1 < queue.length) {
       nextId = queue[index + 1];
@@ -1082,6 +1100,16 @@ class PlayerController extends ChangeNotifier {
   Future<void> _open({Duration? at, bool play = true}) async {
     final t = current;
     if (t == null) return;
+    if (mirroring) {
+      _openSeq++;
+      error = null;
+      position.value = at ?? Duration.zero;
+      duration = Duration(milliseconds: t.durationMs ?? 0);
+      playing = play;
+      _anchorClock();
+      notifyListeners();
+      return;
+    }
     if(at==null){_heardMs=0;_historyPosition=Duration.zero;_historyTrack=t.id;}
     final seq = ++_openSeq;
     jamLeadTrack = null;
@@ -1229,7 +1257,7 @@ class PlayerController extends ChangeNotifier {
       index = 0;
     } else {
       _autoEnd = false;
-      if (!auto && _resumeAt == null) await _p.seek(duration);
+      if (!auto && _resumeAt == null && !mirroring) await _p.seek(duration);
       return;
     }
     await _open();
@@ -1257,6 +1285,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> toggle() async {
     if (current == null) return;
+    if (mirroring) return _mirrorPlaying(!playing);
     // Восстановленный после перезапуска трек ещё не открыт
     final resume = _resumeAt;
     if (resume != null) {
@@ -1277,6 +1306,11 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> seek(Duration d) async {
+    if (mirroring) {
+      position.value = d;
+      onSeek?.call();
+      return;
+    }
     if (_resumeAt != null) {
       _resumeAt = d;
       position.value = d;
@@ -1284,6 +1318,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     await _p.seek(d);
+    onSeek?.call();
     onUserAction?.call();
   }
 
@@ -1297,11 +1332,13 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> pause() {
+    if (mirroring) return _mirrorPlaying(false);
     _endFade();
     _userPaused = true;
     return _p.pause();
   }
   Future<void> play() {
+    if (mirroring) return _mirrorPlaying(true);
     _endFade();
     return _p.play();
   }
@@ -1312,10 +1349,144 @@ class PlayerController extends ChangeNotifier {
   /// Время, когда трек был открыт (для подсчёта прослушиваний)
   DateTime? get openedAt => _openedAt;
 
+  // ---------- пульт (см. ConnectController) ----------
+
+  /// Музыка играет на другом устройстве, а здесь — копия его состояния: движок молчит, команды только меняют копию
+  bool mirroring = false;
+  double _mirrorVolume = 100;
+  Timer? _mirrorTimer;
+
+  /// Перемотка человеком
+  void Function()? onSeek;
+
+  /// Сколько раз открывали трек: тот же трек, включённый заново, — тоже действие
+  int get openings => _openSeq;
+
+  Future<void> _mirrorPlaying(bool v) async {
+    playing = v;
+    _anchorClock();
+    notifyListeners();
+  }
+
+  Future<void> enterMirror({required bool playing}) async {
+    if (mirroring) return;
+    final at = _resumeAt ?? position.value;
+    mirroring = true;
+    _openSeq++; // начатое открытие трека больше не нужно
+    _endFade(stopIncoming: true);
+    _dropPrepared();
+    feeder = null;
+    _resumeAt = null;
+    _mirrorVolume = settings.volume;
+    position.value = at;
+    buffering = false;
+    this.playing = playing;
+    _anchorClock();
+    _mirrorTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!this.playing) return;
+      final next = now();
+      position.value = duration > Duration.zero && next > duration ? duration : next;
+    });
+    notifyListeners();
+    await _p.pause();
+  }
+
+  /// Снова играем сами: с того же места, сразу или после нажатия
+  Future<void> leaveMirror({bool resume = false}) async {
+    if (!mirroring) return;
+    final at = now();
+    _mirrorTimer?.cancel();
+    mirroring = false;
+    playing = false;
+    position.value = at;
+    _resumeAt = at;
+    notifyListeners();
+    _saveSession();
+    if (resume) await _open(at: at > const Duration(milliseconds: 300) ? at : null);
+  }
+
+  void setMirror({
+    required List<String> ids,
+    required int idx,
+    required bool playing,
+    required Duration at,
+    required Duration length,
+    required double volume,
+    required bool shuffle,
+    required RepeatSetting repeat,
+  }) {
+    if (!mirroring) return;
+    if (!listEquals(ids, queue)) {
+      queue = List.of(ids);
+      _origin = List.of(ids);
+      userAhead = 0;
+      sourcePlaylist = null;
+    }
+    _index = idx;
+    this.playing = playing;
+    this.shuffle = shuffle;
+    this.repeat = repeat;
+    _mirrorVolume = volume;
+    duration = length > Duration.zero ? length : Duration(milliseconds: current?.durationMs ?? 0);
+    position.value = at;
+    _anchorClock();
+    notifyListeners();
+    _saveSession();
+  }
+
+  /// Состояние, заданное пультом. [ids] может быть частью длинной очереди: тогда остальное не теряем
+  Future<void> applyRemote({
+    required List<String> ids,
+    required int idx,
+    required bool play,
+    required Duration at,
+    double? volume,
+    required bool shuffle,
+    required RepeatSetting repeat,
+  }) async {
+    if (volume != null && (volume - this.volume).abs() >= 1) await setVolume(volume, save: true);
+    this.repeat = repeat;
+    final before = current?.id, wanted = ids[idx];
+    final part = findPart(queue, ids);
+    if (part >= 0) {
+      _index = part + idx;
+    } else {
+      feeder = null;
+      sourcePlaylist = null;
+      queue = List.of(ids);
+      _origin = List.of(ids);
+      userAhead = 0;
+      _index = idx;
+    }
+    _dropPrepared();
+    if (shuffle != this.shuffle) {
+      // Новую очередь прислали уже в нужном порядке, а свою перемешиваем здесь целиком
+      if (part >= 0) {
+        toggleShuffle();
+      } else {
+        this.shuffle = shuffle;
+      }
+    }
+    if (before != wanted || _resumeAt != null || _openedAt == null) {
+      _queueChanged();
+      await _open(at: at > const Duration(milliseconds: 1500) || !play ? at : null, play: play);
+      return;
+    }
+    _queueChanged();
+    if ((position.value - at).abs() > const Duration(milliseconds: 1500)) await seek(at);
+    if (play && !playing) await this.play();
+    if (!play && playing) await pause();
+  }
+
   // ---------- звук ----------
 
   Future<void> setVolume(double v, {bool save = false}) async {
     v = v.clamp(0.0, 100.0).toDouble();
+    if (mirroring) {
+      _mirrorVolume = v;
+      notifyListeners();
+      return;
+    }
     settings.volume = v;
     _applyVolume();
     notifyListeners();
@@ -1335,6 +1506,10 @@ class PlayerController extends ChangeNotifier {
 
   void toggleShuffle() {
     shuffle = !shuffle;
+    if (mirroring) {
+      notifyListeners(); // перемешает то устройство, которое играет: у него полная очередь
+      return;
+    }
     final cur = current?.id;
     if (cur != null) {
       if (shuffle) {
@@ -1374,6 +1549,7 @@ class PlayerController extends ChangeNotifier {
     _hoverTimer?.cancel();
     _fadeTimer?.cancel();
     _tailTimer?.cancel();
+    _mirrorTimer?.cancel();
     _p.dispose();
     _q?.dispose();
     unawaited(_proxy.close());

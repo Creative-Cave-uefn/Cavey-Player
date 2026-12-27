@@ -424,6 +424,18 @@ class JamController extends ChangeNotifier {
     }
   }
 
+  /// Сообщения других моих устройств (см. ConnectController): общий канал, чтобы не держать второе соединение
+  void Function(Map<String, dynamic> message)? onDevice;
+
+  Future<bool> sendDevice(Map<String, dynamic> message) async {
+    await ensureChannel();
+    // Сразу после запуска соединение ещё устанавливается
+    for (var i = 0; i < 20 && !(_ntfy?.online ?? false); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    return await _ntfy?.send(message) ?? false;
+  }
+
   void start() {
     player.addListener(_onPlayer);
     player.position.addListener(_onPosition);
@@ -446,6 +458,10 @@ class JamController extends ChangeNotifier {
     final m = me;
     if (m == null) return;
     final from = '${msg['from'] ?? msg['who'] ?? msg['by'] ?? ''}';
+    if (msg['t'] == 'dev') {
+      if (from == m) onDevice?.call(msg); // пульт: другое устройство этого же аккаунта
+      return;
+    }
     if (from == m) return;
     switch ('${msg['t']}') {
       case 'wake':

@@ -28,6 +28,7 @@ import 'core/migration.dart';
 import 'core/dl/service.dart';
 import 'core/dl/tools.dart';
 import 'core/drive.dart';
+import 'core/connect.dart';
 import 'core/jam.dart';
 import 'core/library.dart';
 import 'core/lyric_sources.dart';
@@ -72,6 +73,7 @@ class AppServices {
   final LyricsService lyrics;
   final SocialController social;
   final JamController jam;
+  late final ConnectController connect;
   final DiscordPresence discord;
   final DownloadService downloads;
   final TrayController tray;
@@ -225,6 +227,25 @@ class AppServices {
     );
     app = AppServices._(
         store, settings, accounts, drive, lib, player, covers, updater, cache, lyrics, social, jam, discord, downloads, tray, builtIn);
+    app.connect = ConnectController(
+      player: player,
+      deviceId: statsDev,
+      deviceName: computerName,
+      kind: 'pc',
+      send: jam.sendDevice,
+      account: () => lib.me,
+      clock: () => jam.serverNow,
+      busy: () => jam.active,
+      notify: lib.messages.add,
+      libraryIds: () => lib.data.tracks.keys,
+    );
+    jam.onDevice = app.connect.onMessage;
+    jam.addListener(() {
+      if (jam.active) app.connect.release();
+    });
+    app.connect.start();
+    unawaited(app.connect.discover());
+    unawaited(AudioOutputs.select(settings.viewOf('audio.output', 'auto')));
     app.exporter = DeviceExport(lib, drive, cache, Tools(store.sub('tools')));
     app.migration = LibraryMigration(lib, store);
     app.web = WebInfoService(store.sub('web'), lib);

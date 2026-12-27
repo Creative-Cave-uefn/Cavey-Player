@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart' show MPVLogLevel, Media, NativePlayer, Player, PlayerConfiguration;
+import 'package:media_kit/media_kit.dart' show AudioDevice, MPVLogLevel, Media, NativePlayer, Player, PlayerConfiguration;
 
 import 'log.dart';
 
@@ -37,7 +38,12 @@ abstract class EngineStreams {
 abstract class AudioEngine {
   // По умолчанию mpv и на Android: при тех же действиях он нагружает процессор заметно меньше ExoPlayer
   // (замеры автотестом: в покое 24% ядра против 34%). ExoPlayer — запасной: CAVEY_ENGINE=exo
-  static AudioEngine create() => Platform.isAndroid && _engine == 'exo' ? ExoEngine() : MpvEngine();
+  static AudioEngine create() => testEngine?.call() ?? _create();
+
+  /// Подмена движка в тестах: libmpv там нет
+  static AudioEngine Function()? testEngine;
+
+  static AudioEngine _create() => Platform.isAndroid && _engine == 'exo' ? ExoEngine() : MpvEngine();
 
   /// Сборка с --dart-define=CAVEY_ENGINE=exo — ExoPlayer на Android (для сравнения движков)
   static const _engine = String.fromEnvironment('CAVEY_ENGINE');
@@ -56,6 +62,42 @@ abstract class AudioEngine {
   Future<void> dispose();
 }
 
+/// Колонки и наушники этого компьютера. Выбор общий для всех проигрывателей: при плавном переходе звучат два сразу
+class AudioOutputs {
+  AudioOutputs._();
+
+  /// (имя для mpv, подпись); имя 'auto' — устройство по умолчанию в Windows
+  static final ValueNotifier<List<(String, String)>> list = ValueNotifier(const []);
+  static final ValueNotifier<String> selected = ValueNotifier('auto');
+  static final Map<Player, StreamSubscription<dynamic>> _players = {};
+
+  static void _attach(Player p) {
+    _players[p] = p.stream.audioDevices.listen((d) {
+      list.value = [for (final x in d) if (x.name != 'auto') (x.name, x.description.trim().isEmpty ? x.name : x.description.trim())];
+      unawaited(_apply(p));
+    });
+    unawaited(_apply(p));
+  }
+
+  static void _detach(Player p) => _players.remove(p)?.cancel();
+
+  /// Выбранные наушники отключили — играем через устройство по умолчанию, вернули — снова через них
+  static Future<void> _apply(Player p) async {
+    final want = list.value.any((d) => d.$1 == selected.value) ? selected.value : 'auto';
+    if (p.state.audioDevice.name == want) return;
+    try {
+      await p.setAudioDevice(AudioDevice(want, ''));
+    } catch (e) {
+      AppLog.warn('Не удалось сменить устройство вывода', e);
+    }
+  }
+
+  static Future<void> select(String name) async {
+    selected.value = name;
+    await Future.wait([for (final p in _players.keys.toList()) _apply(p)]);
+  }
+}
+
 // ───────────────────────────── mpv ─────────────────────────────
 
 class MpvEngine implements AudioEngine {
@@ -72,6 +114,7 @@ class MpvEngine implements AudioEngine {
       if (++logged <= 20) AppLog.info('mpv ${l.level} [${l.prefix}] ${l.text.trim()}');
     });
     unawaited(_tuneNetwork());
+    if (!Platform.isAndroid) AudioOutputs._attach(_p);
     if (Platform.isAndroid) unawaited(_tuneAndroidAudio());
   }
 
@@ -126,7 +169,10 @@ class MpvEngine implements AudioEngine {
   @override
   Future<void> stop() => _p.stop();
   @override
-  Future<void> dispose() => _p.dispose();
+  Future<void> dispose() {
+    AudioOutputs._detach(_p);
+    return _p.dispose();
+  }
 }
 
 class _MpvState implements EngineState {

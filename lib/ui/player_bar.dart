@@ -10,6 +10,7 @@ import '../app.dart';
 import '../core/smooth_position.dart';
 import '../core/player.dart';
 import '../core/render_performance.dart';
+import 'devices_panel.dart';
 import 'cinema_view.dart';
 import 'glass_popup.dart';
 import 'shell.dart';
@@ -260,6 +261,7 @@ class PlayerBar extends StatelessWidget {
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     lyricsButton,
                     queueButton,
+                    DevicesButton(ink: ink),
                     _VolumeControl(p),
                     const SizedBox(width: 4),
                     const CinemaButton(),

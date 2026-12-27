@@ -293,7 +293,7 @@ class SocialController extends ChangeNotifier {
     _resume = _ResumeWatcher(() => unawaited(poll()));
     WidgetsBinding.instance.addObserver(_resume!);
     _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!player.playing && jamInfo?.call() == null) return;
+      if (player.mirroring || (!player.playing && jamInfo?.call() == null)) return;
       unawaited(_saveLocal());
       if (DateTime.now().difference(lastWrite ?? DateTime(2000)) >= statusHeartbeat) _markDirty();
     });
@@ -333,6 +333,7 @@ class SocialController extends ChangeNotifier {
   }
 
   void _onPlayer() {
+    if (player.mirroring) return; // играет другое моё устройство, статус пишет оно
     final id = player.current?.id;
     if (id != _lastTrack) {
       _lastTrack = id;
@@ -343,7 +344,7 @@ class SocialController extends ChangeNotifier {
   /// Засчитываем прослушивание, когда трек действительно играл хотя бы 30 секунд (перемотка на 30-ю секунду не считается)
   void _onPosition() {
     final t = player.current;
-    if (t == null) return;
+    if (t == null || player.mirroring) return;
     final key = '${t.id}@${player.openedAt?.millisecondsSinceEpoch}';
     // Реально прослушанное время: копим шаги позиции, пока трек играет
     final pos = player.position.value;
