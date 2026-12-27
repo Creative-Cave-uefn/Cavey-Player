@@ -29,6 +29,7 @@ import 'mobile_ambient.dart';
 import 'mobile_hub.dart';
 import 'mobile_download_job.dart';
 import 'mobile_design_logic.dart';
+import 'mobile_devices.dart';
 import 'mobile_kit.dart';
 import 'mobile_lyrics.dart';
 import 'mobile_pages.dart';
@@ -2701,7 +2702,8 @@ Future<void> showSleepTimer(BuildContext context, SleepTimer timer) => showModal
 
 /// Куда сейчас идёт звук: наушники, колонка или динамик телефона
 class _OutputPill extends StatefulWidget {
-  const _OutputPill();
+  const _OutputPill(this.services);
+  final MobileServices services;
   @override
   State<_OutputPill> createState() => _OutputPillState();
 }
@@ -2748,13 +2750,25 @@ class _OutputPillState extends State<_OutputPill> {
   }
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: widget.services.connect,
+        builder: (context, _) {
+          final remote = widget.services.connect.active;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => showDevices(context, widget.services, output: name, external: external),
+            child: _pill(remote?.name ?? name, remote == null ? (external ? Icons.headphones_rounded : Icons.smartphone_rounded) : (remote.kind == 'phone' ? Icons.smartphone_rounded : Icons.computer_rounded)),
+          );
+        },
+      );
+
+  Widget _pill(String name, IconData icon) => Container(
         height: 40,
         constraints: const BoxConstraints(maxWidth: 190),
         padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: BoxDecoration(color: const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(20)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(external ? Icons.headphones_rounded : Icons.smartphone_rounded, size: 18, color: C.accent),
+          Icon(icon, size: 18, color: C.accent),
           const SizedBox(width: 8),
           Flexible(
             child: Text(name,
@@ -3186,8 +3200,9 @@ class HandoffCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-        animation: Listenable.merge([services.social, services.player]),
+        animation: Listenable.merge([services.social, services.player, services.connect]),
         builder: (context, _) {
+          if (services.connect.active != null) return const SizedBox.shrink(); // уже управляем тем устройством
           final n = services.social.otherDevice;
           final p = services.player;
           if (n == null) return const SizedBox.shrink();

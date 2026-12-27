@@ -31,6 +31,19 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    /** Системное окно выбора наушников и колонок; на старых Android — настройки Bluetooth */
+    private fun showOutputs(): Boolean {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                if (android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()) return true
+            } catch (_: Exception) {}
+        }
+        return try {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            true
+        } catch (_: Exception) { false }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         forwardAuth(intent)
@@ -440,6 +453,14 @@ class MainActivity : AudioServiceActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         CaveyNet.attach(MethodChannel(messenger, "cavey/net"))
         CaveyAudio.attach(this, messenger)
+        MethodChannel(messenger, "cavey/output").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "model" -> result.success(
+                    Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL)
+                "show" -> result.success(showOutputs())
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(messenger, "cavey/ambient").setMethodCallHandler { call, result ->
             when (call.method) {
                 "show" -> {

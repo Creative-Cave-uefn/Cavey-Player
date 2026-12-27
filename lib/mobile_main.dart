@@ -21,6 +21,7 @@ import 'package:http/http.dart' as http;
 import 'core/audio_cache.dart';
 import 'core/native_download.dart';
 import 'core/drive.dart';
+import 'core/connect.dart';
 import 'core/jam.dart';
 import 'core/library.dart';
 import 'mobile/mobile_media.dart';
@@ -106,6 +107,8 @@ class MobileServices {
   final MobileYoutubeService youtube;
   final MobileDeezerService deezerDownload;
   final JamController jam;
+  late final ConnectController connect;
+  late final AppLifecycleListener _connectWake;
   late final MobileSleepTimer sleepTimer = MobileSleepTimer(
     pause: () async {
       if (player.current != null) {
@@ -234,8 +237,42 @@ class MobileServices {
     // Скачивание полного аудио из Deezer по ARL-куке: очередь, нативный HTTP, загрузка в библиотеку
     final deezerDownload = MobileDeezerService(library, store.sub('downloads'));
     await deezerDownload.ready;
-    return MobileServices._(
+    final services = MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
         lyrics, social, web, preview, wave, youtube, deezerDownload, jam);
+    var phone = 'Телефон';
+    try {
+      phone = await const MethodChannel('cavey/output').invokeMethod<String>('model') ?? phone;
+    } catch (_) {}
+    // Управление с другого своего устройства, как в Spotify
+    final connect = services.connect = ConnectController(
+      player: player,
+      deviceId: dev,
+      deviceName: phone,
+      kind: 'phone',
+      send: jam.sendDevice,
+      account: () => library.me,
+      clock: () => jam.serverNow,
+      busy: () => jam.active,
+      notify: library.messages.add,
+      libraryIds: () => library.data.tracks.keys,
+    );
+    jam.onDevice = connect.onMessage;
+    jam.addListener(() {
+      if (jam.active) connect.release();
+    });
+    connect.start();
+    unawaited(connect.discover());
+    // Пока телефон спал, музыку могли переключить на другом устройстве
+    DateTime? hiddenAt;
+    services._connectWake = AppLifecycleListener(
+      onHide: () => hiddenAt = DateTime.now(),
+      onResume: () {
+        final at = hiddenAt;
+        hiddenAt = null;
+        if (at != null && DateTime.now().difference(at) > const Duration(minutes: 1)) unawaited(connect.discover());
+      },
+    );
+    return services;
   }
 }

@@ -834,7 +834,7 @@ class _PlayerSheetState extends State<PlayerSheet> with TickerProviderStateMixin
                 onTap: () => openPanel(_Panel.lyrics),
                 child: Icon(Icons.chat_bubble_outline_rounded, size: 22, color: lv > 0.5 && panel == _Panel.lyrics ? const Color(0xFF1A1A1A) : const Color(0xC0FFFFFF)),
               ),
-              const Expanded(child: Center(child: _OutputPill())),
+              Expanded(child: Center(child: _OutputPill(s))),
               _PressCircle(
                 size: 44,
                 bg: lv > 0.5 && panel == _Panel.queue ? const Color(0xE6FFFFFF) : Colors.transparent,
