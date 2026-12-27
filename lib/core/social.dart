@@ -17,6 +17,13 @@ import 'models.dart';
 import 'notices.dart';
 import 'player.dart';
 
+/// Как часто подтверждаем статус, если ничего не происходит. Каждая запись — запрос к шлюзу Google Диска, а у него
+/// есть суточный предел, поэтому пишем по событиям (трек, пауза, перемотка), а между ними редко
+const statusHeartbeat = Duration(minutes: 4);
+
+/// Дольше этого статус без подтверждения не считаем свежим
+const statusWindow = Duration(minutes: 5);
+
 class NowPlaying {
   final String trackId;
   final String title;
@@ -27,13 +34,24 @@ class NowPlaying {
 
   /// Какое устройство пишет статус (пусто у старых версий): по нему видно, что человек играет на другом своём устройстве
   final String device;
-  const NowPlaying(this.trackId, this.title, this.artist, this.playing, this.pos, this.at, [this.device = '']);
+
+  /// Длина трека; у старых версий неизвестна (ноль)
+  final Duration length;
+  const NowPlaying(this.trackId, this.title, this.artist, this.playing, this.pos, this.at, [this.device = '', this.length = Duration.zero]);
+
+  /// Сколько верить статусу без новых записей: до конца трека (дальше должна прийти запись о следующем), но не дольше
+  /// [statusWindow]. Старые версии длину не пишут, зато обновляют статус каждые 30 секунд
+  Duration get trust {
+    if (length <= Duration.zero) return const Duration(seconds: 100);
+    final left = length - pos + const Duration(seconds: 45);
+    return left < const Duration(seconds: 45) ? const Duration(seconds: 45) : (left < statusWindow ? left : statusWindow);
+  }
 
   /// Где трек сейчас, с учётом времени, прошедшего с последнего сохранения
   Duration estimate() => playing ? pos + Member.nowSynced.difference(at) : pos;
 
   Map<String, dynamic> toJson() =>
-      {'id': trackId, 't': title, 'a': artist, 'p': playing, 'pos': pos.inMilliseconds, 'at': at.toIso8601String(), if (device.isNotEmpty) 'd': device};
+      {'id': trackId, 't': title, 'a': artist, 'p': playing, 'pos': pos.inMilliseconds, 'at': at.toIso8601String(), if (device.isNotEmpty) 'd': device, if (length > Duration.zero) 'len': length.inMilliseconds};
 
   static NowPlaying? fromJson(dynamic j) {
     if (j is! Map || j['id'] == null) return null;
@@ -45,6 +63,7 @@ class NowPlaying {
       Duration(milliseconds: (j['pos'] as num?)?.toInt() ?? 0),
       DateTime.tryParse('${j['at']}')?.toUtc() ?? DateTime.now().toUtc(),
       '${j['d'] ?? ''}',
+      Duration(milliseconds: (j['len'] as num?)?.toInt() ?? 0),
     );
   }
 }
@@ -96,10 +115,10 @@ class Member {
   static DateTime get nowSynced => DateTime.now().toUtc().add(skew);
 
   /// Слушает прямо сейчас
-  bool get live => now != null && now!.playing && nowSynced.difference(updated) < const Duration(seconds: 100);
+  bool get live => now != null && now!.playing && nowSynced.difference(updated) < now!.trust;
 
-  /// Сейчас в джем-сессии: статус свежий (участники джема обновляют его каждые 30 с, даже на паузе)
-  bool get inJam => jamId != null && nowSynced.difference(updated) < const Duration(seconds: 100);
+  /// Сейчас в джем-сессии: статус свежий (участники джема подтверждают его и на паузе)
+  bool get inJam => jamId != null && nowSynced.difference(updated) < statusWindow;
 
   /// Остальные участники джема этого человека (без него)
   List<String> get jamOthers => [for (final e in jamMembers) if (e != email) e];
@@ -274,7 +293,9 @@ class SocialController extends ChangeNotifier {
     _resume = _ResumeWatcher(() => unawaited(poll()));
     WidgetsBinding.instance.addObserver(_resume!);
     _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (player.playing || jamInfo?.call() != null) _markDirty();
+      if (!player.playing && jamInfo?.call() == null) return;
+      unawaited(_saveLocal());
+      if (DateTime.now().difference(lastWrite ?? DateTime(2000)) >= statusHeartbeat) _markDirty();
     });
     unawaited(poll());
   }
@@ -308,14 +329,14 @@ class SocialController extends ChangeNotifier {
   NowPlaying? _myNow() {
     final t = player.current;
     if (t == null || hideNow) return null;
-    return NowPlaying(t.id, t.title, t.displayArtist, player.playing, player.position.value, DateTime.now().toUtc(), deviceId);
+    return NowPlaying(t.id, t.title, t.displayArtist, player.playing, player.position.value, DateTime.now().toUtc(), deviceId, player.duration);
   }
 
   void _onPlayer() {
     final id = player.current?.id;
     if (id != _lastTrack) {
       _lastTrack = id;
-      _markDirty(soon: true);
+      _markDirty(); // не сразу: при быстром перелистывании уйдёт одна запись, а не десять
     }
   }
 
@@ -338,6 +359,8 @@ class SocialController extends ChangeNotifier {
       _tickKey = key;
       _tickHeard = Duration.zero;
     } else {
+      // Перемотка или повтор с начала: у друзей позиция и «слушает сейчас» должны остаться верными
+      if (player.playing && (pos - _tickPos).abs() > const Duration(seconds: 5)) _markDirty();
       final step = listenStep(playing: player.playing, before: _tickPos, now: pos);
       if (step > Duration.zero) {
         _ledger.addTime(_day(DateTime.now()), t.id, step.inMilliseconds);
@@ -348,7 +371,7 @@ class SocialController extends ChangeNotifier {
     if (_countedFor == key || _tickHeard < const Duration(seconds: 30)) return;
     _countedFor = key;
     _ledger.addPlay(_day(DateTime.now()), t.id);
-    _markDirty();
+    unawaited(_saveLocal()); // на Диск уйдёт со следующей записью статуса
   }
 
   static String _day(DateTime d) => d.toIso8601String().substring(0, 10);
@@ -400,6 +423,46 @@ class SocialController extends ChangeNotifier {
     };
   }
 
+  // ---------- копия на устройстве ----------
+
+  static const _localName = 'my_status.json';
+  bool _localLoaded = false;
+  bool _savingLocal = false;
+
+  /// На Диск статистика уходит не каждые 30 секунд, поэтому между записями храним её здесь: сбой ничего не отнимет
+  Future<void> _saveLocal() async {
+    if (!_localLoaded || _savingLocal || me == null) return;
+    _savingLocal = true;
+    try {
+      await lib.store.writeJson(_localName, {'hub': lib.settings.hubId, 'me': me, 'data': _myJson()});
+    } catch (e) {
+      AppLog.warn('Статистика не сохранилась на устройстве', e);
+    } finally {
+      _savingLocal = false;
+    }
+  }
+
+  Future<void> _loadLocal() async {
+    if (_localLoaded) return;
+    final j = await lib.store.readJson(_localName);
+    _localLoaded = true;
+    if (j is! Map || j['hub'] != lib.settings.hubId || j['me'] != me || j['data'] is! Map) return;
+    _mergeMine(j['data'] as Map);
+    _markDirty();
+  }
+
+  /// Своя история (с Диска или с этого устройства) объединяется с накопленной; повторное чтение ничего не удваивает
+  Member _mergeMine(Map j) {
+    final m = Member.fromJson(j);
+    final known = {for (final e in _myEvents) '${e['at']}${e['k']}'};
+    _myEvents = [...m.events.where((e) => !known.contains('${e['at']}${e['k']}')), ..._myEvents]
+      ..sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
+    // Прослушивания: у каждого устройства свои счётчики, итог — их сумма (см. ListenLedger)
+    final fresh = ((j['lv'] as num?)?.toInt() ?? 0) >= kListenVersion;
+    _ledger.merge(ListenCounts(m.plays, m.time, m.totals, m.timeTotals), fresh ? j['dv'] : null);
+    return m;
+  }
+
   void _refreshMe() {
     final m = me;
     if (m == null) return;
@@ -424,6 +487,7 @@ class SocialController extends ChangeNotifier {
     members.clear();
     _myEvents = [];
     _ledger.clear();
+    _localLoaded = false;
   }
 
   void _forgetMyFile(String why) {
@@ -495,6 +559,7 @@ class SocialController extends ChangeNotifier {
       });
       if (lastWrite == null) AppLog.info('Статус сохранён в cave-data');
       lastWrite = DateTime.now();
+      unawaited(_saveLocal());
       if (player.playing) otherDevice = null; // теперь играем здесь
       _refreshMe();
       if (_eventPending) {
@@ -525,6 +590,7 @@ class SocialController extends ChangeNotifier {
     _checkHub();
     _polling = true;
     try {
+      await _loadLocal();
       final main = await lib.dataFolder();
       // Читаем все папки cave-data и для каждого друга берём самый свежий файл
       final latest = <String, DriveFile>{};
@@ -614,7 +680,7 @@ class SocialController extends ChangeNotifier {
       final off = srv.difference(m.updated);
       if (off.abs() > const Duration(seconds: 10)) {
         final n = m.now;
-        if (n != null) m.now = NowPlaying(n.trackId, n.title, n.artist, n.playing, n.pos, n.at.add(off), n.device);
+        if (n != null) m.now = NowPlaying(n.trackId, n.title, n.artist, n.playing, n.pos, n.at.add(off), n.device, n.length);
         m.updated = srv;
       }
     }
@@ -625,13 +691,7 @@ class SocialController extends ChangeNotifier {
         otherDevice = other;
         notifyListeners();
       }
-      // История с другого компьютера: объединяем с тем, что накопилось здесь
-      final known = {for (final e in _myEvents) '${e['at']}${e['k']}'};
-      _myEvents = [...m.events.where((e) => !known.contains('${e['at']}${e['k']}')), ..._myEvents]
-        ..sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
-      // Прослушивания: у каждого устройства свои счётчики, итог — их сумма (см. ListenLedger)
-      final fresh = ((j['lv'] as num?)?.toInt() ?? 0) >= kListenVersion;
-      _ledger.merge(ListenCounts(m.plays, m.time, m.totals, m.timeTotals), fresh ? j['dv'] : null);
+      _mergeMine(j); // история с другого компьютера
       _loadedMine = true;
       _refreshMe();
       return;

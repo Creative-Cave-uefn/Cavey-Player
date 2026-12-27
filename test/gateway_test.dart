@@ -327,4 +327,14 @@ void main() {
       expect((await gatewayTest(server, {'run': 'Drive.Files.get(__a[0]).trashed', 'args': [root]}))['result'], isTrue);
     });
   }, skip: skip);
+
+  test('catalogue ranges cover all time without gaps', () {
+    final now = DateTime.utc(2026, 12, 27);
+    for (final m in [<int>[], List.generate(9000, (i) => DateTime.utc(2026, 11, 1).millisecondsSinceEpoch + (i ~/ 3000) * 1000)]) {
+      final cuts = catalogCuts(m, now);
+      expect(cuts, isNotEmpty);
+      expect(cuts.toSet().length, cuts.length);
+      expect([...cuts]..sort(), cuts);
+    }
+  });
 }

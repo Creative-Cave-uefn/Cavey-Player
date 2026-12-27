@@ -36,4 +36,20 @@ void main() {
     expect(Member.fromJson(status(DateTime.now(), v: '0.2.51')).version, '0.2.51');
     expect(Member.fromJson(status(DateTime.now())).version, '');
   });
+
+  test('status lasts until the track ends, then goes stale without a new record', () {
+    Member at(int agoSec, {int len = 0, int pos = 0, bool playing = true}) {
+      final t = DateTime.now().toUtc().subtract(Duration(seconds: agoSec)).toIso8601String();
+      return Member.fromJson({
+        'email': 'a@b', 'updated': t,
+        'now': {'id': 'x', 't': 'T', 'a': 'A', 'p': playing, 'pos': pos * 1000, 'at': t, if (len > 0) 'len': len * 1000},
+      });
+    }
+
+    expect(at(200, len: 240).live, isTrue); // трек ещё идёт
+    expect(at(200, len: 240, pos: 200).live, isFalse); // давно кончился, нового нет
+    expect(at(330, len: 3600).live, isFalse); // длинный трек, но подтверждения раз в 4 минуты нет
+    expect(at(120).live, isFalse); // старая версия без длины: прежние 100 секунд
+    expect(at(10, len: 240, playing: false).live, isFalse);
+  });
 }
