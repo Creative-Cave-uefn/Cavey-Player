@@ -55,6 +55,7 @@ $args = @(
     '--split-per-abi','--build-name',$Version,'--build-number',("$BuildNumber"),
     ('--dart-define=GOOGLE_WEB_CLIENT_ID=' + $env:GOOGLE_WEB_CLIENT_ID),
     ('--dart-define=GOOGLE_ANDROID_CLIENT_ID=' + $env:GOOGLE_ANDROID_CLIENT_ID),
+    '--dart-define=CAVEY_SERVER=https://script.google.com/macros/s/AKfycbxYudFJPjqIl3qzggRy169e4VhSSviKH1AJqyiIHsWR7I4R1zRGZviBxpqZtK5aO5A4/exec',
     ('--dart-define=APP_VERSION=' + $Version),
     '--dart-define=BUILD_CHANNEL=android/app'
 )
@@ -151,6 +152,7 @@ $args = @(
     '--split-per-abi','--build-name',$Version,'--build-number',("$BuildNumber"),
     ('--dart-define=GOOGLE_WEB_CLIENT_ID=' + $env:GOOGLE_WEB_CLIENT_ID),
     ('--dart-define=GOOGLE_ANDROID_CLIENT_ID=' + $env:GOOGLE_ANDROID_CLIENT_ID),
+    '--dart-define=CAVEY_SERVER=https://script.google.com/macros/s/AKfycbxYudFJPjqIl3qzggRy169e4VhSSviKH1AJqyiIHsWR7I4R1zRGZviBxpqZtK5aO5A4/exec',
     ('--dart-define=APP_VERSION=' + $Version),
     '--dart-define=BUILD_CHANNEL=android/app'
 )

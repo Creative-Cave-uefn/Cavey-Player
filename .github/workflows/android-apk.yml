@@ -121,6 +121,7 @@ jobs:
             --build-name "$APP_VERSION" --build-number "$((4000 + BUILD_NUMBER))" \
             --dart-define=GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID" \
             --dart-define=GOOGLE_ANDROID_CLIENT_ID="$GOOGLE_ANDROID_CLIENT_ID" \
+            --dart-define=CAVEY_SERVER="https://script.google.com/macros/s/AKfycbxYudFJPjqIl3qzggRy169e4VhSSviKH1AJqyiIHsWR7I4R1zRGZviBxpqZtK5aO5A4/exec" \
             --dart-define=APP_VERSION="$APP_VERSION" \
             --dart-define=BUILD_CHANNEL="$BUILD_CHANNEL"
           mkdir -p dist
