@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import '../drive.dart';
 import 'gdrive_session.dart';
@@ -67,6 +68,12 @@ class VpsSession {
 
   http.Client get client => _http;
 
+  /// Соединение живёт между треками: новое (TCP и TLS) добавляет к старту до полусекунды, а стандартные 15 с короче паузы между нажатиями
+  static http.Client _client() => IOClient(HttpClient()..idleTimeout = const Duration(minutes: 3));
+
+  /// Размер файла в хранилище, если он известен без запроса
+  int? sizeOf(String id) => null;
+
   VpsCredentials get credentials => VpsCredentials(base.toString(), _refresh, user);
 
   static Uri normalizeServer(String input) {
@@ -82,7 +89,7 @@ class VpsSession {
   }
 
   static Future<VpsSession> resume(VpsCredentials c, {http.Client? client}) async => GdriveSession.isGateway(c.server)
-      ? GdriveSession(normalizeServer(c.server), c.user, c.refreshToken, client ?? http.Client())
+      ? GdriveSession(normalizeServer(c.server), c.user, c.refreshToken, client ?? _client())
       : VpsSession._(normalizeServer(c.server), c.user, c.refreshToken, client ?? http.Client());
 
   static Future<VpsSession> _login(String server, String path, Map<String, String> body, {http.Client? client}) async {

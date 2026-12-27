@@ -1143,7 +1143,7 @@ class PlayerController extends ChangeNotifier {
     final started = DateTime.now();
     try {
       final fromDisk = cache.has(t.id) && cache.fileFor(t.id).existsSync();
-      AppLog.info('Включаю «${t.title}» ${fromDisk ? 'с компьютера' : (remoteMedia != null ? 'с Cavey VPS' : 'с Google Диска')}');
+      AppLog.info('Включаю «${t.title}» ${fromDisk ? 'с компьютера' : (remoteMedia != null ? 'из хранилища Cavey' : 'с Google Диска')}');
       final media = await _mediaFor(t);
       if (seq != _openSeq) return; // пока готовили, включили другой трек
       cache.touch(t);

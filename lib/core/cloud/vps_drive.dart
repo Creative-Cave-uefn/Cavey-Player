@@ -209,38 +209,61 @@ class VpsDriveApi extends DriveApi {
   }
 
   Future<V2Reader> _openWarm(String id, bool quick) async {
-    final timeout = Duration(seconds: quick ? 20 : 60);
-    final res = await session.send('GET', '/v1/files/$id/content',
-        headers: {'Range': 'bytes=0-${warmHead - 1}'}, timeout: timeout, firstByte: _firstByte);
+    const step = v2ChunkSize + v2TagSize;
+    final parts = <(int, int), Future<Uint8List?>>{};
+    void ahead(int a, int b) => parts[(a, b)] ??= _cipherRange(id, a, b, quick: quick).then<Uint8List?>((x) => x, onError: (Object _) => null);
+    // Размер известен заранее — начало, продолжение и конец просим сразу, а не друг за другом. Продолжение
+    // нужно до первого звука, если в файле большая обложка; конец — там теги и индекс m4a
+    void around(int total) {
+      final last = (total - v2HeaderSize - 1) ~/ step;
+      if (last < 1) return;
+      ahead(warmHead, min(warmHead + 4 * step, total));
+      if (last > 4) ahead(v2HeaderSize + last * step, total);
+    }
+
+    final guess = session.sizeOf(id) ?? _stored[id]?.$1;
+    if (guess != null && guess > 0) around(guess);
+    final res = await _headOf(id, quick);
     final head = res.bodyBytes;
     final range = RegExp(r'/(\d+)$').firstMatch(res.headers['content-range'] ?? '');
     final total = range != null ? int.parse(range[1]!) : head.length;
     final version = int.tryParse(res.headers['x-cavey-version'] ?? '');
     if (total == 0) throw DriveException(416, 'Пустой файл');
     if (version != null) _stored[id] = (total, version);
-    Uint8List? tail;
-    var tailStart = -1;
-    Future<void>? tailLoad;
+    if (guess != total) {
+      parts.clear();
+      around(total);
+    }
     Future<Uint8List> fetch(int a, int b) async {
       if (b <= head.length) return Uint8List.sublistView(head, a, b);
-      final pending = tailLoad;
-      if (pending != null && a >= tailStart) {
-        await pending;
-        final t = tail;
-        if (t != null && b - tailStart <= t.length) return Uint8List.sublistView(t, a - tailStart, b - tailStart);
+      for (final e in parts.entries.toList()) {
+        if (a < e.key.$1 || b > e.key.$2) continue;
+        final got = await e.value;
+        if (got != null && got.length == e.key.$2 - e.key.$1) return Uint8List.sublistView(got, a - e.key.$1, b - e.key.$1);
       }
       return _cipherRange(id, a, b, quick: quick);
     }
 
-    final reader = await V2Reader.open(vault.root, id, total, fetch);
-    final last = reader.header.count - 1;
-    if (last >= 0 && reader.header.offsetAt(last) >= head.length) {
-      tailStart = reader.header.offsetAt(last);
-      tailLoad = _cipherRange(id, tailStart, total, quick: quick).then((b) {
-        tail = b;
-      }, onError: (Object _) {});
+    return (await V2Reader.open(vault.root, id, total, fetch))..headReady = true;
+  }
+
+  /// Начало трека. Google иногда думает секунду-другую: не ответил быстро — просим ещё раз и берём первый ответ
+  Future<http.Response> _headOf(String id, bool quick) {
+    final done = Completer<http.Response>();
+    var going = 0;
+    void ask() {
+      going++;
+      session.send('GET', '/v1/files/$id/content',
+          headers: {'Range': 'bytes=0-${warmHead - 1}'}, timeout: Duration(seconds: quick ? 20 : 60), firstByte: _firstByte).then((r) {
+        if (!done.isCompleted) done.complete(r);
+      }, onError: (Object e, StackTrace st) {
+        if (--going == 0 && !done.isCompleted) done.completeError(e, st);
+      });
     }
-    return reader;
+
+    ask();
+    final again = Timer(const Duration(milliseconds: 900), ask);
+    return done.future.whenComplete(again.cancel);
   }
 
   @override

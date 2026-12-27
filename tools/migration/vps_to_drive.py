@@ -211,7 +211,7 @@ def verify(url, key, data, state):
             with open(blob_path(data, r), "rb") as b:
                 for c in iter(lambda: b.read(1 << 20), b""):
                     h.update(c)
-        ok = (int(f.get("size", 0)) == r["size"] and f.get("sha256Checksum") == h.hexdigest() and f["description"] == r["meta"] and
+        ok = (int(f.get("size", 0)) == r["size"] and (f.get("sha256Checksum") == h.hexdigest() or not r["size"] and not f.get("sha256Checksum")) and f["description"] == r["meta"] and
               p["c"] == r["id"] and p.get("p", "") == (r["parent"] or "") and p["g"] == r["name_tag"] and
               p.get("f", "") == ("1" if r["folder"] else "") and p.get("s", "") == ("t" if r["trashed"] else "") and
               p.get("o", "") == (r["owner_id"] or ""))
