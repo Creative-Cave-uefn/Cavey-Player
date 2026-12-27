@@ -33,6 +33,18 @@ class _Upload {
   _Upload(this.uri, this.size, this.sha256);
 }
 
+/// Границы отрезков времени для полного чтения списка: поровну файлов, если каталог уже есть, иначе поровну дней
+List<String> catalogCuts(List<int> modified, DateTime now) {
+  String iso(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toIso8601String();
+  if (modified.length >= 1000) {
+    final m = [...modified]..sort();
+    final parts = (m.length / 900).ceil().clamp(2, 40);
+    return {for (var i = 1; i < parts; i++) iso(m[m.length * i ~/ parts])}.toList();
+  }
+  final from = DateTime.utc(2026, 10, 1).millisecondsSinceEpoch, to = now.millisecondsSinceEpoch;
+  return [for (var i = 0; i < 24; i++) iso(from + (to - from) * i ~/ 24)];
+}
+
 class GdriveSession extends VpsSession {
   /// Адреса Google можно подменить только в тестах
   static Uri driveBase = Uri.parse('https://www.googleapis.com/drive/v3');
@@ -232,24 +244,47 @@ class GdriveSession extends VpsSession {
     final before = catalog.seen - 300000;
     final ids = <String>{};
     final seqBefore = catalog.seq;
-    String? page;
-    do {
-      final j = jsonDecode((await _google(_api('files', {
-        'q': "'$_store' in parents and trashed = false${full ? '' : " and modifiedTime > '$since'"}",
-        'fields': 'nextPageToken,incompleteSearch,files($_fields)',
-        'pageSize': '1000',
-        if (page != null) 'pageToken': page,
-      })))
-          .body) as Map;
-      for (final f in j['files'] as List? ?? const []) {
-        final e = GEntry.fromDrive(f as Map);
-        if (e == null) continue;
-        ids.add(e.id);
-        catalog.put(e);
-      }
-      if (j['incompleteSearch'] == true) throw DriveException(503, 'Google Диск отдал неполный список');
-      page = j['nextPageToken'] as String?;
-    } while (page != null);
+    Future<void> walk(String range) async {
+      String? page;
+      do {
+        final j = jsonDecode((await _google(_api('files', {
+          'q': "'$_store' in parents and trashed = false$range",
+          'fields': 'nextPageToken,incompleteSearch,files($_fields)',
+          'pageSize': '1000',
+          if (page != null) 'pageToken': page,
+        })))
+            .body) as Map;
+        for (final f in j['files'] as List? ?? const []) {
+          final e = GEntry.fromDrive(f as Map);
+          if (e == null) continue;
+          ids.add(e.id);
+          catalog.put(e);
+        }
+        if (j['incompleteSearch'] == true) throw DriveException(503, 'Google Диск отдал неполный список');
+        page = j['nextPageToken'] as String?;
+      } while (page != null);
+    }
+
+    if (full) {
+      // Страницы списка идут строго друг за другом (~2 с на тысячу файлов), зато отрезки времени можно читать разом
+      final cuts = catalogCuts([for (final e in catalog.byId.values) e.modified], DateTime.now());
+      final ranges = [
+        for (var i = 0; i < cuts.length; i++) "${i == 0 ? '' : " and modifiedTime >= '${cuts[i - 1]}'"} and modifiedTime < '${cuts[i]}'",
+      ];
+      var next = 0;
+      await Future.wait([
+        for (var w = 0; w < 8; w++)
+          () async {
+            while (next < ranges.length) {
+              await walk(ranges[next++]);
+            }
+          }()
+      ]);
+      // Последний отрезок — после остальных: файл, изменённый во время чтения, переходит именно в него
+      await walk(" and modifiedTime >= '${cuts.last}'");
+    } else {
+      await walk(" and modifiedTime > '$since'");
+    }
     if (full) {
       // Пустой ответ при непустом каталоге — сбой доступа, а не «всё удалили». Только что созданное поиск ещё не видит — это не сбой
       if (ids.isEmpty && catalog.byId.values.any((e) => e.state != 'd' && e.modified < before)) throw DriveException(503, 'Google Диск отдал пустой список');

@@ -41,7 +41,8 @@ function indexed(f) { // что видит поиск: состояние LAG м
 function list(q, size, token) {
   const parents = [...q.matchAll(/'([^']+)' in parents/g)].map((m) => m[1]);
   const after = q.match(/modifiedTime > '([^']+)'/)?.[1];
-  const all = [...files.values()].map(indexed).filter((f) => f && !f.trashed && f.parents?.some((p) => parents.includes(p)) && (!after || f.modifiedTime > after));
+  const since = q.match(/modifiedTime >= '([^']+)'/)?.[1], until = q.match(/modifiedTime < '([^']+)'/)?.[1];
+  const all = [...files.values()].map(indexed).filter((f) => f && !f.trashed && f.parents?.some((p) => parents.includes(p)) && (!after || f.modifiedTime > after) && (!since || f.modifiedTime >= since) && (!until || f.modifiedTime < until));
   const from = Number(token || 0);
   return { files: all.slice(from, from + size), nextPageToken: from + size < all.length ? String(from + size) : undefined };
 }
