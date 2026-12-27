@@ -78,7 +78,11 @@ class CaveyAmbient(context: Context) : FrameLayout(context) {
 
     fun setPlaying(on: Boolean) {
         playing = on
-        update()
+        // Render at once, including a stopped surface, before resuming the drift.
+        // Restart the clock after a settings pause instead of waiting for new art.
+        lastFrame = 0L
+        update(force = true)
+        if (visible) draw()
     }
 
     /** Окно видно (приложение не свёрнуто, экран включён) */
@@ -90,7 +94,8 @@ class CaveyAmbient(context: Context) : FrameLayout(context) {
         } else {
             surface.pause()
         }
-        update()
+        update(force = on)
+        if (on) draw()
     }
 
     /** Скорость: медленный дрейф, пока играет музыка; на паузе фон плавно останавливается */
@@ -418,4 +423,5 @@ private class AmbientRenderer : GLSurfaceView.Renderer {
         }
     }
 }
+
 

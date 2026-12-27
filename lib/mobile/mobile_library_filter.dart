@@ -12,6 +12,8 @@ List<Track> filterMobileTracks(Iterable<Track> tracks, {
   bool Function(String)? isLiked,
   MobileTrackSort sort = MobileTrackSort.added,
   bool reverse = false,
+  bool preserveOrder = false,
+  int Function(Track)? addedAt,
 }) {
   final parsed = parseTagQuery(query);
   final tagMatch = tagFilterFor(tags, parsed);
@@ -28,9 +30,10 @@ List<Track> filterMobileTracks(Iterable<Track> tracks, {
     final text = '${t.title} ${t.displayArtist} ${t.artist} ${t.displayAlbum} ${t.year}'.toLowerCase();
     if (words.every(text.contains)) out.add(t);
   }
+  if (preserveOrder) return reverse ? out.reversed.toList() : out;
   String added(Track t) => t.added.isNotEmpty ? t.added : t.modified;
   int compare(Track a, Track b) => switch (sort) {
-    MobileTrackSort.added => added(b).compareTo(added(a)),
+    MobileTrackSort.added => addedAt == null ? added(b).compareTo(added(a)) : addedAt(b).compareTo(addedAt(a)),
     MobileTrackSort.title => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
     MobileTrackSort.artist => a.displayArtist.toLowerCase().compareTo(b.displayArtist.toLowerCase()),
     MobileTrackSort.album => a.displayAlbum.toLowerCase().compareTo(b.displayAlbum.toLowerCase()),

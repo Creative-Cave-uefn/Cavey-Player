@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
 
@@ -15,7 +17,7 @@ import 'mobile_system.dart';
 class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
   CaveyAudioHandler(this.player, this.library, this.covers) {
     player.addListener(_sync);
-    library.addListener(_likeChanged);
+    library.addListener(_libraryChanged);
     player.position.addListener(_position);
     _sync();
   }
@@ -26,6 +28,8 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   String? _trackId;
   File? _coverFile;
+  String? _coverKey;
+  int _artGeneration = 0;
   Duration _reported = Duration.zero;
   DateTime _reportedAt = DateTime.now();
   bool _reportedPlaying = false;
@@ -36,7 +40,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'app.cavey.cave_player.playback',
           androidNotificationChannelName: 'Воспроизведение',
-          androidNotificationIcon: 'mipmap/ic_launcher',
+          androidNotificationIcon: 'drawable/cavey_ic_notification',
           fastForwardInterval: Duration(seconds: 10),
           rewindInterval: Duration(seconds: 10),
         ),
@@ -60,28 +64,32 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> seek(Duration position) => player.seek(position);
 
-  /// «В любимое» и «Моя волна» прямо из уведомления и с экрана блокировки
-  static Future<void> Function()? onWave;
+  @override
+  Future<void> setShuffleMode(AudioServiceShuffleMode mode) async {
+    final on = mode != AudioServiceShuffleMode.none;
+    if (player.shuffle != on) player.toggleShuffle();
+  }
+
+  @override
+  Future<void> setRepeatMode(AudioServiceRepeatMode mode) async {
+    final wanted = switch (mode) {
+      AudioServiceRepeatMode.none => RepeatSetting.off,
+      AudioServiceRepeatMode.one => RepeatSetting.one,
+      _ => RepeatSetting.all,
+    };
+    while (player.repeat != wanted) { player.cycleRepeat(); }
+  }
 
   @override
   Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async {
-    final t = player.current;
-    if (name == 'like' && t != null) {
-      library.toggleLike(t.id);
-      _push();
-    } else if (name == 'wave') {
-      await onWave?.call();
-    }
+    if (name == 'shuffle') player.toggleShuffle();
+    if (name == 'repeat') player.cycleRepeat();
     return null;
   }
 
-  bool? _liked;
-  void _likeChanged() {
+  void _libraryChanged() {
     final t = player.current;
-    final v = t != null && library.isLiked(t.id);
-    if (v == _liked) return;
-    _liked = v;
-    if (t != null) _push();
+    if (t != null && covers.keyOf(t) != _coverKey) _sync();
   }
 
   // ── состояние для системы ──
@@ -90,15 +98,21 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
     if (t == null) {
       if (_trackId != null) {
         _trackId = null;
+        _coverKey = null;
+        _coverFile = null;
+        _artGeneration++;
         mediaItem.add(null);
       }
       playbackState.add(PlaybackState(processingState: AudioProcessingState.idle, playing: false));
       PhoneBridge.updateWidgets(title: '', artist: '', playing: false);
       return;
     }
-    if (t.id != _trackId || (mediaItem.value?.duration ?? Duration.zero) != player.duration) {
-      final same = t.id == _trackId;
+    final key = covers.keyOf(t);
+    final same = t.id == _trackId && key == _coverKey;
+    if (!same || (mediaItem.value?.duration ?? Duration.zero) != player.duration) {
       _trackId = t.id;
+      _coverKey = key;
+      if (!same) _coverFile = null;
       mediaItem.add(MediaItem(
         id: t.id,
         title: t.title,
@@ -107,7 +121,7 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
         duration: player.duration > Duration.zero ? player.duration : (t.durationMs != null ? Duration(milliseconds: t.durationMs!) : null),
         artUri: same ? mediaItem.value?.artUri : null,
       ));
-      if (!same) unawaited(_loadCover(t));
+      if (!same) unawaited(_loadCover(t, ++_artGeneration));
     }
     _push();
   }
@@ -118,21 +132,29 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
     _reportedAt = DateTime.now();
     _reportedPlaying = player.playing;
     final t = player.current;
-    final liked = t != null && library.isLiked(t.id);
     if (t != null) {
       _widgets(t);
     }
     playbackState.add(PlaybackState(
       controls: [
         MediaControl.custom(
-            androidIcon: liked ? 'drawable/cavey_ic_liked' : 'drawable/cavey_ic_like', label: liked ? 'Убрать из любимого' : 'В любимое', name: 'like'),
+          androidIcon: player.repeat == RepeatSetting.one ? 'drawable/cavey_ic_repeat_one' :
+              player.repeat == RepeatSetting.all ? 'drawable/cavey_ic_repeat_on' : 'drawable/cavey_ic_repeat',
+          label: switch (player.repeat) { RepeatSetting.off => 'Повтор выключен', RepeatSetting.all => 'Повтор очереди', RepeatSetting.one => 'Повтор трека' }, name: 'repeat'),
         MediaControl.skipToPrevious,
         player.playing ? MediaControl.pause : MediaControl.play,
         MediaControl.skipToNext,
-        MediaControl.custom(androidIcon: 'drawable/cavey_ic_wave', label: 'Моя волна', name: 'wave'),
+        MediaControl.custom(androidIcon: player.shuffle ? 'drawable/cavey_ic_shuffle_on' : 'drawable/cavey_ic_shuffle',
+          label: player.shuffle ? 'Случайное воспроизведение включено' : 'Случайное воспроизведение выключено', name: 'shuffle'),
       ],
       systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward},
       androidCompactActionIndices: const [1, 2, 3],
+      shuffleMode: player.shuffle ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none,
+      repeatMode: switch (player.repeat) {
+        RepeatSetting.off => AudioServiceRepeatMode.none,
+        RepeatSetting.all => AudioServiceRepeatMode.all,
+        RepeatSetting.one => AudioServiceRepeatMode.one,
+      },
       processingState: player.buffering && !player.playing ? AudioProcessingState.buffering : AudioProcessingState.ready,
       playing: player.playing,
       updatePosition: pos,
@@ -176,23 +198,67 @@ class CaveyAudioHandler extends BaseAudioHandler with SeekHandler {
     if ((player.position.value - expected).abs() > const Duration(milliseconds: 1500)) _push();
   }
 
-  Future<void> _loadCover(Track t) async {
-    try {
-      var bytes = covers.peek(t, px: 640);
-      bytes ??= await covers.forTrack(t, px: 640);
-      if (bytes == null || _trackId != t.id) return;
-      final old = _coverFile;
-      final f = File('${Directory.systemTemp.path}/np_${t.id.hashCode.toUnsigned(32)}.jpg');
-      await f.writeAsBytes(bytes, flush: true);
-      _coverFile = f;
-      if (old != null && old.path != f.path) {
-        try {
-          await old.delete();
-        } catch (_) {}
+  /// The media session needs a real, square, still image rather than raw
+  /// bytes which may be GIF/WebP or a small/non-square cached thumbnail.
+  Future<void> _loadCover(Track t, int generation) async {
+    bool current() => _trackId == t.id && _artGeneration == generation;
+    for (final delay in const [0, 3, 10, 25]) {
+      if (delay > 0) await Future<void>.delayed(Duration(seconds: delay));
+      if (!current()) return;
+      ui.Codec? codec;
+      ui.Image? first, square;
+      try {
+        final bytes = await covers.forTrack(t, px: 640, fullscreen: true);
+        if (!current()) return;
+        if (bytes == null || bytes.isEmpty) continue;
+        codec = await ui.instantiateImageCodec(bytes);
+        first = (await codec.getNextFrame()).image;
+        if (!current()) return;
+        final side = math.min(first.width, first.height).toDouble();
+        if (side <= 0) continue;
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        const dst = ui.Rect.fromLTWH(0, 0, 640, 640);
+        canvas.drawRect(dst, ui.Paint()..color = const ui.Color(0xFF20212C));
+        canvas.drawImageRect(first, ui.Rect.fromLTWH((first.width - side) / 2, (first.height - side) / 2, side, side), dst,
+          ui.Paint()..filterQuality = ui.FilterQuality.high);
+        final picture = recorder.endRecording();
+        try { square = await picture.toImage(640, 640); }
+        finally { picture.dispose(); }
+        final data = await square!.toByteData(format: ui.ImageByteFormat.png);
+        if (data == null || !current()) continue;
+        final dir = Directory('${Directory.systemTemp.path}/cavey_media_art');
+        await dir.create(recursive: true);
+        final f = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}_$generation.png');
+        await f.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+        if (!current()) { await f.delete(); return; }
+        _coverFile = f;
+        final item = mediaItem.value;
+        if (item != null && item.id == t.id) mediaItem.add(item.copyWith(artUri: Uri.file(f.path)));
+        _widgets(t);
+        // Keep recently published URIs alive while Android loads/caches them.
+        unawaited(_pruneArt(dir, f.path));
+        return;
+      } catch (_) {
+        // Covers can be temporarily unavailable while the library reconnects.
+      } finally {
+        first?.dispose();
+        square?.dispose();
+        codec?.dispose();
       }
-      final m = mediaItem.value;
-      if (m != null && m.id == t.id && _trackId == t.id) mediaItem.add(m.copyWith(artUri: Uri.file(f.path)));
-      _widgets(t);
+    }
+  }
+
+  Future<void> _pruneArt(Directory dir, String keep) async {
+    try {
+      final files = await dir.list().where((e) => e is File).cast<File>().toList();
+      files.sort((a, b) => b.path.compareTo(a.path));
+      for (final f in files.skip(24)) {
+        if (f.path != keep && f.path != _coverFile?.path &&
+            DateTime.now().difference(await f.lastModified()) > const Duration(minutes: 15)) {
+          await f.delete();
+        }
+      }
     } catch (_) {}
   }
 }

@@ -31,7 +31,8 @@ class MobileYoutubePage extends StatelessWidget {
 class MobileDownloadPanel extends StatefulWidget {
   const MobileDownloadPanel({super.key, required this.services, this.initialInput = '',
     this.initialFolder, this.initialDeezer = false, this.externalFolder = false,
-    this.initialQueue = false, this.bounded = false, this.controlledSource = false});
+    this.initialQueue = false, this.bounded = false, this.controlledSource = false, this.initialTracks = const []});
+  final List<WebTrack> initialTracks;
   final MobileServices services;
   final String initialInput;
   final String? initialFolder;
@@ -85,7 +86,10 @@ class _MobileDownloadPanelState extends State<MobileDownloadPanel> {
     folder = sources.any((f) => f.id == preferred) ? preferred : sources.firstOrNull?.id;
     addToLibrary = folder != null;
     final draft = _drafts[s];
-    if (widget.initialInput.trim().isEmpty && draft != null && draft.key == _ownerKey && draft.deezer == deezer) {
+    if (widget.initialTracks.isNotEmpty) {
+      tracks = List.of(widget.initialTracks);
+      selectedTracks.addAll(tracks.map((t) => t.id));
+    } else if (widget.initialInput.trim().isEmpty && draft != null && draft.key == _ownerKey && draft.deezer == deezer) {
       input.text = draft.input;
       videos = List.of(draft.videos);
       tracks = List.of(draft.tracks);

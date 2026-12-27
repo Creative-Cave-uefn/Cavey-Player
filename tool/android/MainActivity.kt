@@ -102,6 +102,12 @@ class MainActivity : AudioServiceActivity() {
     private fun handleShare(intent: Intent?, fresh: Boolean) {
         if (intent == null) return
         val action = intent.action ?: return
+        if (action == Intent.ACTION_VIEW && intent.data?.scheme == "caveplayer") {
+            val text = intent.data.toString()
+            intent.action = null
+            if (fresh && shareChannel != null) shareChannel?.invokeMethod("text", text) else pendingShareText = text
+            return
+        }
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
         val type = intent.type ?: ""
         if (type.startsWith("text/")) {

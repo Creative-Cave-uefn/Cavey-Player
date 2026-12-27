@@ -778,7 +778,7 @@ class _HomeTabState extends State<HomeTab> {
       onRefresh: widget.onRefresh,
       child: ListView(physics: const AlwaysScrollableScrollPhysics(), cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
         HubHeader(services: s, title: _greeting(), onProfile: widget.onProfile, actions: [
-          HeaderButton(icon: Icons.add_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
+          HeaderButton(icon: Icons.download_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
         ]),
         if (s.updater.available != null) UpdateBanner(updater: s.updater, onToast: widget.onToast),
         HandoffCard(services: s),
@@ -858,7 +858,7 @@ class LibraryHub extends StatelessWidget {
       onRefresh: onRefresh,
       child: ListView(physics: const AlwaysScrollableScrollPhysics(), cacheExtent: kCoverLookahead, padding: const EdgeInsets.only(bottom: 24), children: [
         HubHeader(services: s, title: 'Медиатека', onProfile: onProfile, actions: [
-          HeaderButton(icon: Icons.add_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
+          HeaderButton(icon: Icons.download_rounded, tooltip: 'Добавить музыку', accent: true, onTap: () => showAddMusic(context, s)),
         ]),
         const SizedBox(height: 6),
         if (lib.allTracks.isEmpty) _EmptyLibrary(services: s),
@@ -1054,7 +1054,7 @@ class LikedTracksPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: services.library,
-        builder: (context, _) => CollectionPage(services: services, title: 'Любимое', tracks: mobileLikedTracks(services.library)),
+        builder: (context, _) => CollectionPage(services: services, title: 'Любимое', tracks: mobileLikedTracks(services.library), likedCollection: true),
       );
 }
 
@@ -1227,13 +1227,14 @@ class _StorageBar extends StatelessWidget {
 
 /// Шторка «Добавить музыку»: файлы с телефона на Диск и поиск в источниках.
 /// [link] и [files] приходят из «Поделиться» в другом приложении
-Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files, WebTrack? catalogTrack, bool? initialDeezer, bool initialQueue = false}) =>
+Future<void> showAddMusic(BuildContext context, MobileServices s, {String? link, List<String>? files, WebTrack? catalogTrack, bool? initialDeezer, bool initialQueue = false, List<WebTrack> initialTracks = const []}) =>
     // Всегда выезжает снизу; источник касания не влияет на переход.
-    Navigator.of(context).push(accountSheetRoute<void>(context, services: s, expanded: true, builder: (_) => AddMusicSheet(services: s, link: link, files: files, catalogTrack: catalogTrack, initialDeezer: initialDeezer, initialQueue: initialQueue)));
+    Navigator.of(context).push(accountSheetRoute<void>(context, services: s, expanded: true, builder: (_) => AddMusicSheet(services: s, link: link, files: files, catalogTrack: catalogTrack, initialDeezer: initialDeezer, initialQueue: initialQueue, initialTracks: initialTracks)));
 
 class AddMusicSheet extends StatefulWidget {
-  const AddMusicSheet({super.key, required this.services, this.link, this.files, this.catalogTrack, this.initialDeezer, this.initialQueue = false});
+  const AddMusicSheet({super.key, required this.services, this.link, this.files, this.catalogTrack, this.initialDeezer, this.initialQueue = false, this.initialTracks = const []});
   final MobileServices services;
+  final List<WebTrack> initialTracks;
   final String? link;
   final List<String>? files;
   final WebTrack? catalogTrack;
@@ -1334,7 +1335,7 @@ class _AddMusicSheetState extends State<AddMusicSheet> {
           const SizedBox(height: 12),
           Expanded(child: IndexedStack(index: _filesMode ? 1 : 0, children: [
             if (widget.catalogTrack == null) MobileDownloadPanel(services: s, initialInput: firstLink(widget.link ?? '') ?? widget.link ?? '',
-              initialFolder: _folder, initialQueue: widget.initialQueue,
+              initialFolder: _folder, initialQueue: widget.initialQueue, initialTracks: widget.initialTracks,
               initialDeezer: _deezer,
               bounded: true, controlledSource: true) else const SizedBox.shrink(),
             ListView(children: [

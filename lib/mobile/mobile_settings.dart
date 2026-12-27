@@ -414,6 +414,12 @@ class _UpdateSettingsState extends State<_UpdateSettings> {
                   value: kAppVersion.isEmpty ? 'dev' : kAppVersion,
                   leading: const _SettingsIcon(Icons.music_note_rounded), chevron: false,
                   onTap: _versionTap),
+              if (u.enabled) KitRow(title: 'Тестовые сборки',
+                  subtitle: u.channel.isEmpty ? 'Обычный канал' : 'Канал: ${u.channel}',
+                  leading: const _SettingsIcon(Icons.science_rounded),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => _AndroidTestBuildSettings(services: widget.services),
+                  ))),
             ]),
             const SizedBox(height: 16),
             if (b != null) ...[
@@ -450,4 +456,115 @@ class _UpdateSettingsState extends State<_UpdateSettings> {
       )],
     );
   }
+}
+
+
+class _AndroidTestBuildSettings extends StatefulWidget {
+  const _AndroidTestBuildSettings({required this.services});
+  final MobileServices services;
+
+  @override
+  State<_AndroidTestBuildSettings> createState() => _AndroidTestBuildSettingsState();
+}
+
+class _AndroidTestBuildSettingsState extends State<_AndroidTestBuildSettings> {
+  MobileUpdater get u => widget.services.updater;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(u.loadTestBuilds());
+    });
+  }
+
+  Future<void> _select(MobileBuild build) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(build.isTest ? 'Установить тестовую сборку?' : 'Вернуться на обычный канал?'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${build.isTest ? build.branch : 'Обычный канал'} · ${build.version}'),
+            const SizedBox(height: 8),
+            Text(build.isTest
+                ? 'Тестовые версии могут содержать ошибки. После установки обновления будут приходить из этой ветки.'
+                : 'После установки обновления будут приходить из обычного канала.'),
+            if (build.notes.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(build.notes),
+            ],
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Установить')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ok = await u.install(selected: build);
+    if (!ok && mounted) {
+      toast(context, u.error ?? 'Разрешите установку из Cavey и повторите попытку');
+    }
+  }
+
+  Widget _row(MobileBuild build) {
+    final current = build.branch == u.channel && build.version == kAppVersion;
+    final canInstall = u.canInstall(build) && u.progress == null;
+    return KitRow(
+      title: build.isTest ? build.branch : 'Обычный канал',
+      subtitle: current ? 'Установлена' : !u.canInstall(build)
+          ? 'Не новее установленной версии' : 'Доступна для установки',
+      value: build.version,
+      leading: _SettingsIcon(build.isTest ? Icons.science_rounded : Icons.verified_rounded,
+          accent: build.branch == u.channel),
+      chevron: canInstall,
+      onTap: canInstall ? () => _select(build) : null,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _SettingsScaffold(
+    services: widget.services,
+    title: 'Тестовые сборки',
+    children: [
+      AnimatedBuilder(
+        animation: u,
+        builder: (_, __) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            KitGroup(glass: true, margin: EdgeInsets.zero, children: [
+              KitRow(title: 'Текущий канал',
+                subtitle: u.channel.isEmpty ? 'Обычный канал' : u.channel,
+                value: kAppVersion, chevron: false,
+                leading: const _SettingsIcon(Icons.system_update_rounded)),
+              if (u.stableBuild != null) _row(u.stableBuild!),
+            ]),
+            const SizedBox(height: 16),
+            if (u.loadingTestBuilds) const LinearProgressIndicator(),
+            if (u.testError != null) Text(u.testError!, style: const TextStyle(color: C.muted)),
+            if (!u.loadingTestBuilds && u.testError == null && u.testBuilds.isEmpty)
+              const Text('Нет опубликованных тестовых сборок', style: TextStyle(color: C.muted)),
+            if (u.testBuilds.isNotEmpty) KitGroup(glass: true, margin: EdgeInsets.zero, children: [
+              for (final build in u.testBuilds) _row(build),
+            ]),
+            if (u.progress != null) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: u.progress, color: C.accent, backgroundColor: C.raised),
+            ],
+            const SizedBox(height: 12),
+            KitPillButton(label: 'Обновить список', icon: Icons.refresh_rounded,
+              onTap: u.loadingTestBuilds || u.progress != null ? null : () => u.loadTestBuilds()),
+            const SizedBox(height: 12),
+            const Text('Android не позволяет установить более старую сборку поверх новой. '
+                'Для возврата на обычный канал дождитесь версии новее установленной.',
+                style: TextStyle(color: C.muted, fontSize: 13)),
+          ]),
+        ),
+      ),
+    ],
+  );
 }

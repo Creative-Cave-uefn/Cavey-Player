@@ -97,7 +97,16 @@ class MobileAmbient extends StatefulWidget {
   static final ValueNotifier<String> mode = ValueNotifier('live')..addListener(_modeChanged);
   static void _modeChanged() {
     _MobileAmbientState._sentPlaying = null;
-    if (native) _MobileAmbientState._owner?._sendPlaying();
+    if (native) {
+      _MobileAmbientState._owner?._sendPlaying();
+      // Settings routes and the foreground GL surface can change ownership in
+      // the same frame. Reassert on the visible owner after the route update.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _MobileAmbientState._sentPlaying = null;
+        _MobileAmbientState._owner?._sendPlaying();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
   }
 
   /// Чей цвет брать для фона. Если не задан — играющий сейчас трек (страница альбома задаёт обложку альбома)
@@ -421,7 +430,10 @@ class _MobileAmbientState extends State<MobileAmbient> with WidgetsBindingObserv
     final on = widget.services.player.playing && MobileAmbient.mode.value == 'live' && !MobileAmbient._opaqueSettings.value && !_reduceMotion;
     if (_sentPlaying == on) return;
     _sentPlaying = on;
-    MobileAmbient._channel.invokeMethod('playing', on).catchError((_) => null);
+    MobileAmbient._channel.invokeMethod('playing', on).catchError((_) {
+      if (_sentPlaying == on) _sentPlaying = null;
+      return null;
+    });
   }
 
   void _setImage(ui.Image? img, {String? imageKey}) {

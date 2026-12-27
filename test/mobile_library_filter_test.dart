@@ -23,4 +23,10 @@ void main() {
     expect(ids(filterMobileTracks(tracks, tags: book, reverse: true)), ['a','b','c']);
     expect(ids(filterMobileTracks(tracks, tags: book, sort: MobileTrackSort.title)), ['a','b','c']);
   });
+  test('collection order and favourite addition times are respected', () {
+    final ordered = [tracks[1], tracks[0], tracks[2]];
+    expect(ids(filterMobileTracks(ordered, tags: book, preserveOrder: true)), ['b', 'a', 'c']);
+    expect(ids(filterMobileTracks(ordered, tags: book, preserveOrder: true, reverse: true)), ['c', 'a', 'b']);
+    expect(ids(filterMobileTracks(tracks, tags: book, addedAt: (t) => {'a': 12, 'b': 9, 'c': 1}[t.id]!)), ['a', 'b', 'c']);
+  });
 }
