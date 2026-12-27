@@ -265,6 +265,24 @@ void main() {
       expect(d.accounts.session!.base.toString(), server);
     });
 
+    test('move from VPS: an invited member who never gave Drive access keeps the same account', () async {
+      const refresh = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      await gatewayTest(server!, {
+        'run': "put_('IMPORT_KEY','k');OPEN_.importUsers({key:P_().getProperty('IMPORT_KEY'),"
+            "users:[{id:'inv1',username:'invited39573',email:'invited39573@g.com',name:'',role:'member'}],"
+            "sessions:[{hash:__a[0],user:'inv1',until:now_()+9999}]});importStop()",
+        'args': ['${sha256.convert(utf8.encode(refresh))}'],
+      });
+      // Прежний вход продолжает действовать
+      final s = await VpsSession.resume(VpsCredentials.fromJson({
+        'server': server, 'refreshToken': refresh, 'user': {'id': 'inv1', 'username': 'invited39573', 'email': 'invited39573@g.com', 'role': 'member'}}));
+      expect(await s.token(force: true), isNotEmpty);
+      expect((await s.getJson('/v1/about')), isNotEmpty);
+      // Новый вход: только подтверждение почты, без приглашения и без доступа к Диску
+      final again = await VpsSession.loginGoogle(server, 'invited39573@g.com|desktop');
+      expect((again.user.id, again.user.identity, again.user.role), ('inv1', 'invited39573@g.com', 'member'));
+    });
+
     test('moderation: only owner and moderators, nobody touches the owner', () async {
       final pw = await passwordProof('mod', testPassword);
       await gatewayTest(server!, {
