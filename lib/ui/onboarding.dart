@@ -488,7 +488,7 @@ class _VpsWelcomeScreenState extends State<VpsWelcomeScreen> {
         ],
         if (_mode == 1 || _mode == 2) _field(_server, 'Адрес сервера', hint: 'https://cavey.example.org'),
         if (_mode == 2) ...[
-          _field(_login, 'Логин или почта'),
+          _field(_login, 'Логин'),
           _field(_password, 'Пароль', secret: true),
         ],
         if (_mode == 1 || _mode == 2) _field(_key, 'Ключ библиотеки', secret: true, hint: 'из файла library.key или ссылки'),

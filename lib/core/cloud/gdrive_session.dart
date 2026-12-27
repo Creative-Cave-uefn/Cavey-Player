@@ -146,6 +146,15 @@ class GdriveSession extends VpsSession {
     return _store;
   }
 
+  /// Вход логином и паролем без Google. [old] нужен, если пароль уже был: остальные устройства тогда выйдут
+  Future<void> setPassword(String password, {String? old}) async {
+    if (password.length < 12) throw DriveException(400, VpsSession.describe('weak_password')!);
+    accept(await _call('password', {
+      'proof': await passwordProof(user.username, password),
+      if (old != null) 'old': await passwordProof(user.username, old),
+    }));
+  }
+
   /// Снос библиотеки (владелец и модераторы). Старая папка 30 дней лежит в корзине Диска владельца
   Future<void> wipe() async {
     await _call('wipe', {'confirm': 'УДАЛИТЬ', 'store': await storeId()});

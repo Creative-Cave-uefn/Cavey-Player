@@ -263,6 +263,14 @@ class VpsAccountManager extends AccountManager {
 
   Future<void> revokeInvite(String id) async => session?.send('DELETE', '/v1/invites/$id');
 
+  /// Пароль Cavey: с ним аккаунт не зависит от Google
+  bool get canSetPassword => session is GdriveSession;
+  bool get hasPassword => session?.user.password ?? false;
+  Future<void> setPassword(String password, {String? old}) async {
+    await (session! as GdriveSession).setPassword(password, old: old);
+    notifyListeners();
+  }
+
   /// Управление участниками и снос есть только у хранилища на Google Диске
   bool get canModerate => session is GdriveSession && session!.user.isAdmin;
 

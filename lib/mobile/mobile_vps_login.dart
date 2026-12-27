@@ -174,7 +174,7 @@ class _VpsLoginState extends State<VpsLogin> {
                     label: const Text('Войти через Google'),
                   ),
                   const SizedBox(height: 12),
-                  _field(_login, 'Логин или почта'),
+                  _field(_login, 'Логин'),
                   _field(_password, 'Пароль', secret: true),
                   OutlinedButton(onPressed: _busy ? null : () => _withKey(false), child: const Text('Войти по паролю')),
                 ],

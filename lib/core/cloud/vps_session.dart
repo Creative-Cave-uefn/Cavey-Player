@@ -107,6 +107,8 @@ class VpsSession {
     switch (code) {
       case 'invalid_credentials':
         return 'Неверный логин или пароль';
+      case 'wrong_password':
+        return 'Прежний пароль не подошёл';
       case 'rate_limited':
         return 'Слишком много попыток. Подождите минуту';
       case 'account_not_found':
