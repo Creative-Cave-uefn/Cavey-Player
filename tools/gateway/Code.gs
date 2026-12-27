@@ -101,7 +101,7 @@ function users_() {
 function saveUser_(u) {
   put_('U_' + u.id, { username: u.username, email: u.email || '', name: u.name || '', role: u.role, disabled: !!u.disabled, pw: u.pw || '' });
 }
-function public_(u) { return { id: u.id, username: u.username, email: u.email || '', name: u.name || '', role: u.role }; }
+function public_(u) { return { id: u.id, username: u.username, email: u.email || '', name: u.name || '', role: u.role, password: !!u.pw }; }
 function admin_(u) { return u.role === 'owner' || u.role === 'admin'; }
 
 function authorize_(t) {
@@ -454,6 +454,24 @@ var AUTHED_ = {
     var f = load_(r);
     need_(admin_(u) || f.properties.o === u.id, 403, 'forbidden');
     return { file: Drive.Files.update({ modifiedTime: new Date().toISOString(), properties: { s: 'd' } }, r.gid, null, { fields: FIELDS }) };
+  },
+
+  /** Свой вход Cavey, без Google: задать пароль или сменить его (тогда нужен прежний, а остальные устройства выходят) */
+  password: function (r, u) {
+    limit_('password:' + u.id, 10, 600);
+    need_(HEX64.test(String(r.proof)), 400, 'weak_password');
+    return locked_(function () {
+      var x = get_('U_' + u.id);
+      need_(x && !x.disabled, 401, 'invalid_session');
+      x.id = u.id;
+      if (x.pw) {
+        need_(HEX64.test(String(r.old)) && same_(pwHash_(x.id, r.old), x.pw), 403, 'wrong_password');
+        dropSignIns_(x.id);
+      }
+      x.pw = pwHash_(x.id, r.proof);
+      saveUser_(x);
+      return issue_(x);
+    });
   },
 
   pairing: function (r, u) {

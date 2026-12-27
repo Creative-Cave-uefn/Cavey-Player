@@ -6,6 +6,7 @@ import '../app.dart';
 import '../core/cloud/gdrive_session.dart';
 import '../core/cloud/vps_accounts.dart';
 import '../core/cloud/vps_session.dart' show VpsUser;
+import 'cavey_password.dart';
 import 'accounts_view.dart' show HintHeading;
 import 'glass_popup.dart';
 import 'theme.dart';
@@ -49,6 +50,12 @@ List<Widget> vpsAccountBlock(BuildContext context, AppServices app) {
         icon: const Icon(Icons.qr_code_2_rounded, size: 18),
         label: const Text('Подключить ещё устройство'),
       ),
+      if (accounts.canSetPassword)
+        OutlinedButton.icon(
+          onPressed: () => showCaveyPassword(context, accounts),
+          icon: const Icon(Icons.password_rounded, size: 18),
+          label: Text(accounts.hasPassword ? 'Сменить пароль' : 'Задать пароль Cavey'),
+        ),
       TextButton(
         onPressed: () async {
           final ok = await confirm(context,
