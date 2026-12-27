@@ -376,6 +376,8 @@ class _VpsWelcomeScreenState extends State<VpsWelcomeScreen> {
 
   String _keyHex() {
     final raw = _key.text.trim();
+    final saved = (Services.of(context).accounts as VpsAccountManager).savedKey;
+    if (raw.isEmpty && saved != null) return saved;
     final pairing = VpsPairing.decode(raw);
     if (pairing != null) return pairing.key;
     final inv = VpsInvite.parse(raw);
@@ -454,7 +456,7 @@ class _VpsWelcomeScreenState extends State<VpsWelcomeScreen> {
         Text('Общая музыка для своих', style: display(26)),
         const SizedBox(height: 14),
         const Text(
-          'Библиотека лежит на вашем сервере Cavey в зашифрованном виде. Ключ шифрования есть только на ваших устройствах.',
+          'Библиотека лежит в хранилище Cavey в зашифрованном виде. Ключ шифрования есть только на ваших устройствах.',
           style: TextStyle(color: C.muted, fontSize: 16, height: 1.55),
         ),
         const SizedBox(height: 24),
@@ -518,7 +520,7 @@ class _VpsWelcomeScreenState extends State<VpsWelcomeScreen> {
         if (_google) ...[
           const SizedBox(height: 14),
           const Text(
-            'Google подтвердит только вашу почту. Доступ к Google Диску Cavey больше не нужен.',
+            'Google подтвердит только вашу почту. Доступ к вашему Google Диску Cavey не нужен.',
             style: TextStyle(color: C.faint, fontSize: 13, height: 1.45),
           ),
         ],

@@ -822,7 +822,7 @@ class DriveApi {
   /// Drive's version increases for every remote mutation, even when timestamps
   /// would otherwise look equal. Return the version of THIS successful write.
   Future<(String, String?)> updateFileWithVersion(
-      String email, String id, String content, {String mime = 'application/json'}) async {
+      String email, String id, String content, {String mime = 'application/json', String? expectVersion}) async {
     final res = await send(
       email,
       'PATCH',

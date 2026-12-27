@@ -10,6 +10,7 @@ import 'package:cave_player/core/cloud/vps_drive.dart';
 import 'package:cave_player/core/library.dart';
 import 'package:cave_player/core/store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'gateway_support.dart';
 
 class _MemorySecrets implements SecretStore {
   final m = <String, Map<String, dynamic>>{};
@@ -38,10 +39,12 @@ class _Device {
 }
 
 void main() {
-  final server = Platform.environment['CAVEY_TEST_SERVER'];
-  final password = Platform.environment['CAVEY_TEST_PASSWORD'];
-  final skip = server == null || password == null ? 'CAVEY_TEST_SERVER не задан' : null;
+  final server = testServer(18202);
+  final password = Platform.environment['CAVEY_TEST_PASSWORD'] ?? testPassword;
+  final skip = server == null ? 'CAVEY_TEST_SERVER не задан' : null;
   final key = List.generate(64, (i) => '0123456789abcdef'[(i * 7) % 16]).join();
+
+  setUpAll(() => prepareGateway(server, password));
 
   test('owner creates a library, uploads, likes; a friend joins on another device and sees it', () async {
     final a = await _Device.open();
@@ -53,7 +56,7 @@ void main() {
       await b.dir.delete(recursive: true);
     });
 
-    await a.accounts.signInPassword(server!, 'e2e', password!, key);
+    await a.accounts.signInPassword(server!, 'e2e', password, key);
     expect(a.accounts.primary?.email, 'e2e@example.com');
     await a.lib.start();
     await a.lib.createHub(a.lib.me!);
@@ -73,6 +76,7 @@ void main() {
 
     // Друг входит на своём устройстве с тем же ключом библиотеки — библиотека находится сама
     await b.accounts.signInPassword(server, 'friend', password, key);
+    await indexed();
     await b.lib.start();
     expect(await b.lib.autoJoin(), isTrue);
     expect(b.lib.settings.hubId, a.lib.settings.hubId);
@@ -113,7 +117,7 @@ void main() {
       await a.dir.delete(recursive: true);
       await c.dir.delete(recursive: true);
     });
-    await a.accounts.signInPassword(server!, 'e2e', password!, key);
+    await a.accounts.signInPassword(server!, 'e2e', password, key);
     await a.lib.start();
     if (!await a.lib.autoJoin()) await a.lib.createHub(a.lib.me!);
     final inv = await a.accounts.createInvite(uses: 1);
@@ -123,6 +127,7 @@ void main() {
     await c.accounts.registerInvite(inv, 'newbie', 'newbie long password', 'Новенький');
     expect(c.accounts.session!.user.username, 'newbie');
     expect(c.accounts.session!.user.role, 'member');
+    await indexed();
     await c.lib.start();
     expect(await c.lib.autoJoin(), isTrue);
     expect(c.lib.settings.hubId, a.lib.settings.hubId);

@@ -10,6 +10,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 
 import '../drive.dart';
+import 'gdrive_session.dart';
 
 class VpsUser {
   final String id;
@@ -58,6 +59,11 @@ class VpsSession {
 
   VpsSession._(this.base, this.user, this._refresh, this._http);
 
+  /// Для хранилища на Google Диске ([GdriveSession]): то же самое, но без сервера Cavey
+  VpsSession.raw(this.base, this.user, this._refresh, this._http);
+
+  http.Client get client => _http;
+
   VpsCredentials get credentials => VpsCredentials(base.toString(), _refresh, user);
 
   static Uri normalizeServer(String input) {
@@ -72,8 +78,9 @@ class VpsSession {
     return u.replace(path: u.path.endsWith('/') ? u.path.substring(0, u.path.length - 1) : u.path, query: null, fragment: null);
   }
 
-  static Future<VpsSession> resume(VpsCredentials c, {http.Client? client}) async =>
-      VpsSession._(normalizeServer(c.server), c.user, c.refreshToken, client ?? http.Client());
+  static Future<VpsSession> resume(VpsCredentials c, {http.Client? client}) async => GdriveSession.isGateway(c.server)
+      ? GdriveSession(normalizeServer(c.server), c.user, c.refreshToken, client ?? http.Client())
+      : VpsSession._(normalizeServer(c.server), c.user, c.refreshToken, client ?? http.Client());
 
   static Future<VpsSession> _login(String server, String path, Map<String, String> body, {http.Client? client}) async {
     final base = normalizeServer(server);
@@ -89,12 +96,15 @@ class VpsSession {
       throw DriveException(503, 'Нет связи с сервером Cavey: ${e.message}', offline: true);
     }
     if (res.statusCode != 200) throw DriveException(res.statusCode, _loginError(res));
-    final s = VpsSession._(base, VpsUser.fromJson({}), '', c).._accept(jsonDecode(res.body) as Map);
+    final s = VpsSession._(base, VpsUser.fromJson({}), '', c)..accept(jsonDecode(res.body) as Map);
     return s;
   }
 
-  static String _loginError(http.Response res) {
-    switch (_code(res)) {
+  static String _loginError(http.Response res) => describe(_code(res)) ?? 'Сервер Cavey ответил ${res.statusCode}';
+
+  /// Понятное объяснение кода ошибки сервера или шлюза; null — код незнакомый
+  static String? describe(String code) {
+    switch (code) {
       case 'invalid_credentials':
         return 'Неверный логин или пароль';
       case 'rate_limited':
@@ -115,8 +125,21 @@ class VpsSession {
         return 'На этом сервере вход через Google не настроен';
       case 'invalid_pairing':
         return 'QR-код устарел или уже использован. Покажите новый';
+      case 'not_found':
+        return 'File not found';
+      case 'forbidden':
+        return 'Удалить или убрать в корзину файл может только тот, кто его загрузил, или владелец библиотеки';
+      case 'storage_quota_exceeded':
+        return 'В хранилище Cavey закончилось место';
+      case 'invalid_session':
+        return 'Вход в Cavey закончился — войдите заново';
+      case 'changed':
+        return 'Файл только что изменил кто-то ещё';
+      case 'not_configured':
+      case 'read_token_failed':
+        return 'Хранилище Cavey ещё не настроено владельцем';
       default:
-        return 'Сервер Cavey ответил ${res.statusCode}';
+        return null;
     }
   }
 
@@ -129,20 +152,33 @@ class VpsSession {
   }
 
   static Future<VpsSession> loginPassword(String server, String identifier, String password) =>
-      _login(server, '/v1/auth/login', {'identifier': identifier, 'password': password});
+      GdriveSession.isGateway(server)
+          ? passwordProof(identifier, password).then((p) => GdriveSession.login(server, {'a': 'login', 'username': identifier, 'proof': p}))
+          : _login(server, '/v1/auth/login', {'identifier': identifier, 'password': password});
 
   /// [idToken] — ID-токен Google (scope openid email). Доступа к Диску сервер не получает
   static Future<VpsSession> loginGoogle(String server, String idToken, {String? invite}) =>
-      _login(server, '/v1/auth/google', {'idToken': idToken, if (invite != null) 'invite': invite});
+      GdriveSession.isGateway(server)
+          ? GdriveSession.login(server, {'a': 'google', 'idToken': idToken, if (invite != null) 'invite': invite})
+          : _login(server, '/v1/auth/google', {'idToken': idToken, if (invite != null) 'invite': invite});
 
   /// Регистрация логином и паролем по приглашению (для тех, у кого нет Google)
-  static Future<VpsSession> register(String server, String invite, String username, String password, String name) =>
-      _login(server, '/v1/auth/register', {'invite': invite, 'username': username, 'password': password, 'name': name});
+  static Future<VpsSession> register(String server, String invite, String username, String password, String name) async {
+    if (!GdriveSession.isGateway(server)) {
+      return _login(server, '/v1/auth/register', {'invite': invite, 'username': username, 'password': password, 'name': name});
+    }
+    // Длину проверяем здесь: сам пароль до шлюза не доходит
+    if (password.length < 12) throw DriveException(400, describe('weak_password')!);
+    return GdriveSession.login(
+        server, {'a': 'register', 'invite': invite, 'username': username, 'proof': await passwordProof(username, password), 'name': name});
+  }
 
   static Future<VpsSession> loginPairing(String server, String code) =>
-      _login(server, '/v1/auth/pair', {'code': code});
+      GdriveSession.isGateway(server)
+          ? GdriveSession.login(server, {'a': 'pair', 'code': code})
+          : _login(server, '/v1/auth/pair', {'code': code});
 
-  void _accept(Map j) {
+  void accept(Map j) {
     _access = '${j['accessToken']}';
     _refresh = '${j['refreshToken']}';
     final expires = (j['expiresIn'] as num?)?.toInt() ?? 900;
@@ -157,23 +193,31 @@ class VpsSession {
   }
 
   Future<String> _doRefresh() async {
+    final Map j;
+    try {
+      j = await refreshRequest(_refresh);
+    } on DriveException catch (e) {
+      if (e.status == 401) onSignedOut?.call();
+      rethrow;
+    }
+    accept(j);
+    return _access!;
+  }
+
+  Future<Map> refreshRequest(String refreshToken) async {
     final http.Response res;
     try {
       res = await _http
-          .post(url('/v1/auth/refresh'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'refreshToken': _refresh}))
+          .post(url('/v1/auth/refresh'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'refreshToken': refreshToken}))
           .timeout(const Duration(seconds: 30));
     } on TimeoutException {
       throw DriveException(408, 'Сервер Cavey не ответил вовремя');
     } on SocketException catch (e) {
       throw DriveException(503, 'Нет связи с сервером Cavey: ${e.message}', offline: true);
     }
-    if (res.statusCode == 401) {
-      onSignedOut?.call();
-      throw DriveException(401, 'Сессия на сервере Cavey закончилась — войдите заново');
-    }
+    if (res.statusCode == 401) throw DriveException(401, 'Сессия на сервере Cavey закончилась — войдите заново');
     if (res.statusCode != 200) throw DriveException(res.statusCode, 'Сервер Cavey не обновил сессию (${res.statusCode})');
-    _accept(jsonDecode(res.body) as Map);
-    return _access!;
+    return jsonDecode(res.body) as Map;
   }
 
   Uri url(String path, [Map<String, String>? query]) =>
@@ -181,6 +225,42 @@ class VpsSession {
 
   static bool _retryable(Object e) =>
       e is SocketException || e is http.ClientException || e is HttpException || e is TimeoutException;
+
+  /// Один запрос без повторов: зависшее соединение обрывается, а не возвращается в пул
+  Future<http.Response> exchange(String method, Uri uri, Map<String, String> headers, List<int>? body,
+      {required Duration timeout, Duration? firstByte}) async {
+    final abort = Completer<void>();
+    void cancel() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
+    final req = http.AbortableRequest(method, uri, abortTrigger: abort.future)
+      ..followRedirects = method == 'GET'
+      ..headers.addAll(headers);
+    if (body != null) req.bodyBytes = body;
+    final streamed = await _http.send(req).timeout(firstByte ?? timeout, onTimeout: () {
+      cancel();
+      throw TimeoutException('Хранилище не начало отвечать', firstByte ?? timeout);
+    });
+    Stream<List<int>> data = streamed.stream;
+    if (firstByte != null) {
+      data = data.timeout(firstByte, onTimeout: (sink) {
+        cancel();
+        sink.addError(TimeoutException('Ответ хранилища замер', firstByte));
+        sink.close();
+      });
+    }
+    final bytes = await http.ByteStream(data).toBytes().timeout(timeout, onTimeout: () {
+      cancel();
+      throw TimeoutException('Ответ хранилища оборвался', timeout);
+    });
+    return http.Response.bytes(bytes, streamed.statusCode,
+        request: streamed.request,
+        headers: streamed.headers,
+        isRedirect: streamed.isRedirect,
+        persistentConnection: streamed.persistentConnection,
+        reasonPhrase: streamed.reasonPhrase);
+  }
 
   /// Запрос к API. GET повторяется при обрыве и 5xx; изменяющие запросы — только при 401 (после обновления токена).
   /// [firstByte] — сколько ждать заголовков ответа. Запрос, попавший в «мёртвое» соединение из пула
@@ -199,39 +279,11 @@ class VpsSession {
     final attempts = reading ? 5 : 2;
     var refreshed = false;
     for (var attempt = 0;; attempt++) {
-      final abort = Completer<void>();
-      void cancel() {
-        if (!abort.isCompleted) abort.complete();
-      }
-
-      final req = http.AbortableRequest(method, url(path, query), abortTrigger: abort.future)
-        ..headers['Authorization'] = 'Bearer ${await token(force: refreshed)}';
-      if (headers != null) req.headers.addAll(headers);
-      if (body != null) req.bodyBytes = body;
       http.Response res;
       try {
-        final streamed = await _http.send(req).timeout(firstByte ?? timeout, onTimeout: () {
-          cancel();
-          throw TimeoutException('Сервер Cavey не начал отвечать', firstByte ?? timeout);
-        });
-        Stream<List<int>> data = streamed.stream;
-        if (firstByte != null) {
-          data = data.timeout(firstByte, onTimeout: (sink) {
-            cancel();
-            sink.addError(TimeoutException('Ответ сервера Cavey замер', firstByte));
-            sink.close();
-          });
-        }
-        final bytes = await http.ByteStream(data).toBytes().timeout(timeout, onTimeout: () {
-          cancel();
-          throw TimeoutException('Ответ сервера Cavey оборвался', timeout);
-        });
-        res = http.Response.bytes(bytes, streamed.statusCode,
-            request: streamed.request,
-            headers: streamed.headers,
-            isRedirect: streamed.isRedirect,
-            persistentConnection: streamed.persistentConnection,
-            reasonPhrase: streamed.reasonPhrase);
+        res = await exchange(method, url(path, query),
+            {'Authorization': 'Bearer ${await token(force: refreshed)}', ...?headers}, body,
+            timeout: timeout, firstByte: firstByte);
       } catch (e) {
         if (reading && _retryable(e) && attempt + 1 < attempts) {
           await Future<void>.delayed(DriveApi.retryDelay(attempt));

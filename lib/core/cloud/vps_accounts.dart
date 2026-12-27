@@ -9,9 +9,26 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../auth.dart';
+import '../store.dart';
 import '../vps/windows_vault.dart';
+import 'gdrive_session.dart';
 import 'vps_session.dart';
 import 'vps_vault.dart';
+
+/// Сервер на VPS, с которого библиотека переехала на Google Диск
+const _retiredServer = 'server.caveyplayer.pp.ua';
+
+/// Выбирает хранилище при запуске: [built] — адрес, вшитый в сборку. Кто работал с сервером на VPS,
+/// переходит на шлюз сам; чужой адрес, введённый вручную, не трогаем
+void selectStorage(Settings settings, String built) {
+  if (built.isEmpty) return;
+  final moved = GdriveSession.isGateway(built) && Uri.tryParse(settings.vpsServer)?.host == _retiredServer;
+  if (settings.vpsServer.isNotEmpty && !moved) return;
+  settings
+    ..backend = 'vps'
+    ..vpsServer = built;
+  if (moved) settings.view['storage.moved'] = '1';
+}
 
 /// Защищённое хранилище маленьких секретов этого устройства
 abstract class SecretStore {
@@ -72,7 +89,7 @@ class VpsInvite {
   final String key;
   const VpsInvite(this.server, this.token, this.key);
 
-  String get link => '$server/i/$token#k=$key';
+  String get link => GdriveSession.isGateway(server) ? '$server?i=$token#k=$key' : '$server/i/$token#k=$key';
 
   static VpsInvite? parse(String text) {
     var t = text.trim();
@@ -82,6 +99,12 @@ class VpsInvite {
       final u = Uri.parse(t);
       final segs = u.pathSegments;
       final key = u.fragment.startsWith('k=') ? u.fragment.substring(2).toLowerCase() : '';
+      final gateway = u.replace(query: '', fragment: '').toString().replaceAll(RegExp(r'[?#]+$'), '');
+      if (GdriveSession.isGateway(gateway)) {
+        final token = u.queryParameters['i'] ?? '';
+        final hex = RegExp(r'^[0-9a-f]{64}$');
+        return hex.hasMatch(token) && hex.hasMatch(key) ? VpsInvite(gateway, token, key) : null;
+      }
       if (segs.length < 2 || segs[segs.length - 2] != 'i') return null;
       final token = segs.last.toLowerCase();
       final hex = RegExp(r'^[0-9a-f]{64}$');
@@ -122,6 +145,9 @@ class VpsAccountManager extends AccountManager {
 
   bool get ready => session != null && vault != null;
 
+  /// Ключ библиотеки уже есть на этом устройстве: для повторного входа вводить его не нужно
+  String? get savedKey => vault?.rootHex;
+
   @override
   bool get configured => true;
 
@@ -133,7 +159,12 @@ class VpsAccountManager extends AccountManager {
     final creds = j['creds'];
     if (key.length != 64 || creds is! Map) return;
     vault = await VpsVault.fromHex(key);
-    _attach(await VpsSession.resume(VpsCredentials.fromJson(creds)));
+    var c = VpsCredentials.fromJson(creds);
+    // Библиотека переехала с VPS: вход перенесён вместе с ней, меняется только адрес
+    if (Uri.tryParse(c.server)?.host == _retiredServer && GdriveSession.isGateway(settings.vpsServer)) {
+      c = VpsCredentials(settings.vpsServer, c.refreshToken, c.user);
+    }
+    _attach(await VpsSession.resume(c));
   }
 
   void _attach(VpsSession s) {

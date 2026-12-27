@@ -1,11 +1,13 @@
 import 'config.dart';
 import 'core/auth.dart';
 import 'core/audio_engine.dart';
+import 'core/cloud/gdrive_session.dart';
 import 'core/cloud/vps_accounts.dart';
 import 'core/cloud/vps_drive.dart';
 import 'core/cloud/vps_media_proxy.dart';
 import 'mobile/mobile_vps.dart';
 import 'dart:async';
+import 'dart:io' show File, Platform;
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -124,12 +126,9 @@ class MobileServices {
     final settings = Settings.fromJson(await store.readJson('settings.json'));
     // Mobile avoids two simultaneous decoders while the UI is in the foreground.
     settings.crossfadeSec = 0;
-    // Свой сервер Cavey вместо Google Диска (как на ПК): файлы шифруются на телефоне
-    if (kCaveyServer.isNotEmpty && settings.vpsServer.isEmpty) {
-      settings
-        ..backend = 'vps'
-        ..vpsServer = kCaveyServer;
-    }
+    // Хранилище Cavey (шлюз на Google Диске или свой сервер): файлы шифруются на устройстве
+    selectStorage(settings, kCaveyServer);
+    GdriveSession.catalogFile = File('${store.sub('catalog').path}${Platform.pathSeparator}files.json');
     final vpsMode = settings.backend == 'vps';
     final AccountManager accounts = vpsMode
         ? VpsAccountManager(store, settings, AndroidSecrets(), googleIdToken: mobileGoogleIdToken)

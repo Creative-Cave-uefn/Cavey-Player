@@ -14,7 +14,7 @@ List<Widget> vpsAccountBlock(BuildContext context, AppServices app) {
   final accounts = app.accounts as VpsAccountManager;
   final user = accounts.session?.user;
   return [
-    const HintHeading('Аккаунт', 'Библиотека лежит на вашем сервере Cavey в зашифрованном виде. '
+    const HintHeading('Аккаунт', 'Библиотека лежит в хранилище Cavey в зашифрованном виде. '
         'Ключ шифрования хранится только на ваших устройствах.'),
     const SizedBox(height: 24),
     if (user != null)
@@ -25,14 +25,14 @@ List<Widget> vpsAccountBlock(BuildContext context, AppServices app) {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(user.name.isNotEmpty ? user.name : user.username, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
             const SizedBox(height: 3),
-            Text('${user.identity} · ${app.settings.vpsServer}', style: const TextStyle(color: C.muted, fontSize: 13)),
+            Text('${user.identity}', style: const TextStyle(color: C.muted, fontSize: 13)),
           ]),
         ),
       ]),
     if (accounts.signedOut)
       const Padding(
         padding: EdgeInsets.only(top: 12),
-        child: Text('Сервер завершил вход на этом устройстве. Выйдите и войдите снова.', style: TextStyle(color: C.danger)),
+        child: Text('Вход на этом устройстве закончился. Выйдите и войдите снова.', style: TextStyle(color: C.danger)),
       ),
     const SizedBox(height: 22),
     Wrap(spacing: 12, runSpacing: 12, children: [
@@ -51,7 +51,7 @@ List<Widget> vpsAccountBlock(BuildContext context, AppServices app) {
         onPressed: () async {
           final ok = await confirm(context,
               title: 'Выйти на этом устройстве?',
-              text: 'Чтобы войти снова, понадобится ключ библиотеки или код с другого устройства. Музыка на сервере не удаляется.',
+              text: 'Чтобы войти снова, понадобится ключ библиотеки или код с другого устройства. Музыка в хранилище не удаляется.',
               action: 'Выйти');
           if (ok && user != null) await accounts.remove(user.identity);
         },

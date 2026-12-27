@@ -207,6 +207,10 @@ class LibraryController extends ChangeNotifier {
       _pruneRecentOps();
     }
     await uploadQueue.load();
+    if (settings.view.remove('storage.moved') != null) {
+      await uploadQueue.unstick();
+      await saveSettings();
+    }
     final pend = await store.readJson('pending_ops.json');
     if (pend is List) {
       for (final op in pend) {
@@ -863,8 +867,17 @@ class LibraryController extends ChangeNotifier {
             AppLog.info('Библиотека изменилась во время сохранения, повторяю (${attempt + 1})');
             continue;
           }
-          final saved = await drive.updateFileWithVersion(
-              email, settings.libFileId!, await compute(_encodeLibrary, latest));
+          final (String, String?) saved;
+          try {
+            saved = await drive.updateFileWithVersion(
+                email, settings.libFileId!, await compute(_encodeLibrary, latest),
+                expectVersion: beforeVersion);
+          } on DriveException catch (e) {
+            // Кто-то сохранил библиотеку, пока мы готовили свою копию: берём его версию и накладываем правки заново
+            if (e.status != 409 || attempt >= 2) rethrow;
+            await Future<void>.delayed(Duration(seconds: 2 + attempt * 4));
+            continue;
+          }
           modified = saved.$1;
           writtenVersion = saved.$2;
           // The user may have switched libraries while the PATCH was waiting.
@@ -2574,9 +2587,9 @@ class LibraryController extends ChangeNotifier {
   /// Единственный путь загрузки новых файлов в библиотеку: через брокера, на место владельца.
   /// Запасного пути «загрузить со своего аккаунта» нет намеренно — иначе место снова тратилось бы у друзей.
   Future<DriveFile> _brokerUpload(File file,
-      {required String folderId, required String who, String source = 'manual', void Function(double)? onProgress}) async {
+      {required String folderId, required String who, String source = 'manual', String? fileId, void Function(double)? onProgress}) async {
     final d = drive;
-    if (d is VpsDriveApi) return _vpsUpload(d, file, folderId: folderId, who: who, source: source, onProgress: onProgress);
+    if (d is VpsDriveApi) return _vpsUpload(d, file, folderId: folderId, who: who, source: source, fileId: fileId, onProgress: onProgress);
     final cfg = await brokerConfig();
     if (cfg.minClientVersion.isNotEmpty && kAppVersion.isNotEmpty && BrokerConfig.isNewer(cfg.minClientVersion, kAppVersion)) {
       throw BrokerException('outdated', 'Эта версия Cavey устарела для загрузки. Обновитесь до ${cfg.minClientVersion} или новее.');
@@ -2587,16 +2600,17 @@ class LibraryController extends ChangeNotifier {
   /// Сервер Cavey: файл шифруется на устройстве и уходит прямо на сервер. Свойства те же, что ставил брокер,
   /// поэтому дальше программа не отличает такие файлы от загруженных через брокер.
   Future<DriveFile> _vpsUpload(VpsDriveApi d, File file,
-      {required String folderId, required String who, required String source, void Function(double)? onProgress}) async {
+      {required String folderId, required String who, required String source, String? fileId, void Function(double)? onProgress}) async {
     try {
-      return await d.uploadNew(folderId, file, properties: {
+      return await d.uploadNew(folderId, file, id: fileId, properties: {
         DriveFile.uploaderKey: who.toLowerCase(),
         'cave_uploaded_at': DateTime.now().toUtc().toIso8601String(),
         'cave_source': source,
       }, onProgress: onProgress);
     } on DriveException catch (e) {
-      if (e.status == 507) throw const BrokerException('owner_full', 'На сервере Cavey закончилось место');
-      if (e.offline || e.status >= 500 || e.status == 429) throw BrokerException('unavailable', e.message);
+      if (e.status == 507) throw const BrokerException('owner_full', 'В хранилище Cavey закончилось место');
+      // 401 — вход истёк: файл подождёт в очереди, пока человек войдёт снова
+      if (e.offline || e.status >= 500 || const {401, 408, 409, 429}.contains(e.status)) throw BrokerException('unavailable', e.message);
       rethrow;
     }
   }
@@ -2693,7 +2707,7 @@ class LibraryController extends ChangeNotifier {
         p.attempts++;
         try {
           final who = await accessFor(p.sourceId);
-          final f = await _brokerUpload(file, folderId: p.folderId, who: who, source: p.uploadSource);
+          final f = await _brokerUpload(file, folderId: p.folderId, who: who, source: p.uploadSource, fileId: p.fileId);
           final t = await _registerUploaded(f, file, sourceId: p.sourceId, path: p.relPath, who: who, uploadSource: p.uploadSource);
           if (p.edit.isNotEmpty) setMeta({t.id: p.edit});
           await uploadQueue.remove(p);

@@ -92,6 +92,8 @@ class _VpsLoginState extends State<VpsLogin> {
 
   String _keyHex() {
     final raw = _key.text.trim();
+    final saved = _accounts.savedKey;
+    if (raw.isEmpty && saved != null) return saved;
     final p = VpsPairing.decode(raw);
     if (p != null) return p.key;
     final hex = raw.toLowerCase().replaceAll(RegExp(r'\s'), '');
@@ -130,7 +132,7 @@ class _VpsLoginState extends State<VpsLogin> {
                 const SizedBox(height: 22),
                 Center(child: Text('Cavey', style: brand(34))),
                 const SizedBox(height: 8),
-                const Text('Музыка на вашем сервере, зашифрована ключом библиотеки',
+                const Text('Общая музыка, зашифрована ключом библиотеки',
                     textAlign: TextAlign.center, style: TextStyle(color: C.muted)),
                 const SizedBox(height: 28),
                 _field(_invite, 'Ссылка-приглашение', secret: true),

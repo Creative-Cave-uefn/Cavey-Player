@@ -354,7 +354,7 @@ class VpsDriveApi extends DriveApi {
 
   @override
   Future<(String, String?)> updateFileWithVersion(String email, String id, String content,
-      {String mime = 'application/json'}) async {
+      {String mime = 'application/json', String? expectVersion}) async {
     final bytes = utf8.encode(content);
     final meta = await _meta(await _rawFile(id));
     meta
@@ -363,7 +363,7 @@ class VpsDriveApi extends DriveApi {
       ..remove('md5');
     if (bytes.isNotEmpty) meta['md5'] = hash.md5.convert(bytes).toString();
     final res = await session.send('PUT', '/v1/files/$id/content',
-        headers: {'Content-Type': 'application/octet-stream', 'X-Cavey-Meta': await vault.sealMeta(id, meta)},
+        headers: {'Content-Type': 'application/octet-stream', 'X-Cavey-Meta': await vault.sealMeta(id, meta), if (expectVersion != null) 'X-Cavey-Expect': expectVersion},
         body: await vault.sealContent(id, bytes));
     final f = jsonDecode(res.body) as Map;
     _stored[id] = ((f['size'] as num).toInt(), (f['version'] as num).toInt());
@@ -376,9 +376,18 @@ class VpsDriveApi extends DriveApi {
 
   /// Загрузка нового файла в папку. [properties] — те же свойства, что ставил брокер (cave_uploader и т. д.)
   Future<DriveFile> uploadNew(String parent, File file,
-      {String? name, String? mime, Map<String, String>? properties, void Function(double)? onProgress,
+      {String? id, String? name, String? mime, Map<String, String>? properties, void Function(double)? onProgress,
       void Function(String)? onStatus}) async {
-    final id = newVpsFileId();
+    if (id != null) {
+      // Повтор из очереди: прошлая попытка могла дойти, а потерялся только ответ
+      try {
+        final f = DriveFile.fromJson(await getFile('', id));
+        if (f.size == await file.length()) return f;
+      } on DriveException catch (e) {
+        if (!e.notFound) rethrow;
+      }
+    }
+    id ??= newVpsFileId();
     final fileName = name ?? file.uri.pathSegments.where((s) => s.isNotEmpty).last;
     final meta = await _plainMeta(file, fileName, mime ?? _guessMime(fileName), properties);
     return _upload(file, id,
@@ -444,7 +453,7 @@ class VpsDriveApi extends DriveApi {
       final sum = (await hash.sha256.bind(sealed.openRead()).first).toString();
       final begin = await session.sendJson('POST', '/v1/uploads', {...spec, 'size': size, 'sha256': sum});
       final upload = '${begin['id']}';
-      onStatus?.call('Передаю на сервер Cavey');
+      onStatus?.call('Передаю в хранилище');
       var offset = 0;
       var failures = 0;
       final reader = await sealed.open();

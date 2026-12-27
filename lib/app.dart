@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'config.dart';
 import 'core/audio_engine.dart';
+import 'core/cloud/gdrive_session.dart';
 import 'core/cloud/vps_accounts.dart';
 import 'core/cloud/vps_drive.dart';
 import 'core/cloud/vps_media_proxy.dart';
@@ -111,12 +112,9 @@ class AppServices {
         ..clientId = kGoogleClientId
         ..clientSecret = kGoogleClientSecret;
     }
-    // Свой сервер Cavey вместо Google Диска: тот же интерфейс, файлы шифруются на устройстве
-    if (kCaveyServer.isNotEmpty && settings.vpsServer.isEmpty) {
-      settings
-        ..backend = 'vps'
-        ..vpsServer = kCaveyServer;
-    }
+    // Хранилище Cavey (шлюз на Google Диске или свой сервер): файлы шифруются на устройстве
+    selectStorage(settings, kCaveyServer);
+    GdriveSession.catalogFile = File('${store.sub('catalog').path}${Platform.pathSeparator}files.json');
     final vpsMode = settings.backend == 'vps';
     final AccountManager accounts =
         vpsMode ? VpsAccountManager(store, settings, SecretStore.platform(store.sub('secrets'))) : AccountManager(store, settings);

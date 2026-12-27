@@ -7,6 +7,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'cloud/vps_vault.dart' show newVpsFileId;
 import 'store.dart';
 
 class PendingUpload {
@@ -16,6 +17,9 @@ class PendingUpload {
   final String sourceId, folderId, relPath;
   final String uploadSource; // deezer, soulseek, youtube, bandcamp, manual
   final String added;
+
+  /// ID будущего файла в хранилище. Постоянный, чтобы повтор после потерянного ответа не создал вторую копию
+  final String fileId;
   int attempts;
   String lastError;
 
@@ -34,11 +38,13 @@ class PendingUpload {
     this.relPath = '',
     this.uploadSource = 'manual',
     String? added,
+    String? fileId,
     this.attempts = 0,
     this.lastError = '',
     this.stuck = false,
     Map<String, String>? edit,
   })  : added = added ?? DateTime.now().toIso8601String(),
+        fileId = fileId ?? newVpsFileId(),
         edit = edit ?? {};
 
   Map<String, dynamic> toJson() => {
@@ -50,6 +56,7 @@ class PendingUpload {
         'rel': relPath,
         'from': uploadSource,
         'added': added,
+        'fid': fileId,
         'n': attempts,
         'err': lastError,
         'stuck': stuck,
@@ -67,6 +74,7 @@ class PendingUpload {
       relPath: '${j['rel'] ?? ''}',
       uploadSource: '${j['from'] ?? 'manual'}',
       added: j['added'] as String?,
+      fileId: j['fid'] as String?,
       attempts: (j['n'] as num?)?.toInt() ?? 0,
       lastError: '${j['err'] ?? ''}',
       stuck: j['stuck'] == true,
@@ -116,6 +124,18 @@ class UploadQueue extends ChangeNotifier {
         if (p != null) items.add(p);
       }
     }
+    // Записи прежних версий без постоянного ID: сохраняем его до первой попытки
+    if (j is List && j.any((x) => x is Map && x['fid'] == null)) await _save();
+    notifyListeners();
+  }
+
+  /// Хранилище сменилось: прежние отказы («нет места», «сервер не отвечает») больше ничего не значат
+  Future<void> unstick() async {
+    if (!items.any((p) => p.stuck)) return;
+    for (final p in items) {
+      p.stuck = false;
+    }
+    await _save();
     notifyListeners();
   }
 

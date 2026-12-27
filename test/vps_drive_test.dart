@@ -9,6 +9,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cave_player/core/auth.dart';
+import 'package:cave_player/core/cloud/gdrive_session.dart';
 import 'package:cave_player/core/cloud/vps_drive.dart';
 import 'package:cave_player/core/cloud/vps_media_proxy.dart';
 import 'package:cave_player/core/vps/e2ee.dart';
@@ -16,6 +17,7 @@ import 'package:cave_player/core/cloud/vps_session.dart';
 import 'package:cave_player/core/cloud/vps_vault.dart';
 import 'package:cave_player/core/drive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'gateway_support.dart';
 import 'package:http/http.dart' as http;
 
 class _Accounts implements AccountManager {
@@ -24,10 +26,10 @@ class _Accounts implements AccountManager {
 }
 
 void main() {
-  final server = Platform.environment['CAVEY_TEST_SERVER'];
-  final login = Platform.environment['CAVEY_TEST_LOGIN'];
-  final password = Platform.environment['CAVEY_TEST_PASSWORD'];
-  final skip = server == null || login == null || password == null ? 'CAVEY_TEST_SERVER не задан' : null;
+  final server = testServer(18201);
+  final login = Platform.environment['CAVEY_TEST_LOGIN'] ?? testLogin;
+  final password = Platform.environment['CAVEY_TEST_PASSWORD'] ?? testPassword;
+  final skip = server == null ? 'CAVEY_TEST_SERVER не задан' : null;
 
   test('meta, name tags and plain sizes', () async {
     final v = await VpsVault.open(Uint8List.fromList(List.filled(32, 7)));
@@ -74,7 +76,8 @@ void main() {
     const me = 'me@example.com';
 
     setUpAll(() async {
-      final session = await VpsSession.loginPassword(server!, login!, password!);
+      await prepareGateway(server, password);
+      final session = await VpsSession.loginPassword(server!, login, password);
       vault = await VpsVault.open(Uint8List.fromList(List.generate(32, (i) => i * 3)));
       drive = VpsDriveApi(_Accounts(), session, vault);
     });
@@ -102,13 +105,14 @@ void main() {
       expect((await drive.findLibraries(me)).any((m) => m['id'] == libId), isTrue);
 
       final (modified, version) = await drive.updateFileWithVersion(me, libId, '{"v":1,"tracks":{"a":{}}}');
-      expect(version, '2');
+      final numbered = !GdriveSession.isGateway(server!); // на Диске версия — время изменения
+      if (numbered) expect(version, '2');
       expect(modified, isNotEmpty);
       expect(utf8.decode(await drive.download(me, libId)), '{"v":1,"tracks":{"a":{}}}');
       final meta = await drive.getFile(me, libId, fields: 'id,name,parents,version');
       expect(meta['name'], 'library.json');
       expect(meta['parents'], [hub]);
-      expect(meta['version'], '2');
+      expect(meta['version'], version);
 
       final changes = await drive.changesSince(me, cursor);
       expect(changes.ids, containsAll([hub, data, libId]));
@@ -178,7 +182,9 @@ void main() {
       expect(mid.bodyBytes, audio.sublist(262000, 300001));
       final tail = await http.get(url, headers: {'Range': 'bytes=-1000'});
       expect(tail.bodyBytes, audio.sublist(audio.length - 1000));
-      expect((await http.get(url, headers: {'Range': 'bytes=${audio.length}-'})).statusCode, 416);
+      // ровно с конца — последний байт (так mpv узнаёт размер после переподключения), дальше конца — 416
+      expect((await http.get(url, headers: {'Range': 'bytes=${audio.length}-'})).bodyBytes, audio.sublist(audio.length - 1));
+      expect((await http.get(url, headers: {'Range': 'bytes=${audio.length + 1}-'})).statusCode, 416);
       // без секрета в адресе чужой процесс ничего не получит
       expect((await http.get(url.replace(path: '/wrong/${up.id}'))).statusCode, 404);
     });
