@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'engine.dart';
+import 'noise.dart';
 
 /// Own the shader for the lifetime of the mounted surface, rather than a painter
 /// that can be replaced during a settings or cover rebuild.
@@ -83,7 +84,8 @@ class FieldsPainter extends CustomPainter {
         ..setFloat(5, f.image.height.toDouble())
         ..setFloat(6, bright)
         ..setFloat(7, engine.grainFrame.toDouble())
-        ..setImageSampler(0, f.image);
+        ..setImageSampler(0, f.image)
+        ..setImageSampler(1, FieldsNoise.grain!);
       canvas.drawRect(rect, Paint()..shader = g);
     } else {
       _releaseGrain();

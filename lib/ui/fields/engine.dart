@@ -8,6 +8,7 @@ import 'oklab.dart';
 import 'palette.dart';
 import 'states.dart';
 import 'composition.dart';
+import 'noise.dart';
 
 /// Профиль интенсивности: один материал, разная сила под задачу экрана
 enum FieldProfile {
@@ -135,6 +136,7 @@ class FieldsEngine {
     _asked = true;
     unawaited(() async {
       try {
+        await FieldsNoise.load(); // раньше шейдеров: без шума им рисовать нечем
         program = await ui.FragmentProgram.fromAsset('shaders/fields.frag');
         grainProgram = await ui.FragmentProgram.fromAsset('shaders/fields_grain.frag');
       } catch (e) {
@@ -547,6 +549,7 @@ class FieldsEngine {
   ui.Image renderImage(ui.FragmentProgram program, int w, int h, {int? debugMode}) {
     final s = _shader ??= program.fragmentShader();
     setUniforms(s, w.toDouble(), h.toDouble(), debugMode: debugMode);
+    s.setImageSampler(0, FieldsNoise.lattice!);
     final rec = ui.PictureRecorder();
     ui.Canvas(rec).drawRect(ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), ui.Paint()..shader = s);
     final picture = rec.endRecording();

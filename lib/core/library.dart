@@ -2502,6 +2502,20 @@ class LibraryController extends ChangeNotifier {
   final UploadStatus upload = UploadStatus();
 
   /// Загружает аудиофайлы с компьютера в папку библиотеки и сразу добавляет их в список
+  /// Три файла сразу: до секунды на каждый уходит только на согласование с хранилищем. [job] вернул false — остальные не начинаем
+  static Future<void> _several<T>(List<T> items, Future<bool> Function(T) job) async {
+    var next = 0;
+    var go = true;
+    await Future.wait([
+      for (var w = 0; w < 3; w++)
+        () async {
+          while (go && next < items.length) {
+            if (!await job(items[next++])) go = false;
+          }
+        }()
+    ]);
+  }
+
   Future<void> uploadFiles(List<String> paths, String folderId) async {
     final files = paths.where((p) => audioExt.hasMatch(p)).toList();
     if (files.isEmpty) {
@@ -2523,25 +2537,33 @@ class LibraryController extends ChangeNotifier {
     final source = data.sources.where((s) => s.id == folderId).firstOrNull;
     try {
       final email = await accessFor(folderId);
-      for (final path in files) {
+      final progress = <String, double>{};
+      void show() {
+        upload.fileProgress = progress.isEmpty ? 0 : progress.values.reduce((a, b) => a + b) / progress.length;
+        notifyListeners();
+      }
+
+      final sending = <String>{};
+      await _several(files, (path) async {
         final file = File(path);
         final name = file.uri.pathSegments.last;
-        upload
-          ..current = name
-          ..fileProgress = 0;
-        notifyListeners();
+        upload.current = name;
+        progress[path] = 0;
+        show();
+        String? song;
         try {
           // Такая песня уже есть — не загружаем вторую копию
           final tags = parseTags(await _readHead(file), name);
-          final same = existing(tags.artist, tags.title, album: tags.album);
-          if (same != null) {
+          final key = '${tags.artist}|${tags.title}|${tags.album}'.toLowerCase();
+          if (existing(tags.artist, tags.title, album: tags.album) != null || !sending.add(key)) {
             upload.skipped++;
             AppLog.info('Уже есть в библиотеке, не загружаю: $name');
-            continue;
+            return true;
           }
+          song = key;
           await uploadOne(file, sourceId: folderId, folderId: folderId, email: email, onProgress: (p) {
-            upload.fileProgress = p;
-            notifyListeners();
+            progress[path] = p;
+            show();
           });
           upload.done++;
         } on UploadDeferred catch (e) {
@@ -2549,9 +2571,13 @@ class LibraryController extends ChangeNotifier {
           AppLog.warn('Файл ждёт в очереди: $name (${e.reason})');
         } catch (e) {
           upload.failed++;
+          sending.remove(song); // вторая копия ещё может загрузиться
           AppLog.warn('Не удалось загрузить $name', e);
+        } finally {
+          progress.remove(path);
         }
-      }
+        return true;
+      });
       final ok = upload.done;
       if (ok > 0) {
         onUploaded?.call(ok, source?.name ?? 'Cave Player');
@@ -2744,12 +2770,12 @@ class LibraryController extends ChangeNotifier {
     uploadQueue.refresh();
     var uploaded = 0;
     try {
-      for (final p in List.of(uploadQueue.items)) {
-        if (p.stuck && !manual) continue;
+      await _several(List.of(uploadQueue.items), (p) async {
+        if (p.stuck && !manual) return true;
         final file = File(p.path);
         if (!await file.exists()) {
           await uploadQueue.remove(p, deleteFile: false);
-          continue;
+          return true;
         }
         p.attempts++;
         try {
@@ -2763,13 +2789,14 @@ class LibraryController extends ChangeNotifier {
           p.lastError = e.message;
           p.stuck = !e.deferrable;
           await uploadQueue.update();
-          if (e.deferrable) break; // брокер или место ещё недоступны — остальные тоже не пройдут
+          if (e.deferrable) return false; // брокер или место ещё недоступны — остальные тоже не пройдут
         } catch (e) {
           p.lastError = '$e';
           await uploadQueue.update();
-          break;
+          return false;
         }
-      }
+        return true;
+      });
     } finally {
       uploadQueue.retrying = false;
       uploadQueue.refresh();

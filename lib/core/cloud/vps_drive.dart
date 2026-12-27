@@ -5,6 +5,7 @@
 // На сервер уходят только ID, тег имени (HMAC), шифротекст метаданных и шифротекст содержимого.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -288,9 +289,21 @@ class VpsDriveApi extends DriveApi {
       got = 0;
     }
     const step = 4 * 1024 * 1024;
+    // Google отдаёт одно соединение медленно (~1,3 МБ/с), а четыре сразу — больше чем вдвое быстрее. Пишем строго
+    // по порядку: на диске всегда лежит целое начало файла, и докачка после обрыва работает как раньше
+    final ahead = Queue<(int, Future<Uint8List>)>();
+    var next = got;
     while (got < stored) {
-      final chunk = await _cipherRange(id, got, min(got + step, stored));
-      if (chunk.isEmpty) throw DriveException(503, 'Сервер прервал скачивание');
+      while (ahead.length < 4 && next < stored) {
+        final end = min(next + step, stored);
+        final part = _cipherRange(id, next, end);
+        part.ignore(); // ошибку увидим, когда дойдёт очередь; если раньше упал другой кусок — она уже не важна
+        ahead.add((end - next, part));
+        next = end;
+      }
+      final (length, load) = ahead.removeFirst();
+      final chunk = await load;
+      if (chunk.length != length) throw DriveException(503, 'Сервер прервал скачивание');
       await part.writeAsBytes(chunk, mode: FileMode.append, flush: true);
       got += chunk.length;
       onProgress?.call(plainSizeOf(got), plainSizeOf(stored));
