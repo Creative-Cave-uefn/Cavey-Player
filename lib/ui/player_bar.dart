@@ -235,6 +235,7 @@ class PlayerBar extends StatelessWidget {
             controls,
             lyricsButton,
             queueButton,
+            DevicesButton(ink: ink),
             const SizedBox(width: 8),
           ]);
         }
