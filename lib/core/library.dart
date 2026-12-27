@@ -235,6 +235,7 @@ class LibraryController extends ChangeNotifier {
     _queueTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(retryPendingUploads()));
     () async {
       try {
+        if (await _storeReplaced()) return;
         await reload(ifChanged: true);
         await _ensureHubSource();
         if (_pending.isNotEmpty) _scheduleFlush();
@@ -305,6 +306,35 @@ class LibraryController extends ChangeNotifier {
     }
     throw LibraryException('Ни у одного подключённого аккаунта нет доступа к папке «Cave Player». '
         'Попросите друга поделиться ею с вами.');
+  }
+
+  /// Библиотеку снесли (или вернули) с другого устройства: прежняя папка и правки к ней больше не относятся.
+  /// Старое обратно не заливаем, подключаемся к тому, что лежит в хранилище сейчас
+  Future<bool> _storeReplaced() async {
+    final id = await drive.storeId();
+    final known = settings.view['storage.id'];
+    if (id == null || known == id) return false;
+    settings.view['storage.id'] = id;
+    await saveSettings();
+    if (known == null) return false;
+    await _startOver();
+    await autoJoin();
+    return true;
+  }
+
+  Future<void> _startOver() async {
+    await leaveHub();
+    settings.autoJoinDisabled = false;
+    await store.writeJson('pending_ops.json', _pending);
+    await saveSettings();
+  }
+
+  /// Сносит общую библиотеку у всех и начинает пустую. [wipe] — запрос к шлюзу
+  Future<void> wipeLibrary(Future<void> Function() wipe) async {
+    await wipe();
+    settings.view['storage.id'] = await drive.storeId() ?? '';
+    await _startOver();
+    await createHub(accounts.primary!.email);
   }
 
   void _forgetScanCursors() {
@@ -764,6 +794,7 @@ class LibraryController extends ChangeNotifier {
     if (hidden && DateTime.now().difference(_lastPollAt ?? DateTime(2000)) < const Duration(minutes: 3)) return;
     _lastPollAt = DateTime.now();
     try {
+      if (await _storeReplaced()) return;
       final meta = await _withHub((e) => drive.getFile(e, settings.libFileId!, fields: 'id,modifiedTime,version'));
       if (meta['modifiedTime'] != _libModified ||
           (_libVersion != null && meta['version']?.toString() != _libVersion)) {

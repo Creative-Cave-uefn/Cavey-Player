@@ -16,6 +16,7 @@ import 'package:http/http.dart' as http;
 import '../drive.dart';
 import '../vps/e2ee.dart';
 import 'vps_accounts.dart';
+import 'gdrive_session.dart';
 import 'vps_session.dart';
 import 'vps_vault.dart';
 
@@ -26,6 +27,12 @@ class VpsDriveApi extends DriveApi {
   final VpsVault Function() _vault;
 
   VpsSession get session => _session();
+
+  @override
+  Future<String?> storeId() async {
+    final s = session;
+    return s is GdriveSession ? s.storeId() : null;
+  }
   VpsVault get vault => _vault();
 
   /// id → (размер шифротекста, версия): чтобы читать диапазоны, не спрашивая сервер каждый раз

@@ -116,11 +116,29 @@ class GdriveSession extends VpsSession {
       _readToken = '${d['token']}';
       _readUntil = DateTime.now().add(Duration(seconds: max(60, (d['expiresIn'] as num).toInt() - 120)));
       _store = '${d['store']}';
+      // Библиотеку снесли или вернули, пока программа работала: прежний каталог не подходит
+      if (_catalogReady && catalog.store != _store) {
+        catalog.reset(_store);
+        _syncedAt = DateTime.fromMillisecondsSinceEpoch(0);
+      }
     }
     super.accept(j);
   }
 
   String _store = '';
+  bool _catalogReady = false;
+
+  /// Папка хранилища: другая — значит, библиотеку снесли и начали заново
+  Future<String> storeId() async {
+    await _reader();
+    return _store;
+  }
+
+  /// Снос библиотеки (владелец и модераторы). Старая папка 30 дней лежит в корзине Диска владельца
+  Future<void> wipe() async {
+    await _call('wipe', {'confirm': 'УДАЛИТЬ', 'store': await storeId()});
+    await token(force: true);
+  }
 
   @override
   Future<Map> refreshRequest(String refreshToken) => _post(client, base, {'a': 'refresh', 'refreshToken': refreshToken});
@@ -193,6 +211,7 @@ class GdriveSession extends VpsSession {
         await catalog.load();
         await _reader();
         if (catalog.store != _store) catalog.reset(_store); // другое хранилище — прежний каталог не подходит
+        _catalogReady = true;
       }()
           .catchError((Object e) {
         _loading = null; // нет сети при запуске — попробуем со следующим запросом
@@ -232,8 +251,8 @@ class GdriveSession extends VpsSession {
       page = j['nextPageToken'] as String?;
     } while (page != null);
     if (full) {
-      // Пустой ответ при непустом каталоге — сбой доступа, а не «всё удалили»
-      if (ids.isEmpty && catalog.byId.isNotEmpty) throw DriveException(503, 'Google Диск отдал пустой список');
+      // Пустой ответ при непустом каталоге — сбой доступа, а не «всё удалили». Только что созданное поиск ещё не видит — это не сбой
+      if (ids.isEmpty && catalog.byId.values.any((e) => e.state != 'd' && e.modified < before)) throw DriveException(503, 'Google Диск отдал пустой список');
       catalog.retain(ids, before);
       catalog.lastFull = DateTime.now();
     }
@@ -348,6 +367,13 @@ class GdriveSession extends VpsSession {
         return _reply(await _call('inviteCreate', json()));
       case 'DELETE invites/*':
         await _call('inviteRevoke', {'id': p[1]});
+        return http.Response('', 204);
+      case 'GET members':
+        return _reply(await _call('members'));
+      case 'PATCH members/*':
+        return _reply(await _call('memberSet', {...json(), 'id': p[1]}));
+      case 'DELETE members/*':
+        await _call('memberRemove', {'id': p[1]});
         return http.Response('', 204);
     }
     throw UnsupportedError('Хранилище на Google Диске не знает запроса $method $path');

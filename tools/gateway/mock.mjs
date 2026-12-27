@@ -48,7 +48,8 @@ function list(q, size, token) {
 const response = (code, body, headers = {}) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)), getHeaders: () => headers });
 function fetchMock(url, o = {}) {
   const u = new URL(url);
-  if (u.pathname === '/token') return response(200, { access_token: 'read-token', expires_in: 3600 });
+  if (u.pathname.endsWith(':generateAccessToken')) return o.headers.Authorization === 'Bearer owner-token' && u.pathname.includes('sa%40test')
+    ? response(200, { accessToken: 'read-token', expireTime: iso(Date.now() + 3600e3) }) : response(403, {});
   if (u.pathname === '/tokeninfo') {
     const [email, aud] = (u.searchParams.get('id_token') || '').split('|');
     return aud ? response(200, { email, aud, email_verified: 'true', exp: Date.now() / 1000 + 600, iss: 'https://accounts.google.com' }) : response(400, {});
@@ -78,7 +79,6 @@ const ctx = vm.createContext({
     getUuid: () => crypto.randomUUID(), Charset: { UTF_8: 1 }, DigestAlgorithm: { SHA_256: 1 },
     computeDigest: (_, s) => bytes(crypto.createHash('sha256').update(s).digest()),
     computeHmacSha256Signature: (s, k) => bytes(crypto.createHmac('sha256', k).update(s).digest()),
-    computeRsaSha256Signature: () => bytes(Buffer.from('signature')),
     base64EncodeWebSafe: (d) => Buffer.from(d).toString('base64').replaceAll('+', '-').replaceAll('/', '_'),
     base64DecodeWebSafe: (s) => { if (s.length % 4) throw new Error('padding'); return Buffer.from(s, 'base64url'); },
     base64Decode: (s) => Buffer.from(s, 'base64'), newBlob: (d) => blob(d),
@@ -95,7 +95,8 @@ const ctx = vm.createContext({
   },
 });
 vm.runInContext(fs.readFileSync(new URL('./Code.gs', import.meta.url), 'utf8'), ctx);
-props.set('SA_KEY', JSON.stringify({ client_email: 'sa@test', private_key: 'x' }));
+props.set('READER_EMAIL', 'sa@test');
+props.set('MODERATORS', 'mod');
 props.set('CLIENT_IDS', 'desktop,android');
 vm.runInContext('setup()', ctx);
 

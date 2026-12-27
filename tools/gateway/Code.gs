@@ -13,7 +13,7 @@
  *                 f: '1' у папок, s: 't' — в корзине, 'd' — удалён
  * Удаление — пометка, а не корзина Диска: иначе другие устройства о нём не узнали бы. Чистит [cleanup].
  *
- * Свойства скрипта: SA_KEY (JSON-ключ сервисного аккаунта), CLIENT_IDS (OAuth Client ID Cavey через запятую).
+ * Свойства скрипта: READER_EMAIL (почта сервисного аккаунта), MODERATORS (логины модераторов через запятую), CLIENT_IDS (OAuth Client ID Cavey через запятую).
  * STORE_ID, SECRET и IMPORT_KEY создаёт setup(). Настройка — README.md.
  */
 
@@ -135,20 +135,21 @@ function readToken_() {
     var h = JSON.parse(hit);
     if (h.x - now_() > 900) return { token: h.t, expiresIn: h.x - now_(), store: P_().getProperty('STORE_ID') };
   }
-  var key = JSON.parse(P_().getProperty('SA_KEY') || '{}');
-  need_(key.private_key, 503, 'not_configured');
+  var reader = P_().getProperty('READER_EMAIL');
+  need_(reader, 503, 'not_configured');
+  // Постоянного ключа нет: владелец от своего имени просит у Google доступ сервисного аккаунта на час
   var n = now_();
-  var head = b64u_(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64u_(JSON.stringify({
-    iss: key.client_email, scope: 'https://www.googleapis.com/auth/drive.readonly',
-    aud: 'https://oauth2.googleapis.com/token', iat: n, exp: n + 3600
-  }));
-  var sig = Utilities.base64EncodeWebSafe(Utilities.computeRsaSha256Signature(head, key.private_key)).replace(/=+$/, '');
-  var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
-    method: 'post', muteHttpExceptions: true,
-    payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: head + '.' + sig }
+  var res = UrlFetchApp.fetch('https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/' + encodeURIComponent(reader) + ':generateAccessToken', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ scope: ['https://www.googleapis.com/auth/drive.readonly'], lifetime: '3600s' })
   });
-  need_(res.getResponseCode() === 200, 503, 'read_token_failed');
+  if (res.getResponseCode() !== 200) {
+    console.error('Токен чтения: ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 500));
+    throw err_(503, 'read_token_failed');
+  }
   var j = JSON.parse(res.getContentText());
+  j = { access_token: j.accessToken, expires_in: Math.floor(new Date(j.expireTime).getTime() / 1000) - n };
   c.put('sa_token', JSON.stringify({ t: j.access_token, x: n + j.expires_in }), 3000);
   return { token: j.access_token, expiresIn: j.expires_in, store: P_().getProperty('STORE_ID') };
 }
@@ -279,8 +280,9 @@ var OPEN_ = {
   },
   importUsers: function (r) {
     importAuth_(r);
-    var all = {};
+    var all = {}, mods = String(P_().getProperty('MODERATORS') || '').split(',').map(function (m) { return m.trim().toLowerCase(); });
     r.users.forEach(function (u) {
+      if (u.role !== 'owner') u.role = mods.indexOf(u.username) >= 0 ? 'admin' : 'member';
       all['U_' + u.id] = JSON.stringify({ username: u.username, email: u.email || '', name: u.name || '', role: u.role, disabled: !!u.disabled, pw: '' });
     });
     // Хэши refresh-токенов: люди остаются в своих аккаунтах и не входят заново
@@ -481,8 +483,62 @@ var AUTHED_ = {
     need_(admin_(u), 403, 'forbidden');
     var all = P_().getProperties();
     Object.keys(all).forEach(function (k) { if (k.indexOf('I_') === 0 && JSON.parse(all[k]).id === r.id) P_().deleteProperty(k); });
+  },
+
+  members: function (r, u) {
+    need_(admin_(u), 403, 'forbidden');
+    return { members: users_().map(function (x) { var p = public_(x); p.disabled = !!x.disabled; return p; }) };
+  },
+  memberSet: function (r, u) {
+    return locked_(function () {
+      var x = target_(r, u);
+      if (r.role !== undefined) {
+        need_(u.role === 'owner' && (r.role === 'admin' || r.role === 'member'), 403, 'forbidden');
+        x.role = r.role;
+      }
+      if (r.disabled !== undefined) x.disabled = !!r.disabled;
+      saveUser_(x);
+      if (x.disabled) dropSignIns_(x.id);
+    });
+  },
+  memberRemove: function (r, u) {
+    return locked_(function () {
+      var x = target_(r, u);
+      P_().deleteProperty('U_' + x.id);
+      dropSignIns_(x.id);
+    });
+  },
+
+  /** Снос библиотеки: новая пустая папка вместо старой, старая — в корзину Диска. Вернуть: wipeUndo */
+  wipe: function (r, u) {
+    need_(admin_(u), 403, 'forbidden');
+    need_(r.confirm === 'УДАЛИТЬ' && r.store === P_().getProperty('STORE_ID'), 400, 'invalid_wipe');
+    need_(!P_().getProperty('IMPORT_KEY'), 409, 'import_running');
+    return locked_(function () {
+      var old = P_().getProperty('STORE_ID');
+      need_(r.store === old, 409, 'changed');
+      var store = newStore_();
+      put_('WIPED', { store: old, by: u.id, at: now_() });
+      P_().setProperty('STORE_ID', store);
+      Drive.Files.update({ trashed: true }, old);
+      return { store: store };
+    });
   }
 };
+
+/** Кого можно менять: не владельца, не себя, а модератора — только владельцу */
+function target_(r, u) {
+  need_(admin_(u), 403, 'forbidden');
+  var x = get_('U_' + String(r.id));
+  need_(x, 404, 'not_found');
+  x.id = String(r.id);
+  need_(x.role !== 'owner' && x.id !== u.id && (u.role === 'owner' || x.role !== 'admin'), 403, 'forbidden');
+  return x;
+}
+function dropSignIns_(id) {
+  var all = P_().getProperties();
+  Object.keys(all).forEach(function (k) { if (/^[SP]_/.test(k) && JSON.parse(all[k]).u === id) P_().deleteProperty(k); });
+}
 
 // ───────────── страница приглашения ─────────────
 
@@ -504,18 +560,35 @@ function doGet() {
 
 /** Один раз: создаёт папку хранилища и секреты, открывает папку сервисному аккаунту, включает уборку */
 function setup() {
-  var sa = JSON.parse(P_().getProperty('SA_KEY') || '{}');
-  if (!sa.client_email) throw new Error('Сначала добавьте свойство SA_KEY (JSON-ключ сервисного аккаунта)');
+  if (!P_().getProperty('READER_EMAIL')) throw new Error('Сначала добавьте свойство READER_EMAIL (почта сервисного аккаунта)');
   if (!P_().getProperty('CLIENT_IDS')) throw new Error('Сначала добавьте свойство CLIENT_IDS');
   if (!P_().getProperty('SECRET')) P_().setProperty('SECRET', random_() + random_());
-  if (!P_().getProperty('STORE_ID')) {
-    var f = Drive.Files.create({ name: 'Cavey Storage (не менять вручную)', mimeType: 'application/vnd.google-apps.folder' }, null, { fields: 'id' });
-    P_().setProperty('STORE_ID', f.id);
-  }
-  Drive.Permissions.create({ type: 'user', role: 'reader', emailAddress: sa.client_email }, P_().getProperty('STORE_ID'), { sendNotificationEmail: false });
+  if (!P_().getProperty('STORE_ID')) P_().setProperty('STORE_ID', newStore_());
+  else share_(P_().getProperty('STORE_ID'));
   var q = Drive.About.get({ fields: 'storageQuota' }).storageQuota;
   readToken_();
   console.log('Готово. Свободно на Диске: ' + (q.limit ? Math.round((q.limit - q.usage) / 1e9) + ' ГБ' : 'без лимита'));
+}
+
+function newStore_() {
+  var f = Drive.Files.create({ name: 'Cavey Storage (не менять вручную)', mimeType: 'application/vnd.google-apps.folder' }, null, { fields: 'id' });
+  share_(f.id);
+  return f.id;
+}
+function share_(id) {
+  Drive.Permissions.create({ type: 'user', role: 'reader', emailAddress: P_().getProperty('READER_EMAIL') }, id, { sendNotificationEmail: false });
+}
+
+/** Возвращает библиотеку, снесённую из приложения. Работает, пока старая папка в корзине Диска (30 дней) */
+function wipeUndo() {
+  var w = get_('WIPED');
+  if (!w) throw new Error('Снесённой библиотеки нет');
+  Drive.Files.update({ trashed: false }, w.store);
+  var empty = P_().getProperty('STORE_ID');
+  P_().setProperty('STORE_ID', w.store);
+  P_().deleteProperty('WIPED');
+  Drive.Files.update({ trashed: true }, empty);
+  console.log('Библиотека возвращена. Приложения подхватят её в течение часа');
 }
 
 /** Перед переносом: разрешает импорт и печатает ключ */

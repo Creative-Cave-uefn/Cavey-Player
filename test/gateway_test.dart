@@ -242,6 +242,74 @@ void main() {
       expect(d.accounts.session!.base.toString(), server);
     });
 
+    test('moderation: only owner and moderators, nobody touches the owner', () async {
+      final pw = await passwordProof('mod', testPassword);
+      await gatewayTest(server!, {
+        'run': "saveUser_({id:'id-mod',username:'mod',role:'admin',pw:pwHash_('id-mod',__a[0])});"
+            "saveUser_({id:'id-mod2',username:'mod2',role:'admin'});saveUser_({id:'id-x',username:'x',role:'member'})",
+        'args': [pw],
+      });
+      final owner = (await signedIn()).accounts, mod = (await signedIn('mod')).accounts, friend = (await signedIn('friend')).accounts;
+      await expectLater(friend.listMembers(), _status(403));
+      await expectLater(friend.setMember('id-x', disabled: true), _status(403));
+      await expectLater(friend.removeMember('id-x'), _status(403));
+      await expectLater((friend.session! as GdriveSession).wipe(), _status(403));
+      expect((await mod.listMembers()).length, greaterThan(3));
+      for (final id in ['id-e2e', 'id-mod', 'id-mod2']) {
+        await expectLater(mod.setMember(id, disabled: true), _status(403));
+        await expectLater(mod.removeMember(id), _status(403));
+      }
+      await expectLater(mod.setMember('id-x', role: 'admin'), _status(403));
+      await expectLater(owner.setMember('id-e2e', role: 'member'), _status(403));
+      await expectLater(owner.setMember('id-x', role: 'owner'), _status(403));
+      await mod.setMember('id-friend', disabled: true);
+      await expectLater(friend.session!.sendJson('POST', '/v1/pairings', const {}), _status(401));
+      await owner.setMember('id-friend', disabled: false);
+      await signedIn('friend');
+      await mod.removeMember('id-x');
+      await owner.setMember('id-mod', role: 'member');
+      await expectLater(mod.listMembers(), _status(403));
+    });
+
+    test('move from VPS: the moderator list decides who moderates', () async {
+      await gatewayTest(server!, {'prop': 'IMPORT_KEY', 'value': 'k'});
+      final r = await gatewayTest(server, {
+        'run': "OPEN_.importUsers({key:'k',users:[{id:'m1',username:'mod',role:'member'},{id:'m2',username:'other',role:'admin'}],sessions:[]});"
+            "[get_('U_m1').role,get_('U_m2').role]"
+      });
+      expect(r['result'], ['admin', 'member']);
+      await gatewayTest(server, {'run': "importStop();P_().deleteProperty('U_m1');P_().deleteProperty('U_m2')"});
+    });
+
+    test('wipe: everyone starts empty, old data is not uploaded back, the owner can undo', () async {
+      final a = await signedIn(), b = await signedIn('friend');
+      await a.lib.createHub('e2e@example.com');
+      a.settings.view['storage.id'] = (await a.drive.storeId())!;
+      final oldHub = a.settings.hubId!;
+      await indexed();
+      await b.lib.start();
+      await b.lib.joinHub(oldHub);
+      b.settings.view['storage.id'] = (await b.drive.storeId())!;
+      await a.lib.wipeLibrary((a.accounts.session! as GdriveSession).wipe);
+      expect(a.settings.hubId, isNot(oldHub));
+      expect((await a.drive.listChildren('', a.settings.hubId!)).map((f) => f.name), contains('library.json'));
+      await indexed();
+      // у друга лежит неотправленная правка к старой библиотеке; программу перезапустили
+      await b.accounts.session!.token(force: true);
+      await AppStore.at(b.dir).writeJson('pending_ops.json', [
+        {'op': 'members', 'oid': 'stale', 'm': {'ghost@x.y': 'Ghost'}}
+      ]);
+      await b.lib.start();
+      for (var i = 0; i < 60 && b.settings.hubId != a.settings.hubId; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(b.settings.hubId, a.settings.hubId);
+      expect(b.lib.data.members.containsKey('ghost@x.y'), isFalse);
+      await gatewayTest(server!, {'run': 'wipeUndo()'});
+      await a.accounts.session!.token(force: true);
+      expect((await a.drive.getFile('', oldHub))['id'], oldHub);
+    });
+
     test('old library is trashed only when every file exists in the new store', () async {
       final r = await gatewayTest(server!, {
         'run': '''(function(){

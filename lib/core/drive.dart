@@ -125,6 +125,9 @@ class DriveApi {
   final AccountManager accounts;
   final http.Client _http;
 
+  /// Какое хранилище открыто; null — вопрос не имеет смысла (обычный Диск, сервер)
+  Future<String?> storeId() async => null;
+
   DriveApi(this.accounts, {http.Client? client}) : _http = client ?? (NativeDownload.available ? NativeHttpClient() : http.Client());
 
   /// GET is safe to retry after an abrupt close before HTTP headers arrive.

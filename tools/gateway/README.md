@@ -16,17 +16,19 @@ VPS не нужен. На Диске владельца лежит одна па
 ## Настройка (один раз, владелец)
 
 1. **Сервисный аккаунт.** <https://console.cloud.google.com> → проект, где OAuth-ключи Cavey → APIs & Services → включить
-   **Google Drive API** → IAM & Admin → Service Accounts → Create (`cavey-reader`, роли не давать) → Keys → Add key → JSON.
+   **Google Drive API** → IAM & Admin → Service Accounts → Create (`cavey-reader`, роли в проекте не давать). Включить
+   **IAM Service Account Credentials API**. На самом `cavey-reader` → Principals with access дать владельцу роль
+   **Service Account Token Creator**. Ключ не нужен.
 2. **Скрипт.** Под аккаунтом-владельцем библиотеки: <https://script.google.com> → New project `Cavey Gateway`.
    Project Settings → «Show appsscript.json». Вставить `Code.gs` и `appsscript.json` из этой папки.
 3. **Свойства.** Project Settings → Script properties:
-   `SA_KEY` — содержимое JSON-ключа целиком; `CLIENT_IDS` — OAuth Client ID ПК и Android через запятую.
+   Проект скрипта (GCP) — номер того же проекта. `READER_EMAIL` — почта `cavey-reader`; `MODERATORS` — логины модераторов через запятую; `CLIENT_IDS` — OAuth Client ID ПК и Android через запятую.
 4. Выбрать функцию `setup` → Run → разрешить доступ. В журнале: «Готово. Свободно на Диске: …».
 5. Deploy → New deployment → Web app → Execute as **Me**, Who has access **Anyone** → скопировать адрес `…/exec`.
 6. Triggers → Add trigger → `cleanup`, Time-driven, Day timer.
 
 Обновлять код: Deploy → **Manage deployments** → Edit → New version. Новый deployment даст другой адрес, и приложения его не узнают.
-Файл JSON-ключа после шага 3 удалить с компьютера. `SA_KEY`, `SECRET` и `IMPORT_KEY` никому не показывать.
+`SECRET` и `IMPORT_KEY` никому не показывать.
 
 ## Перенос с VPS
 
@@ -36,6 +38,11 @@ VPS не нужен. На Диске владельца лежит одна па
    Изменённые после первого копирования файлы `copy` обновит на месте.
 4. `users` — аккаунты и входы: люди не входят заново.
 5. `importStop`, выпустить сборку с `CAVEY_SERVER=<адрес …/exec>`. Приложения переключатся сами, очередь «Ожидают загрузки» уйдёт сама.
+
+## Модераторы и снос библиотеки
+
+Владелец и модераторы (роль `admin`) приглашают, закрывают доступ, удаляют аккаунты и сносят библиотеку. Владельца не может тронуть никто,
+модератора меняет и назначает только владелец. Снос убирает папку хранилища в корзину Диска; `wipeUndo` в редакторе вернёт её, пока корзина не очищена (30 дней).
 
 ## Старая незашифрованная библиотека
 

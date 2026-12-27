@@ -128,6 +128,13 @@ class VpsInviteInfo {
   VpsInviteInfo(this.id, this.usesLeft, this.expires, this.email);
 }
 
+/// Участник библиотеки (для списка у владельца и модераторов)
+class VpsMember {
+  final VpsUser user;
+  final bool disabled;
+  VpsMember(this.user, this.disabled);
+}
+
 class VpsAccountManager extends AccountManager {
   static const _secretName = 'vps-account';
   final SecretStore secrets;
@@ -255,6 +262,25 @@ class VpsAccountManager extends AccountManager {
   }
 
   Future<void> revokeInvite(String id) async => session?.send('DELETE', '/v1/invites/$id');
+
+  /// Управление участниками и снос есть только у хранилища на Google Диске
+  bool get canModerate => session is GdriveSession && session!.user.isAdmin;
+
+  /// Можно ли менять этого участника: владельца и себя нельзя, модератора — только владельцу
+  bool canChange(VpsUser u) {
+    final me = session?.user;
+    return me != null && me.isAdmin && u.role != 'owner' && u.id != me.id && (me.role == 'owner' || u.role != 'admin');
+  }
+
+  Future<List<VpsMember>> listMembers() async => [
+        for (final m in (await session!.getJson('/v1/members'))['members'] as List)
+          VpsMember(VpsUser.fromJson(m as Map), m['disabled'] == true)
+      ];
+
+  Future<void> setMember(String id, {bool? disabled, String? role}) => session!
+      .sendJson('PATCH', '/v1/members/$id', {if (disabled != null) 'disabled': disabled, if (role != null) 'role': role});
+
+  Future<void> removeMember(String id) => session!.send('DELETE', '/v1/members/$id');
 
   /// Привязка по QR с уже вошедшего устройства: и вход, и ключ сразу
   Future<void> signInPairing(VpsPairing p) async => _finish(await VpsSession.loginPairing(p.server, p.code), p.key);
