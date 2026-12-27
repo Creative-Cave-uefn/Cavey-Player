@@ -18,12 +18,15 @@ class VpsUser {
   final String email;
   final String name;
   final String role;
-  const VpsUser(this.id, this.username, this.email, this.name, this.role);
+
+  /// Задан ли пароль Cavey (вход без Google)
+  final bool password;
+  const VpsUser(this.id, this.username, this.email, this.name, this.role, [this.password = false]);
 
   factory VpsUser.fromJson(Map j) => VpsUser('${j['id'] ?? ''}', '${j['username'] ?? ''}', '${j['email'] ?? ''}',
-      '${j['name'] ?? ''}', '${j['role'] ?? 'member'}');
+      '${j['name'] ?? ''}', '${j['role'] ?? 'member'}', j['password'] == true);
 
-  Map<String, dynamic> toJson() => {'id': id, 'username': username, 'email': email, 'name': name, 'role': role};
+  Map<String, dynamic> toJson() => {'id': id, 'username': username, 'email': email, 'name': name, 'role': role, 'password': password};
 
   /// Как человек выглядит для остальной программы: почта, а без неё — логин
   String get identity => email.isNotEmpty ? email : username;

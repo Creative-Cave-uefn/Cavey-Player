@@ -97,6 +97,25 @@ void main() {
       expect(jsonDecode('${r['result']}')['status'], 401);
     });
 
+    test('own password: a Google account gets one, changing it needs the old one and signs others out', () async {
+      final a = await signedIn();
+      final inv = await a.accounts.createInvite(uses: 1);
+      final s = await VpsSession.loginGoogle(server!, 'solo@y.z|desktop', invite: inv.token) as GdriveSession;
+      expect(s.user.password, isFalse);
+      await expectLater(s.setPassword('short'), _status(400));
+      await s.setPassword('first password 1');
+      expect(s.user.password, isTrue);
+      final other = await VpsSession.loginPassword(server, 'solo', 'first password 1');
+      expect((other.user.id, other.user.identity), (s.user.id, 'solo@y.z')); // тот же аккаунт, лайки на месте
+      await expectLater(s.setPassword('second password 2'), _status(403));
+      await expectLater(s.setPassword('second password 2', old: 'wrong password 0'), _status(403));
+      await s.setPassword('second password 2', old: 'first password 1');
+      await expectLater(other.token(force: true), _status(401));
+      expect(await s.token(force: true), isNotEmpty);
+      await expectLater(VpsSession.loginPassword(server, 'solo', 'first password 1'), _status(401));
+      expect((await VpsSession.loginPassword(server, 'solo', 'second password 2')).user.id, s.user.id);
+    });
+
     test('refresh survives a lost answer; a disabled account stops at once', () async {
       final s = await VpsSession.loginPassword(server!, 'friend', testPassword);
       final saved = s.credentials;
