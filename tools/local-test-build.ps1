@@ -196,7 +196,8 @@ $defines = @(
     "--dart-define=DISCORD_CLIENT_ID=$($vars['DISCORD_CLIENT_ID'])",
     "--dart-define=SHARE_URL=$($vars['SHARE_URL'])",
     "--dart-define=GOOGLE_CLIENT_ID=$GoogleClientId",
-    "--dart-define=GOOGLE_CLIENT_SECRET=$GoogleClientSecret"
+    "--dart-define=GOOGLE_CLIENT_SECRET=$GoogleClientSecret",
+    "--dart-define=CAVEY_SERVER=https://script.google.com/macros/s/AKfycbxYudFJPjqIl3qzggRy169e4VhSSviKH1AJqyiIHsWR7I4R1zRGZviBxpqZtK5aO5A4/exec"
 )
 # Flutter принимает имя сборки только из трёх чисел, поэтому четвёртое уходит в номер сборки;
 # полная версия попадает в приложение через APP_VERSION

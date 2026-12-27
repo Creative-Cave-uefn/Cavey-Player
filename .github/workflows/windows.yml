@@ -206,8 +206,8 @@ jobs:
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          # С 0.4.6 библиотека живёт на своём сервере Cavey (зашифрованно) вместо Google Диска
-          CAVEY_SERVER: https://server.caveyplayer.pp.ua
+          # Библиотека лежит на Google Диске владельца (зашифрованно), вход и запись — через шлюз tools/gateway
+          CAVEY_SERVER: https://script.google.com/macros/s/AKfycbxYudFJPjqIl3qzggRy169e4VhSSviKH1AJqyiIHsWR7I4R1zRGZviBxpqZtK5aO5A4/exec
         run: |
           # Flutter принимает имя сборки только из трёх чисел: четвёртое (номер тестовой сборки) остаётся в APP_VERSION
           $buildName = (($env:APP_VERSION -split '\.') | Select-Object -First 3) -join '.'
