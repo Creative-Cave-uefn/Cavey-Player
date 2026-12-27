@@ -336,6 +336,8 @@ class _AccountSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final email = services.accounts.primary?.email ?? '';
+    final accounts = services.accounts;
+    final cavey = accounts is VpsAccountManager ? accounts : null;
     return _SettingsScaffold(
       services: services,
       title: 'Аккаунт',
@@ -343,19 +345,30 @@ class _AccountSettings extends StatelessWidget {
         KitGroup(glass: true, children: [
           KitRow(
             title: email.isEmpty ? 'Google' : email,
-            subtitle: 'Подключённый аккаунт Google Drive',
+            subtitle: cavey != null ? 'Аккаунт Cavey · ${cavey.session?.user.username ?? ''}' : 'Подключённый аккаунт Google Drive',
             leading: const _SettingsIcon(Icons.cloud_outlined),
             chevron: false,
           ),
         ]),
         const SizedBox(height: 20),
+        if (cavey != null && cavey.canSetPassword) ...[
+          KitGroup(glass: true, children: [
+            KitRow(
+              title: cavey.hasPassword ? 'Сменить пароль' : 'Задать пароль Cavey',
+              leading: const _SettingsIcon(Icons.password_rounded),
+              onTap: () => showCaveyPassword(context, cavey),
+            ),
+          ]),
+          const SizedBox(height: 20),
+        ],
         if (email.isNotEmpty)
           KitGroup(glass: true, children: [
             KitRow(
-              title: 'Выйти из Google', danger: true, chevron: false,
+              title: cavey != null ? 'Выйти' : 'Выйти из Google', danger: true, chevron: false,
               leading: const Icon(Icons.logout_rounded, color: C.danger),
               onTap: () async {
-                if (!await confirm(context, 'Выйти из Google?', 'Для доступа к общей библиотеке потребуется снова войти.')) return;
+                if (!await confirm(context, cavey != null ? 'Выйти из Cavey?' : 'Выйти из Google?',
+                    cavey != null ? 'Чтобы войти снова, понадобится ключ библиотеки или QR с другого устройства.' : 'Для доступа к общей библиотеке потребуется снова войти.')) return;
                 if (!context.mounted) return;
                 final nav = Navigator.of(context);
                 try {
