@@ -104,10 +104,11 @@ class TrackFacts {
     if (_running) return;
     _running = true;
     _retry?.cancel();
+    var id = '';
     try {
       await _load();
       while (_todo.isNotEmpty) {
-        final id = _todo.keys.first;
+        id = _todo.keys.first;
         final [artist, title, ms] = _todo[id]!;
         final rec = await recording('$artist', '$title', durationMs: (ms as num?)?.toInt());
         final (genres, level) = await _genres('$artist', '$title', rec?.isrc ?? '');
@@ -116,6 +117,9 @@ class TrackFacts {
         await _save();
       }
     } catch (e) {
+      // В конец очереди: трек, на котором база спотыкается, не должен держать остальные
+      final stuck = _todo.remove(id);
+      if (stuck != null) _todo[id] = stuck;
       AppLog.info('Темп и жанр: продолжу позже ($e)');
       _retry = Timer(const Duration(minutes: 10), () => unawaited(run()));
     } finally {

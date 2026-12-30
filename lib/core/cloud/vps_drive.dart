@@ -417,7 +417,11 @@ class VpsDriveApi extends DriveApi {
     final tmp = File('${target.path}.dec.part');
     try {
       await unsealFileInBackground(vault.root, id, part.path, tmp.path);
-    } on FormatException {
+    } on FileSystemException {
+      rethrow; // нет места или файл занят: скачанное цело
+    } catch (_) {
+      // Не сошлась подпись куска — тоже повреждение. Оставить файл нельзя: он уже «скачан целиком»,
+      // и каждая новая попытка спотыкалась бы о него же
       await part.delete();
       throw DriveException(422, 'Файл $id повреждён или зашифрован другим ключом');
     }
