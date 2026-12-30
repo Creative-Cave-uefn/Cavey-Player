@@ -10,6 +10,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
+import '../mobile/mobile_download_foreground.dart';
 
 import '../mobile/mobile_deezer_download.dart';
 import '../mobile/mobile_download_job.dart';
@@ -247,14 +248,17 @@ class MobileDeezerService extends ChangeNotifier {
   Future<void> _pump() async {
     if (_pumping) return;
     _pumping = true;
+    var holdsForeground = false;
     try {
       while (true) {
         final job = _jobs.where((j) => j.state == MobileDeezerState.queued).firstOrNull;
         if (job == null) break;
+        if (!holdsForeground) { holdsForeground = true; unawaited(MobileDownloadForeground.begin('Скачивание из Deezer')); }
         _active = job;
         _cancelRequested = false;
         job.state = MobileDeezerState.running;
         job.status = 'Подготовка…';
+        unawaited(MobileDownloadForeground.note(job.title.isEmpty ? 'Скачивание из Deezer' : job.title));
         try {
           if (!await _changed()) throw StateError(_error);
           if (!_sameAccount(job) || !_folderExists(job.folderId)) throw StateError('Исходный аккаунт или папка недоступны');
@@ -283,6 +287,7 @@ class MobileDeezerService extends ChangeNotifier {
       }
     } finally {
       _pumping = false;
+      if (holdsForeground) unawaited(MobileDownloadForeground.end());
       notifyListeners();
     }
   }

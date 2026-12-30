@@ -434,6 +434,19 @@ class MainActivity : AudioServiceActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         CaveyNet.attach(MethodChannel(messenger, "cavey/net"))
         CaveyAudio.attach(this, messenger)
+        MethodChannel(messenger, "cavey/downloads").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    CaveyDownloadService.start(applicationContext, call.argument<String>("text") ?: "Скачивание…")
+                    result.success(null)
+                }
+                "stop" -> {
+                    CaveyDownloadService.stop(applicationContext)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(messenger, "cavey/ambient").setMethodCallHandler { call, result ->
             when (call.method) {
                 "show" -> {

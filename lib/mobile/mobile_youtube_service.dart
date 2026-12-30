@@ -10,6 +10,7 @@ import '../core/library.dart';
 import '../core/upload_queue.dart';
 import '../core/web_info.dart';
 import 'mobile_download_job.dart';
+import 'mobile_download_foreground.dart';
 
 Future<String> _downloadDigest(String path) async => (await crypto.md5.bind(File(path).openRead()).first).toString();
 
@@ -198,6 +199,7 @@ class MobileYoutubeService extends ChangeNotifier {
   Future<void> _pump() async {
     if (_pumping || _resolving) return;
     _pumping = true;
+    var holdsForeground = false;
     try {
       while (true) {
         MobileDownloadJob? job;
@@ -205,6 +207,7 @@ class MobileYoutubeService extends ChangeNotifier {
           if (item.state == MobileDownloadState.queued) { job = item; break; }
         }
         if (job == null) break;
+        if (!holdsForeground) { holdsForeground = true; unawaited(MobileDownloadForeground.begin('Скачивание с YouTube')); }
         _active = job;
         _cancelRequested = false;
         try {
@@ -214,6 +217,7 @@ class MobileYoutubeService extends ChangeNotifier {
             continue;
           }
           job.state = MobileDownloadState.running;
+          unawaited(MobileDownloadForeground.note(job.title.isEmpty ? 'Скачивание с YouTube' : job.title));
           job.status = 'Подготовка загрузчика…';
           await _changed();
           await _run(job);
@@ -239,6 +243,7 @@ class MobileYoutubeService extends ChangeNotifier {
       }
     } finally {
       _pumping = false;
+      if (holdsForeground) unawaited(MobileDownloadForeground.end());
       notifyListeners();
     }
   }
