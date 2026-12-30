@@ -254,7 +254,7 @@ class CompanyView extends StatelessWidget {
                 Expanded(child: Text('Чарт недели', style: display(20))),
                 if (chart.isNotEmpty)
                   OutlinedButton.icon(
-                    onPressed: () => playTracks(context, services, [for (final e in chart) e.track], 0),
+                    onPressed: () => playTracks(context, services, [for (final e in chart) e.track], 0, source: 'friend'),
                     icon: const Icon(Icons.play_arrow_rounded, size: 18),
                     label: const Text('Слушать'),
                   ),
@@ -307,7 +307,7 @@ class _ListenerCard extends StatelessWidget {
               ]),
             ),
             if (track != null)
-              IconButton(tooltip: 'Включить у себя', onPressed: () => playTracks(context, services, [track], 0), icon: const Icon(Icons.play_circle_outline_rounded, size: 28, color: C.text)),
+              IconButton(tooltip: 'Включить у себя', onPressed: () => playTracks(context, services, [track], 0, source: 'friend'), icon: const Icon(Icons.play_circle_outline_rounded, size: 28, color: C.text)),
             IconButton(
               tooltip: together ? 'Вы в одном джеме' : (member.inJam ? 'Попроситься в джем' : 'Позвать в джем'),
               onPressed: together ? null : () => member.inJam ? jam.requestJoin(member) : jam.invite([member.email]),
@@ -332,7 +332,7 @@ class _ChartRow extends StatelessWidget {
     final t = entry.track;
     final lib = services.library;
     return InkWell(
-      onTap: () => playTracks(context, services, [for (final e in all) e.track], rank - 1),
+      onTap: () => playTracks(context, services, [for (final e in all) e.track], rank - 1, source: 'friend'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
         child: Row(children: [
@@ -407,7 +407,7 @@ class FeedRow extends StatelessWidget {
         if (t == null) return const SizedBox.shrink();
         text = '$who: «${t.title}» — ${t.displayArtist} в любимом';
         icon = Icons.favorite_rounded;
-        onTap = () => playTracks(context, services, [t], 0);
+        onTap = () => playTracks(context, services, [t], 0, source: 'friend');
       case 'share':
         final t = lib.data.tracks[lib.data.resolve('${d['track']}')];
         if (t == null) return const SizedBox.shrink();
@@ -415,7 +415,7 @@ class FeedRow extends StatelessWidget {
         final whom = to.length == 1 ? lib.firstNameOf(to.first) : 'друзьями (${to.length})';
         text = '$who делится «${t.title}» — ${t.displayArtist} с $whom';
         icon = Icons.share_rounded;
-        onTap = () => playTracks(context, services, [t], 0);
+        onTap = () => playTracks(context, services, [t], 0, source: 'friend');
       case 'addpl':
         final name = d['name'];
         final first = (d['tracks'] as List? ?? const []).isEmpty ? null : lib.data.tracks[lib.data.resolve('${(d['tracks'] as List).first}')];

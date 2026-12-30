@@ -173,6 +173,7 @@ class PlayerController extends ChangeNotifier {
 
   int get index => _index;
   set index(int v) {
+    currentByUser = v > _index && v - _index <= userAhead;
     // Прошли вперёд — пользовательские треки заканчиваются по одному; назад или с нуля — очередь снова обычная
     if (v > _index) {
       userAhead = userAhead - (v - _index) < 0 ? 0 : userAhead - (v - _index);
@@ -180,6 +181,24 @@ class PlayerController extends ChangeNotifier {
       userAhead = 0;
     }
     _index = v;
+  }
+
+  /// Текущий трек человек поставил в очередь сам
+  bool currentByUser = false;
+
+  /// Откуда включили то, что играет: playlist, album, list, wave, friend, jam; resume — очередь с прошлого запуска
+  String playSource = 'resume';
+
+  /// Почему сменился трек (для истории прослушиваний), см. Listen.end
+  String _endReason = '';
+  void _ended(String why) {
+    if (_endReason != 'end') _endReason = why; // «доиграл» точнее, чем то, что включили после
+  }
+
+  String takeEndReason() {
+    final r = _endReason;
+    _endReason = '';
+    return r;
   }
 
   /// Пока не null, очередь сама пополняется из него, когда заканчивается
@@ -423,8 +442,11 @@ class PlayerController extends ChangeNotifier {
 
   /// [inOrder] — альбом: «Вперемешку» выключается, чтобы шла последовательность альбома.
   /// Переключатель остаётся рабочим: его можно включить снова
-  Future<void> playTracks(List<Track> list, int start, {String? playlistId, bool inOrder = false}) async {
+  /// [source] — откуда включили, если это не плейлист и не альбом
+  Future<void> playTracks(List<Track> list, int start, {String? playlistId, bool inOrder = false, String? source}) async {
     if (list.isEmpty) return;
+    _ended('new');
+    playSource = source ?? (playlistId != null ? 'playlist' : (inOrder ? 'album' : 'list'));
     if (inOrder) shuffle = false;
     feeder = null; // выбрали что-то сами — волна выключается
     sourcePlaylist = playlistId;
@@ -441,6 +463,7 @@ class PlayerController extends ChangeNotifier {
       index = start;
     }
     userAhead = 0;
+    currentByUser = false;
     await _open();
   }
 
@@ -531,6 +554,9 @@ class PlayerController extends ChangeNotifier {
     _origin = List.of(ids);
     index = 0;
     userAhead = 0;
+    currentByUser = false;
+    playSource = 'wave';
+    _ended('new');
     await _open();
     _topUpFeed();
   }
@@ -972,6 +998,7 @@ class PlayerController extends ChangeNotifier {
       _q = old;
       _outgoing = old;
       _bind(_p);
+      _ended('end');
       _reportHeard(skipped: false); // волна учитывает дослушанный трек, как при обычном переходе
       index = nextIndex;
       cache.touch(nextTrack);
@@ -1225,6 +1252,8 @@ class PlayerController extends ChangeNotifier {
     userAhead = 0;
     _index = idx;
     _queueChanged();
+    currentByUser = false;
+    _ended('jam');
     await _open(at: at > const Duration(milliseconds: 300) ? at : null, play: play);
   }
 
@@ -1247,6 +1276,7 @@ class PlayerController extends ChangeNotifier {
     Future<void>.delayed(const Duration(milliseconds: 60), () {
       if (repeat == RepeatSetting.one) {
         _autoEnd = true;
+        _ended('end');
         unawaited(_open());
       } else {
         unawaited(next(auto: true));
@@ -1257,6 +1287,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> next({bool auto = false}) async {
     if (queue.isEmpty) return;
     _reportHeard(skipped: !auto);
+    if (auto || index + 1 < queue.length || repeat == RepeatSetting.all) _ended(auto ? 'end' : 'skip');
     _autoEnd = auto;
     if (index + 1 < queue.length) {
       index++;
@@ -1277,6 +1308,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     index--;
+    _ended('back');
     await _open();
   }
 
@@ -1286,6 +1318,7 @@ class PlayerController extends ChangeNotifier {
     if (queueIndex > index) _reportHeard(skipped: true);
     final at = queue.indexOf(target); // волна могла убрать треки перед ним
     index = at >= 0 ? at : queueIndex.clamp(0, queue.length - 1);
+    _ended('jump');
     await _open();
     _topUpFeed();
   }

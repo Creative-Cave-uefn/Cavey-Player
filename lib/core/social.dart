@@ -12,6 +12,7 @@ import '../config.dart';
 import 'drive.dart';
 import 'library.dart';
 import 'log.dart';
+import 'listen_history.dart';
 import 'listen_ledger.dart';
 import 'models.dart';
 import 'notices.dart';
@@ -253,6 +254,9 @@ class SocialController extends ChangeNotifier {
   List<Map<String, dynamic>> _myEvents = [];
   /// Свои прослушивания по устройствам; общий итог — [ListenLedger.total]
   late final ListenLedger _ledger = ListenLedger(statsDevice.isNotEmpty ? statsDevice : (deviceId.isNotEmpty ? deviceId : 'pc'));
+
+  /// Каждое прослушивание отдельно — для итогов года; только на этом устройстве
+  late final ListenHistory history = ListenHistory(lib.store.sub('history'));
   String? _tickKey;
   Duration _tickPos = Duration.zero;
   Duration _tickHeard = Duration.zero;
@@ -288,6 +292,7 @@ class SocialController extends ChangeNotifier {
   String? get me => lib.me;
 
   void start() {
+    history.recover();
     lib.onEvent = _addEvent;
     player.addListener(_onPlayer);
     player.position.addListener(_onPosition);
@@ -367,8 +372,10 @@ class SocialController extends ChangeNotifier {
       _tickPos = pos;
       _tickHeard = Duration.zero;
       _countedFor = key;
+      history.stop('');
       return;
     }
+    var heard = Duration.zero;
     if (key != _tickKey) {
       _tickKey = key;
       _tickHeard = Duration.zero;
@@ -377,21 +384,64 @@ class SocialController extends ChangeNotifier {
       if (player.playing && (pos - _tickPos).abs() > const Duration(seconds: 5)) _markDirty();
       final step = listenStep(playing: player.playing, before: _tickPos, now: pos);
       if (step > Duration.zero) {
+        heard = step;
         _ledger.addTime(_day(DateTime.now()), t.id, step.inMilliseconds);
         _tickHeard += step;
         _unsaved = true;
       }
     }
     _tickPos = pos;
+    history.tick(
+      id: t.id,
+      opened: player.openedAt,
+      pos: pos,
+      step: heard,
+      lyrics: player.lyricsOpen.value,
+      takeEnd: player.takeEndReason,
+      about: () => _listenContext(t),
+    );
     if (_countedFor == key || _tickHeard < const Duration(seconds: 30)) return;
     _countedFor = key;
     _ledger.addPlay(_day(DateTime.now()), t.id);
     unawaited(_saveLocal()); // на Диск уйдёт со следующей записью статуса
   }
 
+  /// Обстоятельства прослушивания: чего потом не восстановить
+  Map<String, dynamic> _listenContext(Track t) {
+    final jam = jamInfo?.call();
+    final m = me;
+    final src = jam != null
+        ? 'jam'
+        : player.currentByUser
+            ? 'queue'
+            : (player.feeder != null ? 'wave' : player.playSource);
+    // Друзья, у которых в эту минуту играет то же самое, хотя джема нет
+    final together = [
+      for (final f in members.values)
+        if (f.email != m && f.live && lib.data.resolve(f.now!.trackId) == lib.data.resolve(t.id)) f.email
+    ];
+    return {
+      'u': m,
+      'd': _ledger.device,
+      // Название и исполнитель: трек могут убрать из библиотеки раньше, чем придут итоги
+      'n': t.title,
+      'a': t.displayArtist,
+      if (t.durationMs != null) 'len': t.durationMs,
+      's': src,
+      if (src == 'playlist' && player.sourcePlaylist != null) 'pl': player.sourcePlaylist,
+      if (player.shuffle) 'sh': 1,
+      if (lib.isLiked(t.id)) 'l': 1, // уже в любимом к этому моменту
+      if (pollError != null) 'off': 1,
+      'v': player.volume.round(),
+      if (jam != null) 'j': [for (final x in (jam['m'] as Iterable? ?? const [])) if (x != m) '$x'],
+      if (jam == null && together.isNotEmpty) 'w': together,
+    };
+  }
+
   static String _day(DateTime d) => d.toIso8601String().substring(0, 10);
 
   void _addEvent(Map<String, dynamic> e) {
+    history.event({...e, 'u': me});
     _myEvents.add({...e, 'at': DateTime.now().toUtc().toIso8601String()});
     if (_myEvents.length > 80) _myEvents = _myEvents.sublist(_myEvents.length - 80);
     _eventPending = true;
@@ -470,7 +520,9 @@ class SocialController extends ChangeNotifier {
   }
 
   /// Дописать на устройство всё, что ещё не сохранено: пауза, уход в фон, выход из приложения
-  Future<void> flushLocal() {
+  Future<void> flushLocal() => Future.wait([history.flush(), _flushCounts()]);
+
+  Future<void> _flushCounts() {
     if (!_unsaved || !_localLoaded) return Future.value();
     final saved = _saveLocal();
     if (pollError != null) _refreshMe(); // без сети запись на Диск не обновит профиль — обновляем сами
@@ -847,6 +899,11 @@ class SocialController extends ChangeNotifier {
     final newest = fresh.first.at.isAfter(now) ? now : fresh.first.at;
     lib.settings.noticeSeen = newest.toIso8601String();
     unawaited(lib.saveSettings());
+    for (final n in fresh) {
+      if (n.kind != NoticeKind.share) continue;
+      // Чьи советы заходят: было ли прослушивание после этого, видно по истории
+      history.event({'k': 'got', 'from': n.from, 'ids': n.trackIds, if (n.thingKey != null) 'thing': n.thingKey, 'u': me});
+    }
     for (final n in fresh.take(5).toList().reversed) {
       onFreshNotice?.call(n);
       noticeStream.add(n);
@@ -1018,6 +1075,7 @@ class SocialController extends ChangeNotifier {
 
   /// Событие, которое должно дойти быстро (приглашение в джем): запись на Диск сразу, без отсрочки
   Future<void> emitEvent(Map<String, dynamic> e) async {
+    history.event({...e, 'u': me});
     _myEvents.add({...e, 'at': DateTime.now().toUtc().toIso8601String()});
     if (_myEvents.length > 80) _myEvents = _myEvents.sublist(_myEvents.length - 80);
     _eventPending = true;

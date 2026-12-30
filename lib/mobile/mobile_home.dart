@@ -1350,9 +1350,9 @@ Future<bool> confirm(BuildContext context, String title, String text) async {
   return r == true;
 }
 
-Future<void> playTracks(BuildContext context, MobileServices s, List<Track> tracks, int index) async {
+Future<void> playTracks(BuildContext context, MobileServices s, List<Track> tracks, int index, {String? source}) async {
   try {
-    await s.player.playTracks(tracks, index);
+    await s.player.playTracks(tracks, index, source: source);
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка воспроизведения: $e')));
