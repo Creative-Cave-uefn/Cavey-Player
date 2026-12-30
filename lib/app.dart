@@ -232,6 +232,7 @@ class AppServices {
       player.invalidateStream(id);
       vpsMedia?.invalidate(id);
     });
+    unawaited(downloads.restore());
     late final AppServices app;
     final tray = TrayController(
       player: player,

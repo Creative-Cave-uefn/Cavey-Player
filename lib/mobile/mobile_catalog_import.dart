@@ -32,7 +32,7 @@ class MobileCatalogImport {
       }),
       'expectedSeconds': track.seconds,
       if (cover != null && cover.length <= 8 * 1024 * 1024) 'cover': cover,
-    }));
+    }), timeout: const Duration(minutes: 5));
     final result = jsonDecode(raw ?? '{}') as Map<String, dynamic>;
     switch (result['error']) {
       case 'duration':

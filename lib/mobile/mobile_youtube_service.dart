@@ -48,10 +48,21 @@ class MobileYoutubeService extends ChangeNotifier {
     if (raw is List) {
       for (final item in raw) {
         final job = MobileDownloadJob.fromJson(item);
-        if (job != null && isYoutubeUrl(job.url)) _jobs.add(job);
+        if (job != null && isYoutubeUrl(job.url)) {
+          // Возобновляем прерванные при перезапуске: очередь не должна «молча умирать»
+          if (job.state == MobileDownloadState.interrupted ||
+              job.state == MobileDownloadState.running ||
+              job.state == MobileDownloadState.queued) {
+            job.state = MobileDownloadState.queued;
+            job.status = 'В очереди';
+            job.progress = 0;
+          }
+          _jobs.add(job);
+        }
       }
     }
     try { await _save(); } catch (_) { _queueError = 'Не удалось сохранить очередь на диск'; }
+    unawaited(_pump());
   }
 
   Future<void> _save() => library.store.writeJson('mobile_download_jobs.json',
@@ -91,7 +102,7 @@ class MobileYoutubeService extends ChangeNotifier {
     try {
       final result = await MobileDownloadGate.run(() => _channel.invokeListMethod<dynamic>('resolve', {
         'input': query, 'playlist': playlist,
-      }));
+      }), timeout: const Duration(minutes: 10));
       return (result ?? const []).map(MobileYoutubeEntry.fromJson).whereType<MobileYoutubeEntry>().toList();
     } finally {
       _resolving = false;
@@ -266,7 +277,7 @@ class MobileYoutubeService extends ChangeNotifier {
         try {
           return await _channel.invokeMapMethod<String, dynamic>('download', {'url': job.url});
         } finally { _nativeDownloading = false; }
-      });
+      }, timeout: const Duration(minutes: 30));
       final path = response?['path'];
       if (path is! String || path.isEmpty) throw StateError('Загрузчик не вернул путь к аудиофайлу');
       job.file = path;

@@ -123,10 +123,21 @@ class MobileDeezerService extends ChangeNotifier {
     if (raw is List) {
       for (final item in raw) {
         final job = MobileDeezerJob.fromJson(item);
-        if (job != null) _jobs.add(job);
+        if (job != null) {
+          // Возобновляем прерванные при перезапуске
+          if (job.state == MobileDeezerState.interrupted ||
+              job.state == MobileDeezerState.running ||
+              job.state == MobileDeezerState.queued) {
+            job.state = MobileDeezerState.queued;
+            job.status = 'В очереди';
+            job.progress = 0;
+          }
+          _jobs.add(job);
+        }
       }
     }
     notifyListeners();
+    unawaited(_pump());
   }
 
   Future<void> _save() =>
@@ -304,7 +315,7 @@ class MobileDeezerService extends ChangeNotifier {
       notifyListeners();
       return MobileDeezerDownload.download(_arl, job.trackId,
         quality: _quality, outputDir: dir.path);
-    });
+    }, timeout: const Duration(minutes: 30));
     final file = File(path);
     if (file.parent.parent.path != dir.path || !await file.exists()) {
       throw StateError('Файл не найден после скачивания');
