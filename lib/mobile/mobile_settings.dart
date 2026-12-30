@@ -329,6 +329,68 @@ class _PrivacySettings extends StatelessWidget {
   );
 }
 
+/// Подвязка Last.fm: прослушивания Spotify автоматически попадают в итоги года
+class _LastfmCard extends StatefulWidget {
+  const _LastfmCard({required this.services});
+  final MobileServices services;
+  @override
+  State<_LastfmCard> createState() => _LastfmCardState();
+}
+
+class _LastfmCardState extends State<_LastfmCard> {
+  @override
+  Widget build(BuildContext context) {
+    final user = widget.services.settings.viewOf('lastfm.user', '');
+    return KitGroup(glass: true, children: [
+      KitRow(
+        title: 'Last.fm',
+        subtitle: !kLastFmKeyPresent
+            ? 'Недоступно в этой сборке'
+            : (user.isEmpty ? 'Перенос прослушиваний Spotify в итоги года' : 'Подключён: $user'),
+        leading: const _SettingsIcon(Icons.sync_rounded),
+        onTap: kLastFmKeyPresent ? () => _edit(context, user) : null,
+      ),
+    ]);
+  }
+
+  Future<void> _edit(BuildContext context, String user) async {
+    final c = TextEditingController(text: user);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Last.fm'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Включите Spotify Scrobbling в настройках Last.fm, и прослушивания Spotify сами попадут в итоги года.',
+              style: TextStyle(color: C.muted, fontSize: 13)),
+          const SizedBox(height: 12),
+          TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'Имя пользователя Last.fm')),
+        ]),
+        actions: [
+          if (user.isNotEmpty)
+            TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Отключить', style: TextStyle(color: C.danger))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    c.dispose();
+    if (name == null || !mounted) return;
+    final s = widget.services;
+    try {
+      if (name.isEmpty) {
+        s.settings.view.remove('lastfm.user');
+        await s.library.saveSettings();
+        await s.lastfm.forget();
+      } else {
+        s.settings.view['lastfm.user'] = name;
+        await s.library.saveSettings();
+        await s.lastfm.connect(name);
+      }
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+}
+
 class _AccountSettings extends StatelessWidget {
   const _AccountSettings({required this.services});
   final MobileServices services;
@@ -348,6 +410,8 @@ class _AccountSettings extends StatelessWidget {
             chevron: false,
           ),
         ]),
+        const SizedBox(height: 20),
+        _LastfmCard(services: services),
         const SizedBox(height: 20),
         if (email.isNotEmpty)
           KitGroup(glass: true, children: [

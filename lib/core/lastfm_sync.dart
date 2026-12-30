@@ -19,6 +19,9 @@ import 'package:http/http.dart' as http;
 import '../config.dart';
 import 'log.dart';
 
+/// Есть ли в сборке ключ Last.fm (без него перенос недоступен)
+bool get kLastFmKeyPresent => kLastFmKey.isNotEmpty;
+
 /// Одно прослушивание из Last.fm
 class Scrobble {
   /// Когда, секунды Unix (UTC)

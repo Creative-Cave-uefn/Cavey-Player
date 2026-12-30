@@ -20,6 +20,7 @@ import '../core/models.dart';
 import '../core/player.dart' show PlayerController, RepeatSetting;
 import '../core/social.dart' show Member, formatListened;
 import '../core/wrapped.dart';
+import '../core/lastfm_sync.dart';
 import '../mobile_main.dart';
 import '../ui/theme.dart';
 import 'mobile_ambient.dart';

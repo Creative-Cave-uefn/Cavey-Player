@@ -11,6 +11,7 @@ import '../app.dart';
 import '../config.dart';
 import '../core/audio_format.dart';
 import '../core/cloud/vps_accounts.dart';
+import '../core/lastfm_sync.dart' show kLastFmKeyPresent;
 import '../core/autostart.dart';
 import '../core/log.dart';
 import '../core/notices.dart';
@@ -227,6 +228,8 @@ class _AccountsPageState extends State<AccountsPage> {
               const _DiscordSection(),
               gap,
               const _FastMessagesSection(),
+              gap,
+              const _LastfmSection(),
               // В хранилище Cavey приглашают ссылкой из блока «Аккаунт»; письмо от Google там никто не отправит
               if (accounts is! VpsAccountManager) ...const [gap, LibrarySection(parts: {'invite'})],
               ...keyBlock,
@@ -1719,6 +1722,96 @@ class _TraySwitchesState extends State<_TraySwitches> {
         },
       ),
     ]);
+  }
+}
+
+/// Подвязка Last.fm: автоматический перенос прослушиваний Spotify в итоги года
+class _LastfmSection extends StatefulWidget {
+  const _LastfmSection();
+  @override
+  State<_LastfmSection> createState() => _LastfmSectionState();
+}
+
+class _LastfmSectionState extends State<_LastfmSection> {
+  final _name = TextEditingController();
+  bool _seeded = false;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = Services.of(context);
+    final user = app.settings.viewOf('lastfm.user', '');
+    if (!_seeded) {
+      _seeded = true;
+      _name.text = user;
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Last.fm', style: display(20)),
+      const SizedBox(height: 10),
+      const Text(
+        'Подключите Last.fm — и прослушивания из Spotify сами попадут в итоги года, даже когда Cavey закрыт. '
+        'В настройках Last.fm (last.fm/settings/applications) включите Spotify Scrobbling: тогда Last.fm запишет всё, '
+        'что вы слушаете в Spotify, с любого устройства. Старую историю можно будет добрать импортом выгрузки Spotify.',
+        style: TextStyle(color: C.faint, fontSize: 13, height: 1.45),
+      ),
+      const SizedBox(height: 12),
+      if (!kLastFmKeyPresent)
+        const Text('В этой сборке ключ Last.fm не задан, перенос недоступен.', style: TextStyle(color: C.danger, fontSize: 13))
+      else ...[
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _name,
+              enabled: !_busy,
+              decoration: const InputDecoration(hintText: 'Имя пользователя Last.fm', prefixIcon: Icon(Icons.person_outline_rounded, size: 18)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilledButton(
+            onPressed: _busy ? null : () => _save(app, _name.text.trim()),
+            child: Text(user.isEmpty ? 'Подключить' : 'Обновить'),
+          ),
+        ]),
+        if (user.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Row(children: [
+              Expanded(child: Text('Подключён: $user', style: const TextStyle(color: C.muted, fontSize: 13))),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: C.danger),
+                onPressed: _busy ? null : () => _save(app, ''),
+                child: const Text('Отключить'),
+              ),
+            ]),
+          ),
+      ],
+    ]);
+  }
+
+  Future<void> _save(AppServices app, String name) async {
+    setState(() => _busy = true);
+    try {
+      if (name.isEmpty) {
+        app.settings.view.remove('lastfm.user');
+        await app.lib.saveSettings();
+        await app.lastfm.forget();
+        _name.clear();
+      } else {
+        app.settings.view['lastfm.user'] = name;
+        await app.lib.saveSettings();
+        await app.lastfm.connect(name);
+      }
+    } catch (e) {
+      if (mounted) app.lib.messages.add('Last.fm: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 }
 

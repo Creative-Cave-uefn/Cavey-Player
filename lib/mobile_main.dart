@@ -109,6 +109,9 @@ class MobileServices {
   final MobileYoutubeService youtube;
   final MobileDeezerService deezerDownload;
   final JamController jam;
+
+  /// Автоматический перенос прослушиваний Spotify из подвязанного Last.fm
+  late final LastfmSync lastfm;
   late final MobileSleepTimer sleepTimer = MobileSleepTimer(
     pause: () async {
       if (player.current != null) {
@@ -228,7 +231,7 @@ class MobileServices {
     player.onUserAction = social.onUserAction;
     final web = WebInfoService(store.sub('web'), library);
     TrackFacts(store, web.recording).attach(social);
-    LastfmSync(
+    final lastfm = LastfmSync(
       dir: store.sub('lastfm'),
       user: () => settings.viewOf('lastfm.user', ''),
       cursor: () => int.tryParse(settings.viewOf('lastfm.cursor', '0')) ?? 0,
@@ -236,7 +239,7 @@ class MobileServices {
         settings.view['lastfm.cursor'] = '$v';
         await library.saveSettings();
       },
-    ).start();
+    );
     final preview = PreviewPlayer(player);
     // Скачивание новых треков из интернета делает программа на ПК; на телефоне её нет,
     // поэтому «Моя волна» здесь работает только по готовой библиотеке
@@ -248,8 +251,10 @@ class MobileServices {
     // Скачивание полного аудио из Deezer по ARL-куке: очередь, нативный HTTP, загрузка в библиотеку
     final deezerDownload = MobileDeezerService(library, store.sub('downloads'));
     await deezerDownload.ready;
-    return MobileServices._(
+    final services = MobileServices._(
         store, settings, accounts, drive, library, covers, cache, player, updater,
         lyrics, social, web, preview, wave, youtube, deezerDownload, jam);
+    services.lastfm = lastfm..start();
+    return services;
   }
 }

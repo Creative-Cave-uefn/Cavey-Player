@@ -78,12 +78,14 @@ class _MobileWrappedPage extends StatefulWidget {
 class _MobileWrappedPageState extends State<_MobileWrappedPage> {
   late int year;
   late WrappedStats stats;
+  List<ScrobbleInput> _scrobbles = const [];
 
   @override
   void initState() {
     super.initState();
     year = DateTime.now().year;
     stats = _stats();
+    unawaited(_loadScrobbles());
   }
 
   WrappedStats _stats() {
@@ -93,15 +95,28 @@ class _MobileWrappedPageState extends State<_MobileWrappedPage> {
     final members = s.social.members;
     final mine = me == null ? null : members[me];
     ListenLog log(Member m) => ListenLog(m.plays, m.time);
-    return computeWrapped(year: year,
+    Track? libTrack(String id) {
+      final t = lib.data.tracks[id];
+      return t == null || lib.data.hidden.contains(id) ? null : t;
+    }
+    return computeWrappedWith(year: year,
       me: mine == null ? const ListenLog({}, {}) : log(mine),
       others: {for (final e in members.entries) if (e.key != me) e.key: log(e.value)},
-      track: (id) {
-        final t = lib.data.tracks[id];
-        return t == null || lib.data.hidden.contains(id) ? null : t;
-      },
+      libTrack: libTrack,
       resolve: lib.data.resolve,
+      scrobbles: _scrobbles,
+      match: buildLibMatch(lib.data.tracks, lib.data.hidden, lib.data.resolve),
     );
+  }
+
+  /// Подтягивает прослушивания Spotify из подвязанного Last.fm за выбранный год
+  Future<void> _loadScrobbles() async {
+    final sc = await widget.services.lastfm.yearScrobbles(year);
+    if (!mounted) return;
+    setState(() {
+      _scrobbles = [for (final s in sc) (artist: s.artist, title: s.track, album: s.album, uts: s.uts)];
+      stats = _stats();
+    });
   }
 
   @override
@@ -110,14 +125,14 @@ class _MobileWrappedPageState extends State<_MobileWrappedPage> {
     final tracks = [for (final t in stats.topTracks) t.track];
     final currentYear = DateTime.now().year;
     return KitPage(services: s, title: 'Cavey Wrapped', subtitle: 'Итоги прослушиваний',
-      onRefresh: () async { if (mounted) setState(() => stats = _stats()); },
+      onRefresh: () async { await _loadScrobbles(); },
       slivers: [
         SliverToBoxAdapter(child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: KitSegmented<int>(
             values: [currentYear - 1, currentYear],
             labels: ['${currentYear - 1}', '$currentYear'],
-            value: year, onChanged: (v) => setState(() { year = v; stats = _stats(); }),
+            value: year, onChanged: (v) { setState(() { year = v; stats = _stats(); }); unawaited(_loadScrobbles()); },
           ),
         )),
         if (stats.totalMs == 0 && stats.totalPlays == 0)
