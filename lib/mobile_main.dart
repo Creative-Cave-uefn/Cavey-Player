@@ -37,6 +37,7 @@ import 'core/lyrics.dart';
 import 'core/preview.dart';
 import 'core/social.dart';
 import 'core/track_facts.dart';
+import 'core/lastfm_sync.dart';
 import 'core/wave.dart';
 import 'core/web_info.dart';
 import 'mobile/mobile_ambient.dart';
@@ -227,6 +228,15 @@ class MobileServices {
     player.onUserAction = social.onUserAction;
     final web = WebInfoService(store.sub('web'), library);
     TrackFacts(store, web.recording).attach(social);
+    LastfmSync(
+      dir: store.sub('lastfm'),
+      user: () => settings.viewOf('lastfm.user', ''),
+      cursor: () => int.tryParse(settings.viewOf('lastfm.cursor', '0')) ?? 0,
+      saveCursor: (v) async {
+        settings.view['lastfm.cursor'] = '$v';
+        await library.saveSettings();
+      },
+    ).start();
     final preview = PreviewPlayer(player);
     // Скачивание новых треков из интернета делает программа на ПК; на телефоне её нет,
     // поэтому «Моя волна» здесь работает только по готовой библиотеке

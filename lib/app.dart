@@ -35,6 +35,7 @@ import 'core/library.dart';
 import 'core/lyric_sources.dart';
 import 'core/perf.dart';
 import 'core/track_facts.dart';
+import 'core/lastfm_sync.dart';
 import 'core/log.dart';
 import 'core/lyrics.dart';
 import 'core/player.dart';
@@ -92,6 +93,9 @@ class AppServices {
   /// Перенос старых треков с дисков друзей на диск владельца подписки
   late final LibraryMigration migration;
   late final MediaKeys mediaKeys;
+
+  /// Автоматический перенос прослушиваний Spotify из подвязанного Last.fm
+  late final LastfmSync lastfm;
   late final TaskbarController taskbar;
 
   /// Ссылка caveplayer://track/…, пришедшая при запуске или от второй копии; окно её обрабатывает и очищает
@@ -265,6 +269,15 @@ class AppServices {
     app.migration = LibraryMigration(lib, store);
     app.web = WebInfoService(store.sub('web'), lib);
     TrackFacts(store, app.web.recording).attach(social);
+    app.lastfm = LastfmSync(
+      dir: store.sub('lastfm'),
+      user: () => settings.viewOf('lastfm.user', ''),
+      cursor: () => int.tryParse(settings.viewOf('lastfm.cursor', '0')) ?? 0,
+      saveCursor: (v) async {
+        settings.view['lastfm.cursor'] = '$v';
+        await lib.saveSettings();
+      },
+    )..start();
     // Докачали альбом из Deezer — ставим треки в порядок Deezer (с задержкой: часть файлов ещё может грузиться на Диск)
     downloads.onJobDone = (job) {
       final title = (job.intoAlbum ?? '').trim();
