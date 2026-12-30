@@ -113,12 +113,6 @@ class DownloadService extends ChangeNotifier {
   bool _running = false;
   bool installing = false;
   String toolsVersion = '';
-  bool spotifyBusy = false;
-  bool spotifyConfigured = false;
-  bool spotifyConnected = false;
-  String spotifyAccount = '';
-  String spotifyMessage = '';
-  String spotifyError = '';
   Timer? _notifyTimer;
   _TransferSession? _activeTransfer;
   // Artwork belongs to a separate, bounded lane. A stalled Drive cover
@@ -130,7 +124,7 @@ class DownloadService extends ChangeNotifier {
   DownloadService(this.lib, this.work, {this.cache, this.covers, this.onAudioReplaced,this.alternateHost});
 
   Directory get _toolsDir => Directory('${work.parent.path}${Platform.pathSeparator}tools');
-  bool get busy => _running || installing || spotifyBusy;
+  bool get busy => _running || installing;
 
   void _notify() {
     if(_shuttingDown)return;
@@ -489,65 +483,6 @@ class DownloadService extends ChangeNotifier {
     } finally {
       installing = false;
       await refreshVersion();
-    }
-  }
-
-  Future<void> refreshSpotify() async {
-    if (spotifyBusy) return;
-    try {
-      final value = await _callModule('spotify-status');
-      if (value is Map) {
-        spotifyConfigured = value['configured'] == true;
-        spotifyConnected = value['connected'] == true;
-        spotifyAccount = '${value['account'] ?? ''}';
-      }
-      spotifyError = '';
-    } catch (e) {
-      spotifyError = 'Не удалось проверить Spotify: $e';
-    }
-    notifyListeners();
-  }
-
-  Future<void> loginSpotify(String clientId) async {
-    if (busy) return;
-    spotifyBusy = true;
-    spotifyMessage = 'Открываю страницу входа Spotify…';
-    spotifyError = '';
-    notifyListeners();
-    try {
-      final result = await _callModule('spotify-login',
-          extra: {'clientId': clientId.trim()}, onLog: (line) {
-        spotifyMessage = line;
-        notifyListeners();
-      });
-      spotifyAccount = '$result';
-      spotifyConnected = true;
-      spotifyConfigured = true;
-      spotifyMessage = 'Spotify подключён: $spotifyAccount';
-    } catch (e) {
-      spotifyError = 'Spotify: $e';
-      spotifyMessage = '';
-    } finally {
-      spotifyBusy = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> logoutSpotify() async {
-    if (busy) return;
-    spotifyBusy = true;
-    spotifyError = '';
-    notifyListeners();
-    try {
-      await _callModule('spotify-logout');
-      spotifyConnected = false;
-      spotifyAccount = '';
-      spotifyMessage = 'Spotify отключён.';
-    } catch (e) {
-      spotifyError = 'Не удалось отключить Spotify: $e';
-    } finally {
-      spotifyBusy = false;
-      notifyListeners();
     }
   }
 
