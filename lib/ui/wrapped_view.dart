@@ -86,7 +86,7 @@ Future<void> openWrapped(BuildContext context) async {
   final scrobbles = await scrobblesForWrapped(app.lastfm, kWrappedYear);
   if (!context.mounted) return;
   final stats = wrappedFor(app, scrobbles: scrobbles);
-  return Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
+  await Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
     opaque: true,
     transitionDuration: const Duration(milliseconds: 450),
     reverseTransitionDuration: const Duration(milliseconds: 300),
