@@ -72,7 +72,7 @@ class CompanyPage extends StatelessWidget {
             Expanded(child: Text('Чарт недели', style: display(20))),
             if (chart.isNotEmpty)
               OutlinedButton.icon(
-                onPressed: () => app.player.playTracks([for (final e in chart) e.track], 0),
+                onPressed: () => app.player.playTracks([for (final e in chart) e.track], 0, source: 'friend'),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: const Text('Слушать чарт'),
               ),
@@ -204,7 +204,7 @@ class _ListenerCard extends StatelessWidget {
         // Wrap, а не Row: в узкой панели кнопка не вылезает за рамку, а переносится на вторую строку
         Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (track != null)
-            TextButton(onPressed: () => app.player.playTracks([track], 0), child: const Text('Включить у себя')),
+            TextButton(onPressed: () => app.player.playTracks([track], 0, source: 'friend'), child: const Text('Включить у себя')),
           following
               ? TextButton(onPressed: () => jamTogether(app, member.email), child: Text(jb.label))
               : FilledButton(
@@ -232,7 +232,7 @@ class _ChartRow extends StatelessWidget {
     final t = entry.track;
     return TrackMenuHighlight(key: ValueKey(t.id), builder: (context, menuOpen, changed) => InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () => app.player.playTracks([for (final e in all) e.track], rank - 1),
+      onTap: () => app.player.playTracks([for (final e in all) e.track], rank - 1, source: 'friend'),
       // Правый клик — то же меню, что под «…»
       onSecondaryTapUp: (d) => showTrackMenu(context, t, null, d.globalPosition, onMenuOpenChanged: changed),
       child: Container(
@@ -459,7 +459,7 @@ class _NoticeRow extends StatelessWidget {
                 }
               : track == null
                   ? null
-                  : () => app.player.playTracks([track], 0),
+                  : () => app.player.playTracks([track], 0, source: 'friend'),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
         child: Row(children: [
@@ -582,7 +582,7 @@ class _FeedRow extends StatelessWidget {
         if (t == null) return const SizedBox.shrink();
         text = '$who нравится «${t.title}» — ${t.displayArtist}';
         icon = Icons.favorite_rounded;
-        onTap = () => app.player.playTracks([t], 0);
+        onTap = () => app.player.playTracks([t], 0, source: 'friend');
       case 'share':
         final to = [for (final x in (d['to'] as List? ?? const [])) '$x'];
         final whom = to.length == 1 ? lib.firstNameOf(to.first) : 'друзьями (${to.length})';
@@ -601,7 +601,7 @@ class _FeedRow extends StatelessWidget {
         if (t == null) return const SizedBox.shrink();
         text = '$who делится «${t.title}» — ${t.displayArtist} с $whom';
         icon = Icons.share_rounded;
-        onTap = () => app.player.playTracks([t], 0);
+        onTap = () => app.player.playTracks([t], 0, source: 'friend');
       case 'addpl':
         // В ленте только открытые плейлисты: у них в событии есть название
         final name = d['name'];
@@ -1097,7 +1097,7 @@ class ListenActions extends StatelessWidget {
         void toggleTogether() => unawaited(jamTogether(app, email));
         void playOwn() {
           if (track == null) return;
-          app.player.playTracks([track], 0);
+          app.player.playTracks([track], 0, source: 'friend');
         }
 
         if (dense) {

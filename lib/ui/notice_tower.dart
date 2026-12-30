@@ -286,7 +286,7 @@ class _NoticeCard extends StatelessWidget {
         if (track != null)
           TextButton.icon(
             onPressed: () {
-              app.player.playTracks([track], 0);
+              app.player.playTracks([track], 0, source: 'friend');
               onClose();
             },
             icon: Icon(Icons.play_arrow_rounded, size: 18, color: C.accent),

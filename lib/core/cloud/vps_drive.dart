@@ -164,9 +164,10 @@ class VpsDriveApi extends DriveApi {
     return _stored[id]!;
   }
 
-  Future<Uint8List> _cipherRange(String id, int start, int endExclusive, {bool quick = false}) async {
+  /// [patient] — целый файл в фоне: на медленной сети кусок может идти минуты, обрывать его нельзя
+  Future<Uint8List> _cipherRange(String id, int start, int endExclusive, {bool quick = false, bool patient = false}) async {
     final res = await session.send('GET', '/v1/files/$id/content',
-        headers: {'Range': 'bytes=$start-${endExclusive - 1}'}, timeout: Duration(seconds: quick ? 20 : 60), firstByte: _firstByte);
+        headers: {'Range': 'bytes=$start-${endExclusive - 1}'}, timeout: Duration(seconds: patient ? 300 : (quick ? 20 : 60)), firstByte: patient ? const Duration(seconds: 25) : _firstByte);
     final version = int.tryParse(res.headers['x-cavey-version'] ?? '');
     final known = _stored[id];
     if (version != null && known != null && known.$2 != version) {
@@ -391,15 +392,17 @@ class VpsDriveApi extends DriveApi {
       await part.delete();
       got = 0;
     }
-    const step = 4 * 1024 * 1024;
+    // На телефоне куски меньше и потоков меньше: оборвавшийся кусок качается заново целиком, и на мобильной сети
+    // четыре больших сразу не успевали дойти никогда
+    final step = (Platform.isAndroid ? 1 : 4) * 1024 * 1024, streams = Platform.isAndroid ? 2 : 4;
     // Google отдаёт одно соединение медленно (~1,3 МБ/с), а четыре сразу — больше чем вдвое быстрее. Пишем строго
     // по порядку: на диске всегда лежит целое начало файла, и докачка после обрыва работает как раньше
     final ahead = Queue<(int, Future<Uint8List>)>();
     var next = got;
     while (got < stored) {
-      while (ahead.length < 4 && next < stored) {
+      while (ahead.length < streams && next < stored) {
         final end = min(next + step, stored);
-        final part = _cipherRange(id, next, end);
+        final part = _cipherRange(id, next, end, patient: true);
         part.ignore(); // ошибку увидим, когда дойдёт очередь; если раньше упал другой кусок — она уже не важна
         ahead.add((end - next, part));
         next = end;
@@ -412,24 +415,15 @@ class VpsDriveApi extends DriveApi {
       onProgress?.call(plainSizeOf(got), plainSizeOf(stored));
     }
     final tmp = File('${target.path}.dec.part');
-    final input = await part.open();
-    final out = tmp.openWrite();
     try {
-      if (stored > 0) {
-        final reader = await V2Reader.open(vault.root, id, stored, (a, b) async {
-          await input.setPosition(a);
-          return input.read(b - a);
-        });
-        await for (final p in reader.read(0, reader.plainSize)) {
-          out.add(p);
-        }
-      }
-    } on FormatException {
+      await unsealFileInBackground(vault.root, id, part.path, tmp.path);
+    } on FileSystemException {
+      rethrow; // нет места или файл занят: скачанное цело
+    } catch (_) {
+      // Не сошлась подпись куска — тоже повреждение. Оставить файл нельзя: он уже «скачан целиком»,
+      // и каждая новая попытка спотыкалась бы о него же
       await part.delete();
       throw DriveException(422, 'Файл $id повреждён или зашифрован другим ключом');
-    } finally {
-      await out.close();
-      await input.close();
     }
     if (await target.exists()) await target.delete();
     await tmp.rename(target.path);
@@ -571,7 +565,7 @@ class VpsDriveApi extends DriveApi {
     final sealed = File('${dir.path}${Platform.pathSeparator}object');
     try {
       onStatus?.call('Шифрую файл');
-      await sealFile(vault.root, id, plain, sealed);
+      await sealFileInBackground(vault.root, id, plain.path, sealed.path);
       final size = await sealed.length();
       final sum = (await hash.sha256.bind(sealed.openRead()).first).toString();
       final begin = await session.sendJson('POST', '/v1/uploads', {...spec, 'size': size, 'sha256': sum});

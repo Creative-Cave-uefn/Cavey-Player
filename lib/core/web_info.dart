@@ -406,29 +406,57 @@ class WebInfoService extends ChangeNotifier {
   /// Темп трека (удары в минуту) по Deezer, чтобы фон двигался в такт: быстрые треки — быстрее.
   /// null — Deezer не знает трек или темп. Ответ хранится, повторно не спрашиваем
   Future<double?> bpm(String artist, String title) async {
-    await _load();
-    final key = 'bpm:${_key(artist)}|${_key(title)}';
-    if (_isFresh(key, const Duration(days: 180))) {
-      final v = _value(key);
-      return v is num && v > 0 ? v.toDouble() : null;
-    }
     try {
-      final q = 'artist:"${artist.replaceAll('"', '')}" track:"${title.replaceAll('"', '')}"';
-      final j = await _deezer('/search/track', {'q': q, 'limit': '5'}, true);
-      final list = [for (final x in (j['data'] as List? ?? const [])) if (x is Map) x];
-      if (list.isEmpty) {
-        _put(key, 0);
-        return null;
-      }
-      final id = (list.first['id'] as num?)?.toInt();
-      if (id == null) return null;
-      final t = await _deezer('/track/$id', null, true);
-      final b = (t['bpm'] as num?)?.toDouble() ?? 0;
-      _put(key, b);
-      return b > 0 ? b : null;
+      return (await recording(artist, title))?.bpm;
     } catch (_) {
       return null; // нет сети — спросим в другой раз
     }
+  }
+
+  /// Та самая запись на Deezer: темп и ISRC (международный код записи, по нему её точно находят открытые базы).
+  /// Берём только совпавшую по названию, исполнителю и длительности: первый попавшийся результат поиска бывает
+  /// ремиксом или чужим кавером. null — такой записи нет. Ошибка сети пробрасывается
+  Future<({double? bpm, String isrc})?> recording(String artist, String title, {int? durationMs}) async {
+    await _load();
+    final key = 'rec:${_key(artist)}|${_key(title)}|${durationMs == null ? '' : (durationMs / 1000).round()}';
+    if (_isFresh(key, const Duration(days: 180))) {
+      final v = _value(key);
+      if (v is! Map) return null;
+      return (bpm: (v['b'] as num?)?.toDouble(), isrc: '${v['i'] ?? ''}');
+    }
+    final q = 'artist:"${artist.replaceAll('"', '')}" track:"${title.replaceAll('"', '')}"';
+    final j = await _deezer('/search/track', {'q': q, 'limit': '15'}, true);
+    final id = pickRecording([for (final x in (j['data'] as List? ?? const [])) if (x is Map) x], artist, title, durationMs);
+    if (id == null) {
+      _put(key, 0);
+      return null;
+    }
+    final t = await _deezer('/track/$id', null, true);
+    final b = (t['bpm'] as num?)?.toDouble() ?? 0;
+    final isrc = '${t['isrc'] ?? ''}';
+    _put(key, {if (b > 0) 'b': b, 'i': isrc});
+    return (bpm: b > 0 ? b : null, isrc: isrc);
+  }
+
+  /// Какой результат поиска — та же запись; null — ни один
+  static int? pickRecording(List<Map> found, String artist, String title, int? durationMs) {
+    final a = _normTitle(artist), t = _normTitle(title), full = _key(title);
+    int? best;
+    var bestScore = double.infinity;
+    for (final x in found) {
+      final id = (x['id'] as num?)?.toInt();
+      final who = x['artist'] is Map ? _normTitle('${(x['artist'] as Map)['name'] ?? ''}') : '';
+      if (id == null || who != a || _normTitle('${x['title'] ?? ''}') != t) continue;
+      final sec = (x['duration'] as num?)?.toDouble() ?? 0;
+      final off = durationMs == null || sec <= 0 ? 0.0 : (sec - durationMs / 1000).abs();
+      if (off > 5) continue;
+      final score = off + (_key('${x['title']}') == full ? 0 : 3); // «(Live)» и «(Remix)» — только если точнее нет
+      if (score < bestScore) {
+        bestScore = score;
+        best = id;
+      }
+    }
+    return best;
   }
 
   Future<List<WebTrack>> albumTracks(int albumId) async {

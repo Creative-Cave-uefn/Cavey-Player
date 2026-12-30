@@ -75,7 +75,9 @@ class GdriveSession extends VpsSession {
   // ───────── шлюз ─────────
 
   static Future<GdriveSession> login(String server, Map<String, Object?> body, {http.Client? client}) async {
-    final c = client ?? http.Client();
+    // Тот же клиент, что и после перезапуска. Обычный http.Client на Android отдаёт ответ только целиком,
+    // и ожидание первых байтов обрывало скачивание треков, пока приложение не перезапустят
+    final c = client ?? VpsSession.newClient();
     final base = VpsSession.normalizeServer(server);
     final j = await _post(c, base, body);
     return GdriveSession(base, VpsUser.fromJson(const {}), '', c)..accept(j);

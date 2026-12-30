@@ -37,6 +37,7 @@ import 'core/lyric_sources.dart';
 import 'core/lyrics.dart';
 import 'core/preview.dart';
 import 'core/social.dart';
+import 'core/track_facts.dart';
 import 'core/wave.dart';
 import 'core/web_info.dart';
 import 'mobile/mobile_ambient.dart';
@@ -228,6 +229,7 @@ class MobileServices {
     jam.start();
     player.onUserAction = social.onUserAction;
     final web = WebInfoService(store.sub('web'), library);
+    TrackFacts(store, web.recording).attach(social);
     final preview = PreviewPlayer(player);
     // Скачивание новых треков из интернета делает программа на ПК; на телефоне её нет,
     // поэтому «Моя волна» здесь работает только по готовой библиотеке
