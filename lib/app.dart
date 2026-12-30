@@ -292,7 +292,10 @@ class AppServices {
       return null;
     };
     app.wave = await WaveService.open(store, lib, player, social, app.web, downloads);
-    Updater.beforeExit = tray.dispose;
+    Updater.beforeExit = () async {
+      await social.flushLocal();
+      await tray.dispose();
+    };
     app.mediaKeys = MediaKeys(player, settings)..start();
     unawaited(tray.start());
     // Автозапуск: заново записываем команду, если программу переустановили в другую папку
@@ -419,6 +422,7 @@ class AppServices {
     await Future.wait([
       step('сессия', player.flushSession),
       step('волна', wave.flush),
+      step('статистика', social.flushLocal),
       step('журнал библиотеки', lib.persistForExit),
     ]);
 
