@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  String said((List<String>, String) x) => '${x.$2}: ${x.$1.join(', ')}';
   Map genre(String n, int c) => {'name': n, 'count': c};
 
   test('the most precise level wins, genres go by votes', () {
@@ -21,9 +22,9 @@ void main() {
       'releases': [{'release-group': album}, {'release-group': album}],
       'artist-credit': [{'artist': {'id': 'a', 'genres': [genre('pop', 9)]}}],
     };
-    expect(TrackFacts.pickGenres([rec]), (['rock'], 'album'));
-    expect(TrackFacts.pickGenres([{...rec, 'genres': [genre('punk', 1), genre('emo', 3)]}]), (['emo', 'punk'], 'track'));
-    expect(TrackFacts.pickGenres(const []), (const <String>[], ''));
+    expect(said(TrackFacts.pickGenres([rec])), 'album: rock');
+    expect(said(TrackFacts.pickGenres([{...rec, 'genres': [genre('punk', 1), genre('emo', 3)]}])), 'track: emo, punk');
+    expect(said(TrackFacts.pickGenres(const [])), ': ');
   });
 
   test('the same recording is picked, not the first search result', () {
@@ -51,7 +52,9 @@ void main() {
     }));
     await on.run();
     expect(asked, ['/ws/2/isrc/USRC17607839']);
-    expect((on.known['t']!.bpm, on.known['t']!.genres, on.known['t']!.level), (128.0, ['house'], 'track'));
+    expect(on.known['t']!.bpm, 128.0);
+    expect(on.known['t']!.genres, ['house']);
+    expect(on.known['t']!.level, 'track');
     final again = TrackFacts(store, (a, b, {durationMs}) async => fail('уже известно'), gap: Duration.zero);
     await again.run();
     expect(again.known['t']!.bpm, 128.0);
