@@ -11,6 +11,7 @@ import '../app.dart';
 import '../config.dart';
 import '../core/audio_format.dart';
 import '../core/cloud/vps_accounts.dart';
+import '../core/lastfm_sync.dart' show kLastFmKeyPresent;
 import '../core/autostart.dart';
 import '../core/log.dart';
 import '../core/notices.dart';
@@ -228,21 +229,21 @@ class _AccountsPageState extends State<AccountsPage> {
               gap,
               const _FastMessagesSection(),
               gap,
-              const LibrarySection(parts: {'invite'}),
+              const _LastfmSection(),
+              // В хранилище Cavey приглашают ссылкой из блока «Аккаунт»; письмо от Google там никто не отправит
+              if (accounts is! VpsAccountManager) ...const [gap, LibrarySection(parts: {'invite'})],
               ...keyBlock,
             ],
-          'library' => const [
-              LibrarySection(parts: {'folders'}),
+          'library' => [
+              const LibrarySection(parts: {'folders'}),
               gap,
-              MigrationSection(),
+              // Перенос на диск владельца нужен только при прямой работе с Google Дисками
+              if (accounts is! VpsAccountManager) ...const [MigrationSection(), gap],
+              const _CacheSection(),
               gap,
-              _CacheSection(),
+              const _DownloaderSection(),
               gap,
-              _DownloaderSection(),
-              gap,
-              _SpotifySettingsSection(),
-              gap,
-              LibrarySection(parts: {'leave'}),
+              const LibrarySection(parts: {'leave'}),
             ],
           'notify' => const [_NotifySection()],
           'debug' => const [_DebugSection()],
@@ -1724,6 +1725,96 @@ class _TraySwitchesState extends State<_TraySwitches> {
   }
 }
 
+/// Подвязка Last.fm: автоматический перенос прослушиваний Spotify в итоги года
+class _LastfmSection extends StatefulWidget {
+  const _LastfmSection();
+  @override
+  State<_LastfmSection> createState() => _LastfmSectionState();
+}
+
+class _LastfmSectionState extends State<_LastfmSection> {
+  final _name = TextEditingController();
+  bool _seeded = false;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = Services.of(context);
+    final user = app.settings.viewOf('lastfm.user', '');
+    if (!_seeded) {
+      _seeded = true;
+      _name.text = user;
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Last.fm', style: display(20)),
+      const SizedBox(height: 10),
+      const Text(
+        'Подключите Last.fm — и прослушивания из Spotify сами попадут в итоги года, даже когда Cavey закрыт. '
+        'В настройках Last.fm (last.fm/settings/applications) включите Spotify Scrobbling: тогда Last.fm запишет всё, '
+        'что вы слушаете в Spotify, с любого устройства. Старую историю можно будет добрать импортом выгрузки Spotify.',
+        style: TextStyle(color: C.faint, fontSize: 13, height: 1.45),
+      ),
+      const SizedBox(height: 12),
+      if (!kLastFmKeyPresent)
+        const Text('В этой сборке ключ Last.fm не задан, перенос недоступен.', style: TextStyle(color: C.danger, fontSize: 13))
+      else ...[
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _name,
+              enabled: !_busy,
+              decoration: const InputDecoration(hintText: 'Имя пользователя Last.fm', prefixIcon: Icon(Icons.person_outline_rounded, size: 18)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilledButton(
+            onPressed: _busy ? null : () => _save(app, _name.text.trim()),
+            child: Text(user.isEmpty ? 'Подключить' : 'Обновить'),
+          ),
+        ]),
+        if (user.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Row(children: [
+              Expanded(child: Text('Подключён: $user', style: const TextStyle(color: C.muted, fontSize: 13))),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: C.danger),
+                onPressed: _busy ? null : () => _save(app, ''),
+                child: const Text('Отключить'),
+              ),
+            ]),
+          ),
+      ],
+    ]);
+  }
+
+  Future<void> _save(AppServices app, String name) async {
+    setState(() => _busy = true);
+    try {
+      if (name.isEmpty) {
+        app.settings.view.remove('lastfm.user');
+        await app.lib.saveSettings();
+        await app.lastfm.forget();
+        _name.clear();
+      } else {
+        app.settings.view['lastfm.user'] = name;
+        await app.lib.saveSettings();
+        await app.lastfm.connect(name);
+      }
+    } catch (e) {
+      if (mounted) app.lib.messages.add('Last.fm: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+}
+
 class _DiscordSection extends StatefulWidget {
   const _DiscordSection();
   @override
@@ -1764,111 +1855,6 @@ class _DiscordSectionState extends State<_DiscordSection> {
 }
 
 
-
-/// Spotify account authorization belongs to Library settings, not the download
-/// form. Only the Client ID is configured by the app or supplied by the user;
-/// OAuth tokens and the user's password never pass through this UI.
-class _SpotifySettingsSection extends StatefulWidget {
-  const _SpotifySettingsSection();
-
-  @override
-  State<_SpotifySettingsSection> createState() => _SpotifySettingsSectionState();
-}
-
-class _SpotifySettingsSectionState extends State<_SpotifySettingsSection> {
-  final _clientId = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Services.of(context).downloads.refreshSpotify();
-    });
-  }
-
-  @override
-  void dispose() {
-    _clientId.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dl = Services.of(context).downloads;
-    return ListenableBuilder(
-      listenable: dl,
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Spotify', style: display(20)),
-          const SizedBox(height: 8),
-          Text(
-            dl.spotifyConnected
-                ? 'Подключён: ${dl.spotifyAccount.isEmpty ? 'Spotify' : dl.spotifyAccount}. '
-                  'Можно импортировать свои плейлисты целиком, до 2000 записей.'
-                : 'Подключите Spotify, чтобы импортировать свои плейлисты полностью. '
-                  'Плейлисты других пользователей могут быть ограничены Spotify API.',
-            style: const TextStyle(color: C.muted, fontSize: 13, height: 1.5),
-          ),
-          if (!dl.spotifyConnected && !dl.spotifyConfigured) ...[
-            const SizedBox(height: 12),
-            TextField(
-              controller: _clientId,
-              decoration: const InputDecoration(
-                labelText: 'Spotify Client ID',
-                hintText: 'Client ID из Spotify Developer Dashboard',
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const SelectableText(
-              'Redirect URI: http://127.0.0.1:43811/callback',
-              style: TextStyle(color: C.faint, fontSize: 12),
-            ),
-          ],
-          if (!dl.spotifyConnected && dl.spotifyConfigured) ...[
-            const SizedBox(height: 6),
-            const Text('Client ID уже настроен — вручную вводить не нужно.',
-                style: TextStyle(color: C.faint, fontSize: 12)),
-          ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (dl.spotifyConnected)
-                OutlinedButton.icon(
-                  onPressed: dl.busy ? null : dl.logoutSpotify,
-                  icon: const Icon(Icons.logout, size: 18),
-                  label: const Text('Выйти из Spotify'),
-                )
-              else
-                FilledButton.icon(
-                  onPressed: dl.busy ? null : () => dl.loginSpotify(_clientId.text),
-                  icon: const Icon(Icons.login_rounded, size: 18),
-                  label: const Text('Войти в Spotify'),
-                ),
-              if (dl.spotifyBusy)
-                const SizedBox.square(dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
-            ],
-          ),
-          if (dl.spotifyMessage.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(dl.spotifyMessage,
-                style: const TextStyle(color: C.muted, fontSize: 12)),
-          ],
-          if (dl.spotifyError.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(dl.spotifyError,
-                style: const TextStyle(color: C.danger, fontSize: 12)),
-          ],
-        ],
-      ),
-    );
-  }
-}
 
 class _DownloaderSection extends StatefulWidget {
   const _DownloaderSection();
@@ -1999,6 +1985,10 @@ class _DownloaderSectionState extends State<_DownloaderSection> {
           icon: const Icon(Icons.settings_outlined), label: const Text('Открыть конфиг Deezer'),
         ),
       ]),
+      const SizedBox(height: 8),
+      const Text('Плейлисты Spotify: вставьте ссылку в разделе «Скачать», входить в Spotify не нужно. Плейлист должен открываться по ссылке. '
+          'Список читает Edge или Chrome в фоне, это занимает до минуты.',
+          style: TextStyle(color: C.faint, fontSize: 12, height: 1.4)),
       const SizedBox(height: 8),
       const Text('Deezer требует Python 3.10+. Авторизация заполняется автоматически, если данные включены в сборку. Файл deezer_auth.ini остаётся на устройстве. '
           'Не публикуйте ARL в GitHub. Качество зависит от подписки и доступности релиза.',

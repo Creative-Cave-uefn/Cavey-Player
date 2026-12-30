@@ -87,11 +87,11 @@ class AllTracksPage extends StatelessWidget {
                   icon: Icons.folder_open_rounded,
                   title: 'Здесь будет вся ваша музыка',
                   text: lib.data.sources.isEmpty
-                      ? 'Добавьте папку с музыкой с Google Диска — свою или ту, которой поделился друг.'
-                      : 'В добавленных папках пока нет аудиофайлов. Загрузите музыку на Диск и обновите библиотеку.',
+                      ? 'Загрузите свои файлы или скачайте музыку по ссылке: она появится у всех участников.'
+                      : 'В библиотеке пока нет аудиофайлов. Загрузите свои или скачайте по ссылке.',
                   action: FilledButton(
-                    onPressed: () => NavScope.of(context).go(const Nav('accounts', 'library')),
-                    child: Text(lib.data.sources.isEmpty ? 'Добавить папку' : 'Открыть папки'),
+                    onPressed: () => NavScope.of(context).go(const Nav('download')),
+                    child: const Text('Скачать музыку'),
                   ),
                 ),
         );

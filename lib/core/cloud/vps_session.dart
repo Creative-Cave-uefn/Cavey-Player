@@ -69,7 +69,7 @@ class VpsSession {
   http.Client get client => _http;
 
   /// Соединение живёт между треками: новое (TCP и TLS) добавляет к старту до полусекунды, а стандартные 15 с короче паузы между нажатиями
-  static http.Client _client() => IOClient(HttpClient()..idleTimeout = const Duration(minutes: 3));
+  static http.Client newClient() => IOClient(HttpClient()..idleTimeout = const Duration(minutes: 3));
 
   /// Размер и версия файла в хранилище, если они известны без запроса
   (int, int)? known(String id) => null;
@@ -89,7 +89,7 @@ class VpsSession {
   }
 
   static Future<VpsSession> resume(VpsCredentials c, {http.Client? client}) async => GdriveSession.isGateway(c.server)
-      ? GdriveSession(normalizeServer(c.server), c.user, c.refreshToken, client ?? _client())
+      ? GdriveSession(normalizeServer(c.server), c.user, c.refreshToken, client ?? newClient())
       : VpsSession._(normalizeServer(c.server), c.user, c.refreshToken, client ?? http.Client());
 
   static Future<VpsSession> _login(String server, String path, Map<String, String> body, {http.Client? client}) async {

@@ -445,6 +445,80 @@ WrappedStats computeWrapped({
   );
 }
 
+typedef ScrobbleInput = ({String artist, String title, String album, int uts});
+typedef LibMatch = String? Function(String artist, String title);
+
+String _mkey(String s) => s.toLowerCase().trim();
+
+/// Индекс библиотеки «исполнитель|название» → id: по нему скроббл Last.fm привязывается к своему треку
+LibMatch buildLibMatch(Map<String, Track> tracks, Iterable<String> hidden, String Function(String) resolve) {
+  final skip = hidden.toSet();
+  final index = <String, String>{};
+  for (final e in tracks.entries) {
+    if (skip.contains(e.key)) continue;
+    final t = e.value;
+    index.putIfAbsent('${_mkey(t.artist)}|${_mkey(t.title)}', () => resolve(e.key));
+  }
+  return (artist, title) => index['${_mkey(artist)}|${_mkey(title)}'];
+}
+
+/// Вливает скроббли Last.fm (Spotify) в журнал прослушиваний. Совпавшие с библиотекой идут на её id
+/// (складываются с локальными прослушиваниями), остальные — на синтетический id и показываются по названию,
+/// без обложки. У скроббла нет длительности: берём длительность трека, для неизвестных — [defaultMs].
+({ListenLog log, Map<String, Track> synthetic}) mergeScrobbles({
+  required ListenLog base,
+  required List<ScrobbleInput> scrobbles,
+  required LibMatch match,
+  required Track? Function(String id) libTrack,
+  int defaultMs = 210000,
+}) {
+  final plays = {for (final e in base.plays.entries) e.key: {...e.value}};
+  final time = {for (final e in base.time.entries) e.key: {...e.value}};
+  final synthetic = <String, Track>{};
+  for (final sc in scrobbles) {
+    if (sc.artist.isEmpty || sc.title.isEmpty) continue;
+    final day = wrappedDay(DateTime.fromMillisecondsSinceEpoch(sc.uts * 1000));
+    final libId = match(sc.artist, sc.title);
+    final String id;
+    final int ms;
+    if (libId != null) {
+      id = libId;
+      ms = libTrack(libId)?.durationMs ?? defaultMs;
+    } else {
+      id = 'lastfm:${_mkey(sc.artist)}|${_mkey(sc.title)}';
+      synthetic.putIfAbsent(id,
+          () => Track.fromJson(id, {'t': sc.title, 'a': sc.artist, if (sc.album.isNotEmpty) 'al': sc.album})..durationMs = defaultMs);
+      ms = defaultMs;
+    }
+    (plays[day] ??= {})[id] = (plays[day]![id] ?? 0) + 1;
+    (time[day] ??= {})[id] = (time[day]![id] ?? 0) + ms;
+  }
+  return (log: ListenLog(plays, time), synthetic: synthetic);
+}
+
+/// Итоги года с учётом скробблов Last.fm. [libTrack]/[resolve] — по библиотеке; синтетические треки
+/// (которых в библиотеке нет) подставляются поверх
+WrappedStats computeWrappedWith({
+  required int year,
+  required ListenLog me,
+  Map<String, ListenLog> others = const {},
+  required Track? Function(String id) libTrack,
+  required String Function(String id) resolve,
+  List<ScrobbleInput> scrobbles = const [],
+  LibMatch? match,
+  DateTime? now,
+}) {
+  final merged = mergeScrobbles(base: me, scrobbles: scrobbles, match: match ?? (_, __) => null, libTrack: libTrack);
+  return computeWrapped(
+    year: year,
+    me: merged.log,
+    others: others,
+    track: (id) => merged.synthetic[id] ?? libTrack(id),
+    resolve: (id) => merged.synthetic.containsKey(id) ? id : resolve(id),
+    now: now,
+  );
+}
+
 const monthsShort = ['ЯНВ', 'ФЕВ', 'МАР', 'АПР', 'МАЙ', 'ИЮН', 'ИЮЛ', 'АВГ', 'СЕН', 'ОКТ', 'НОЯ', 'ДЕК'];
 const _monthsGen = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',

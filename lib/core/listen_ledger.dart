@@ -176,6 +176,29 @@ class ListenLedger {
     total = ListenCounts();
   }
 
+  /// Вынимает свои счётчики: их накопили до того, как прочиталась сохранённая копия. При слиянии копий берётся
+  /// большее, и эти первые секунды пропали бы; после слияния их возвращает [addMine]
+  ListenCounts takeMine() {
+    final early = devices.remove(device) ?? ListenCounts();
+    _recount();
+    return early;
+  }
+
+  void addMine(ListenCounts early) {
+    _mine.add(early);
+    _recount();
+  }
+
+  /// Сколько всего насчитало это устройство (мс и прослушивания за всё время). Только растёт, поэтому
+  /// по нему видно, есть ли в чужой копии файла всё, что мы уже отправляли
+  int get mineSize => _size(devices[device]);
+
+  /// То же по разделу `dv` файла с Диска
+  int sizeInFile(Object? dv) => dv is Map ? _size(ListenCounts.fromJson(dv[device])) : 0;
+
+  static int _size(ListenCounts? c) =>
+      c == null ? 0 : [...c.playTotals.values, ...c.timeTotals.values].fold(0, (a, b) => a + b);
+
   Map<String, dynamic> devicesJson() => {
         for (final e in devices.entries)
           if (!e.value.isEmpty) e.key: e.value.toJson(),

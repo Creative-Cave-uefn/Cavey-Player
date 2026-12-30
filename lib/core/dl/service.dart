@@ -111,14 +111,10 @@ class DownloadService extends ChangeNotifier {
   void Function(DownloadJob job)? onJobDone;
   final List<DownloadJob> jobs = [];
   bool _running = false;
+  bool _restoring = false;
+  File get _queueFile => File('${work.path}${Platform.pathSeparator}queue.json');
   bool installing = false;
   String toolsVersion = '';
-  bool spotifyBusy = false;
-  bool spotifyConfigured = false;
-  bool spotifyConnected = false;
-  String spotifyAccount = '';
-  String spotifyMessage = '';
-  String spotifyError = '';
   Timer? _notifyTimer;
   _TransferSession? _activeTransfer;
   // Artwork belongs to a separate, bounded lane. A stalled Drive cover
@@ -130,7 +126,7 @@ class DownloadService extends ChangeNotifier {
   DownloadService(this.lib, this.work, {this.cache, this.covers, this.onAudioReplaced,this.alternateHost});
 
   Directory get _toolsDir => Directory('${work.parent.path}${Platform.pathSeparator}tools');
-  bool get busy => _running || installing || spotifyBusy;
+  bool get busy => _running || installing;
 
   void _notify() {
     if(_shuttingDown)return;
@@ -154,6 +150,65 @@ class DownloadService extends ChangeNotifier {
         'Переустановите полную сборку Cavey или задайте CAVE_DOWNLOADER_EXE.');
   }
 
+  /// Сохраняем незавершённые обычные задания, чтобы очередь пережила перезапуск/краш плеера.
+  /// Замены аудио, «скачать на устройство» и служебные задания не персистим.
+  void _persist() {
+    if (_shuttingDown || _restoring) return;
+    try {
+      final data = [
+        for (final j in jobs)
+          if (j.replaceTrackId == null && j.deviceDir == null && !j.quiet &&
+              j.onTrack == null && j.sourceId.isNotEmpty &&
+              (j.state == JobState.queued || j.state == JobState.running))
+            {
+              'input': j.input, 'sourceId': j.sourceId, 'folderName': j.folderName,
+              'folderId': j.folderId, 'path': j.path, 'makePlaylist': j.makePlaylist,
+              'intoAlbum': j.intoAlbum, 'intoAlbumArtist': j.intoAlbumArtist,
+              'provider': j.provider, 'title': j.title,
+            },
+      ];
+      final f = _queueFile;
+      f.parent.createSync(recursive: true);
+      f.writeAsStringSync(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  /// Восстанавливает очередь после запуска плеера и продолжает скачивание.
+  /// Уже добавленные в прошлый раз треки загрузчик пропустит сам.
+  Future<void> restore() async {
+    if (_shuttingDown) return;
+    _restoring = true;
+    try {
+      final f = _queueFile;
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is! List) return;
+      for (final item in raw.reversed) {
+        if (item is! Map) continue;
+        final input = '${item['input'] ?? ''}'.trim();
+        final sourceId = '${item['sourceId'] ?? ''}';
+        if (input.isEmpty || sourceId.isEmpty) continue;
+        final job = DownloadJob(input, sourceId, '${item['folderName'] ?? 'Cavey'}',
+          folderId: item['folderId'] is String ? item['folderId'] as String : null,
+          path: '${item['path'] ?? ''}',
+          makePlaylist: item['makePlaylist'] != false,
+          intoAlbum: item['intoAlbum'] is String ? item['intoAlbum'] as String : null,
+          intoAlbumArtist: item['intoAlbumArtist'] is String ? item['intoAlbumArtist'] as String : null,
+          provider: item['provider'] is String ? item['provider'] as String : null);
+        job.title = '${item['title'] ?? input}';
+        job.add('Задание восстановлено после перезапуска: уже добавленные треки будут пропущены.');
+        jobs.insert(0, job);
+      }
+    } catch (_) {
+    } finally {
+      _restoring = false;
+    }
+    if (jobs.any((j) => j.state == JobState.queued)) {
+      notifyListeners();
+      _schedulePump();
+    }
+  }
+
   DownloadJob? enqueue(String input, String sourceId,
       {String? folderId, String path = '', bool quiet = false,
        void Function(Track)? onTrack, bool makePlaylist = true, String? intoAlbum, String? intoAlbumArtist, String? deviceDir, String deviceFormat = 'original',String? provider}) {
@@ -165,6 +220,7 @@ class DownloadService extends ChangeNotifier {
       makePlaylist: makePlaylist, intoAlbum: intoAlbum, intoAlbumArtist: intoAlbumArtist, deviceDir: deviceDir, deviceFormat: deviceFormat,provider:provider);
     jobs.insert(0, job);
     notifyListeners();
+    _persist();
     _schedulePump();
     return job;
   }
@@ -266,6 +322,7 @@ class DownloadService extends ChangeNotifier {
       }
     }
     notifyListeners();
+    _persist();
   }
 
   /// Сколько задание может молчать, прежде чем сторож его перезапустит
@@ -376,6 +433,7 @@ class DownloadService extends ChangeNotifier {
     jobs.removeWhere((j) => j.state == JobState.done ||
         j.state == JobState.failed || j.state == JobState.cancelled);
     notifyListeners();
+    _persist();
   }
 
   /// A reset localhost socket is a transport failure, not a missing song.
@@ -461,6 +519,7 @@ class DownloadService extends ChangeNotifier {
           if (!job.cancelRequested) job.add('Ошибка: $e');
         }
         notifyListeners();
+        _persist();
       }
     } finally {
       _running = false;
@@ -489,65 +548,6 @@ class DownloadService extends ChangeNotifier {
     } finally {
       installing = false;
       await refreshVersion();
-    }
-  }
-
-  Future<void> refreshSpotify() async {
-    if (spotifyBusy) return;
-    try {
-      final value = await _callModule('spotify-status');
-      if (value is Map) {
-        spotifyConfigured = value['configured'] == true;
-        spotifyConnected = value['connected'] == true;
-        spotifyAccount = '${value['account'] ?? ''}';
-      }
-      spotifyError = '';
-    } catch (e) {
-      spotifyError = 'Не удалось проверить Spotify: $e';
-    }
-    notifyListeners();
-  }
-
-  Future<void> loginSpotify(String clientId) async {
-    if (busy) return;
-    spotifyBusy = true;
-    spotifyMessage = 'Открываю страницу входа Spotify…';
-    spotifyError = '';
-    notifyListeners();
-    try {
-      final result = await _callModule('spotify-login',
-          extra: {'clientId': clientId.trim()}, onLog: (line) {
-        spotifyMessage = line;
-        notifyListeners();
-      });
-      spotifyAccount = '$result';
-      spotifyConnected = true;
-      spotifyConfigured = true;
-      spotifyMessage = 'Spotify подключён: $spotifyAccount';
-    } catch (e) {
-      spotifyError = 'Spotify: $e';
-      spotifyMessage = '';
-    } finally {
-      spotifyBusy = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> logoutSpotify() async {
-    if (busy) return;
-    spotifyBusy = true;
-    spotifyError = '';
-    notifyListeners();
-    try {
-      await _callModule('spotify-logout');
-      spotifyConnected = false;
-      spotifyAccount = '';
-      spotifyMessage = 'Spotify отключён.';
-    } catch (e) {
-      spotifyError = 'Не удалось отключить Spotify: $e';
-    } finally {
-      spotifyBusy = false;
-      notifyListeners();
     }
   }
 

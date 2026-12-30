@@ -4,12 +4,20 @@ import 'dart:async';
 /// rather than letting one provider fail with a spurious busy error.
 class MobileDownloadGate {
   static Future<void> _tail = Future<void>.value();
-  static Future<T> run<T>(Future<T> Function() task) async {
+  static Future<T> run<T>(Future<T> Function() task, {Duration? timeout}) async {
     final previous = _tail;
     final done = Completer<void>();
     _tail = done.future;
     await previous;
-    try { return await task(); } finally { done.complete(); }
+    final f = task();
+    // Если задача зависла и мы отвалимся по таймауту, её поздняя ошибка
+    // не должна всплыть как необработанная
+    unawaited(f.then<void>((_) {}, onError: (_, __) {}));
+    try {
+      return await (timeout == null ? f : f.timeout(timeout));
+    } finally {
+      done.complete();
+    }
   }
 }
 

@@ -31,6 +31,7 @@ application.set(f"{{{ANDROID}}}icon", "@mipmap/ic_launcher")
 # Установка обновлений из приложения
 for perm in ("android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.WAKE_LOCK",
              "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+             "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
              "android.permission.POST_NOTIFICATIONS"):
     if perm not in permissions:
         root.insert(0, ET.Element("uses-permission", {f"{{{ANDROID}}}name": perm}))
@@ -60,6 +61,13 @@ if not any(x.get(f"{{{ANDROID}}}name") == "com.ryanheise.audioservice.AudioServi
     })
     f = ET.SubElement(rcv, "intent-filter")
     ET.SubElement(f, "action", {f"{{{ANDROID}}}name": "android.intent.action.MEDIA_BUTTON"})
+# Foreground-сервис на время очереди загрузок: не даёт Android усыпить/убить приложение в фоне
+if not any(x.get(f"{{{ANDROID}}}name") == "app.cavey.cave_player.CaveyDownloadService" for x in application.findall("service")):
+    ET.SubElement(application, "service", {
+        f"{{{ANDROID}}}name": "app.cavey.cave_player.CaveyDownloadService",
+        f"{{{ANDROID}}}foregroundServiceType": "dataSync",
+        f"{{{ANDROID}}}exported": "false",
+    })
 # Вход через браузер: возврат в приложение по схеме из Android Client ID (если он задан)
 import os
 cid = os.environ.get("GOOGLE_ANDROID_CLIENT_ID", "").strip()
@@ -150,6 +158,7 @@ cp tool/android/CaveyAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/
 cp tool/android/CaveyRuntimeDiagnostics.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyRuntimeDiagnostics.kt
 cp tool/android/CaveyLocalAudio.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyLocalAudio.kt
 cp tool/android/CaveyDeezer.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyDeezer.kt
+cp tool/android/CaveyDownloadService.kt android/app/src/main/kotlin/app/cavey/cave_player/CaveyDownloadService.kt
 mkdir -p android/app/src/main/assets/cavey_diagnostics
 cp tool/android/runtime_diagnostics.py tool/android/local_audio_tags.py tool/android/deezer_bridge.py test/fixtures/a.mp3 test/fixtures/c.flac android/app/src/main/assets/cavey_diagnostics/
 python3 tool/build_diagnostic_python.py android/app/src/main/assets/cavey_diagnostics/dependencies.zip

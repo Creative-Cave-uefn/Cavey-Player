@@ -37,6 +37,8 @@ import 'core/lyric_sources.dart';
 import 'core/lyrics.dart';
 import 'core/preview.dart';
 import 'core/social.dart';
+import 'core/track_facts.dart';
+import 'core/lastfm_sync.dart';
 import 'core/wave.dart';
 import 'core/web_info.dart';
 import 'mobile/mobile_ambient.dart';
@@ -110,6 +112,9 @@ class MobileServices {
   final JamController jam;
   late final ConnectController connect;
   late final AppLifecycleListener _connectWake;
+
+  /// Автоматический перенос прослушиваний Spotify из подвязанного Last.fm
+  late final LastfmSync lastfm;
   late final MobileSleepTimer sleepTimer = MobileSleepTimer(
     pause: () async {
       if (player.current != null) {
@@ -228,6 +233,16 @@ class MobileServices {
     jam.start();
     player.onUserAction = social.onUserAction;
     final web = WebInfoService(store.sub('web'), library);
+    TrackFacts(store, web.recording).attach(social);
+    final lastfm = LastfmSync(
+      dir: store.sub('lastfm'),
+      user: () => settings.viewOf('lastfm.user', ''),
+      cursor: () => int.tryParse(settings.viewOf('lastfm.cursor', '0')) ?? 0,
+      saveCursor: (v) async {
+        settings.view['lastfm.cursor'] = '$v';
+        await library.saveSettings();
+      },
+    );
     final preview = PreviewPlayer(player);
     // Скачивание новых треков из интернета делает программа на ПК; на телефоне её нет,
     // поэтому «Моя волна» здесь работает только по готовой библиотеке
@@ -275,6 +290,7 @@ class MobileServices {
         if (at != null && DateTime.now().difference(at) > const Duration(minutes: 1)) unawaited(connect.discover());
       },
     );
+    services.lastfm = lastfm..start();
     return services;
   }
 }

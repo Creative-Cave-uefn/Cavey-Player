@@ -17,6 +17,7 @@ import '../core/models.dart';
 import '../core/player.dart' show QueueFeeder;
 import '../core/social.dart' show Member;
 import '../core/wrapped.dart';
+import '../core/lastfm_sync.dart';
 import 'ambient.dart' show AmbientScope;
 import 'aura.dart';
 import 'capped_ticker.dart';
@@ -51,32 +52,41 @@ bool wrappedFlag(AppServices app) => app.settings.viewOf(kWrappedFlag, '1') == '
 bool wrappedEnabled(AppServices app) => wrappedFlag(app) && wrappedSeason(DateTime.now());
 
 /// Считает итоги по своему файлу статуса и файлам компании
-WrappedStats wrappedFor(AppServices app, {int? year}) {
+WrappedStats wrappedFor(AppServices app, {int? year, List<ScrobbleInput> scrobbles = const []}) {
   final y = year ?? kWrappedYear;
   final me = app.lib.me;
   final members = app.social.members;
   final mine = me == null ? null : members[me];
   ListenLog log(Member m) => ListenLog(m.plays, m.time);
-  return computeWrapped(
+  Track? libTrack(String id) {
+    final t = app.lib.data.tracks[id];
+    return t == null || app.lib.data.hidden.contains(id) ? null : t;
+  }
+  return computeWrappedWith(
     year: y,
     me: mine == null ? const ListenLog({}, {}) : log(mine),
     others: {
       for (final e in members.entries)
         if (e.key != me) e.key: log(e.value),
     },
-    track: (id) {
-      final t = app.lib.data.tracks[id];
-      return t == null || app.lib.data.hidden.contains(id) ? null : t;
-    },
+    libTrack: libTrack,
     resolve: app.lib.data.resolve,
+    scrobbles: scrobbles,
+    match: buildLibMatch(app.lib.data.tracks, app.lib.data.hidden, app.lib.data.resolve),
   );
 }
 
+/// Прослушивания Spotify из подвязанного Last.fm за год — в виде, который понимает [wrappedFor]
+Future<List<ScrobbleInput>> scrobblesForWrapped(LastfmSync lastfm, int year) async =>
+    [for (final s in await lastfm.yearScrobbles(year)) (artist: s.artist, title: s.track, album: s.album, uts: s.uts)];
+
 /// Открывает Wrapped поверх всего окна
-Future<void> openWrapped(BuildContext context) {
+Future<void> openWrapped(BuildContext context) async {
   final app = Services.of(context);
-  final stats = wrappedFor(app);
-  return Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
+  final scrobbles = await scrobblesForWrapped(app.lastfm, kWrappedYear);
+  if (!context.mounted) return;
+  final stats = wrappedFor(app, scrobbles: scrobbles);
+  await Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
     opaque: true,
     transitionDuration: const Duration(milliseconds: 450),
     reverseTransitionDuration: const Duration(milliseconds: 300),

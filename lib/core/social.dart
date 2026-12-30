@@ -12,6 +12,7 @@ import '../config.dart';
 import 'drive.dart';
 import 'library.dart';
 import 'log.dart';
+import 'listen_history.dart';
 import 'listen_ledger.dart';
 import 'models.dart';
 import 'notices.dart';
@@ -214,13 +215,19 @@ class ChartEntry {
   ChartEntry(this.track, this.plays, this.listeners);
 }
 
-/// Е5: окно вернулось из свёрнутого состояния — сразу обновляем статусы
+/// Е5: окно вернулось из свёрнутого состояния — сразу обновляем статусы. Ушло в фон — сохраняем статистику:
+/// свёрнутое приложение Android может закрыть без предупреждения
 class _ResumeWatcher with WidgetsBindingObserver {
   final VoidCallback onResume;
-  _ResumeWatcher(this.onResume);
+  final VoidCallback onAway;
+  _ResumeWatcher(this.onResume, this.onAway);
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) onResume();
+    if (state == AppLifecycleState.resumed) {
+      onResume();
+    } else if (state != AppLifecycleState.inactive) {
+      onAway();
+    }
   }
 }
 
@@ -237,8 +244,8 @@ class SocialController extends ChangeNotifier {
   /// В какой папке лежит [_myFileId]: писать свой файл можно только в текущую cave-data
   String? _myFileFolder;
 
-  /// Для какой библиотеки собраны сведения о файлах: сменили библиотеку — всё собираем заново
-  String? _hubSeen;
+  /// Для какой библиотеки и какого аккаунта собраны сведения и прослушивания: сменили — всё собираем заново
+  ({String hub, String me})? _profile;
   bool _loadedMine = false;
 
   /// Своя история уже подтянулась с Диска (а с ней и друзья)
@@ -247,6 +254,9 @@ class SocialController extends ChangeNotifier {
   List<Map<String, dynamic>> _myEvents = [];
   /// Свои прослушивания по устройствам; общий итог — [ListenLedger.total]
   late final ListenLedger _ledger = ListenLedger(statsDevice.isNotEmpty ? statsDevice : (deviceId.isNotEmpty ? deviceId : 'pc'));
+
+  /// Каждое прослушивание отдельно — для итогов года; только на этом устройстве
+  late final ListenHistory history = ListenHistory(lib.store.sub('history'));
   String? _tickKey;
   Duration _tickPos = Duration.zero;
   Duration _tickHeard = Duration.zero;
@@ -259,6 +269,12 @@ class SocialController extends ChangeNotifier {
   bool _writing = false;
   bool _dirty = false;
 
+  /// Когда не удалась последняя запись на Диск
+  DateTime? _writeFailed;
+
+  /// Сколько своих прослушиваний уже лежало в файле на Диске (см. [ListenLedger.mineSize])
+  int _sentMine = 0;
+
   /// Для раздела «Компания»: когда статусы обновлялись и что пошло не так
   DateTime? lastPoll;
   DateTime? lastWrite;
@@ -268,6 +284,15 @@ class SocialController extends ChangeNotifier {
   String? _lastTrack;
   String? _countedFor;
 
+  /// Трек засчитан как прослушанный: пора узнать его темп и жанр
+  void Function(Track track)? onListened;
+
+  /// Самые слушаемые мной треки, частые первыми
+  List<Track> get myMostPlayed {
+    final all = _ledger.total.playTotals.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    return [for (final e in all) if (lib.data.tracks[lib.data.resolve(e.key)] case final t?) t];
+  }
+
   /// Пока true, прослушивания не засчитываются (отрывки в Cavey Wrapped не должны накручивать статистику)
   bool countingMuted = false;
 
@@ -276,6 +301,7 @@ class SocialController extends ChangeNotifier {
   String? get me => lib.me;
 
   void start() {
+    history.recover();
     lib.onEvent = _addEvent;
     player.addListener(_onPlayer);
     player.position.addListener(_onPosition);
@@ -290,11 +316,11 @@ class SocialController extends ChangeNotifier {
       if (hidden && !player.playing && DateTime.now().difference(lastPoll ?? DateTime(2000)) < gap) return;
       unawaited(poll());
     });
-    _resume = _ResumeWatcher(() => unawaited(poll()));
+    _resume = _ResumeWatcher(() => unawaited(poll()), () => unawaited(flushLocal()));
     WidgetsBinding.instance.addObserver(_resume!);
     _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(flushLocal());
       if (player.mirroring || (!player.playing && jamInfo?.call() == null)) return;
-      unawaited(_saveLocal());
       if (DateTime.now().difference(lastWrite ?? DateTime(2000)) >= statusHeartbeat) _markDirty();
     });
     unawaited(poll());
@@ -333,6 +359,7 @@ class SocialController extends ChangeNotifier {
   }
 
   void _onPlayer() {
+    if (!player.playing) unawaited(flushLocal()); // пауза: дальше приложение могут закрыть в любой момент
     if (player.mirroring) return; // играет другое моё устройство, статус пишет оно
     final id = player.current?.id;
     if (id != _lastTrack) {
@@ -354,8 +381,10 @@ class SocialController extends ChangeNotifier {
       _tickPos = pos;
       _tickHeard = Duration.zero;
       _countedFor = key;
+      history.stop('');
       return;
     }
+    var heard = Duration.zero;
     if (key != _tickKey) {
       _tickKey = key;
       _tickHeard = Duration.zero;
@@ -364,24 +393,70 @@ class SocialController extends ChangeNotifier {
       if (player.playing && (pos - _tickPos).abs() > const Duration(seconds: 5)) _markDirty();
       final step = listenStep(playing: player.playing, before: _tickPos, now: pos);
       if (step > Duration.zero) {
+        heard = step;
         _ledger.addTime(_day(DateTime.now()), t.id, step.inMilliseconds);
         _tickHeard += step;
+        _unsaved = true;
       }
     }
     _tickPos = pos;
+    history.tick(
+      id: t.id,
+      opened: player.openedAt,
+      pos: pos,
+      step: heard,
+      lyrics: player.lyricsOpen.value,
+      takeEnd: player.takeEndReason,
+      about: () => _listenContext(t),
+    );
     if (_countedFor == key || _tickHeard < const Duration(seconds: 30)) return;
     _countedFor = key;
     _ledger.addPlay(_day(DateTime.now()), t.id);
+    onListened?.call(t);
     unawaited(_saveLocal()); // на Диск уйдёт со следующей записью статуса
+  }
+
+  /// Обстоятельства прослушивания: чего потом не восстановить
+  Map<String, dynamic> _listenContext(Track t) {
+    final jam = jamInfo?.call();
+    final m = me;
+    final src = jam != null
+        ? 'jam'
+        : player.currentByUser
+            ? 'queue'
+            : (player.feeder != null ? 'wave' : player.playSource);
+    // Друзья, у которых в эту минуту играет то же самое, хотя джема нет
+    final together = [
+      for (final f in members.values)
+        if (f.email != m && f.live && lib.data.resolve(f.now!.trackId) == lib.data.resolve(t.id)) f.email
+    ];
+    return {
+      'u': m,
+      'd': _ledger.device,
+      // Название и исполнитель: трек могут убрать из библиотеки раньше, чем придут итоги
+      'n': t.title,
+      'a': t.displayArtist,
+      if (t.durationMs != null) 'len': t.durationMs,
+      's': src,
+      if (src == 'playlist' && player.sourcePlaylist != null) 'pl': player.sourcePlaylist,
+      if (player.shuffle) 'sh': 1,
+      if (lib.isLiked(t.id)) 'l': 1, // уже в любимом к этому моменту
+      if (pollError != null) 'off': 1,
+      'v': player.volume.round(),
+      if (jam != null) 'j': [for (final x in (jam['m'] as Iterable? ?? const [])) if (x != m) '$x'],
+      if (jam == null && together.isNotEmpty) 'w': together,
+    };
   }
 
   static String _day(DateTime d) => d.toIso8601String().substring(0, 10);
 
   void _addEvent(Map<String, dynamic> e) {
+    history.event({...e, 'u': me});
     _myEvents.add({...e, 'at': DateTime.now().toUtc().toIso8601String()});
     if (_myEvents.length > 80) _myEvents = _myEvents.sublist(_myEvents.length - 80);
     _eventPending = true;
     _markDirty(soon: true);
+    unawaited(_saveLocal()); // без сети событие дождётся её и после перезапуска
     _refreshMe();
   }
 
@@ -427,29 +502,80 @@ class SocialController extends ChangeNotifier {
   // ---------- копия на устройстве ----------
 
   static const _localName = 'my_status.json';
-  bool _localLoaded = false;
-  bool _savingLocal = false;
 
-  /// На Диск статистика уходит не каждые 30 секунд, поэтому между записями храним её здесь: сбой ничего не отнимет
+  /// Копии для других библиотек и аккаунтов: «библиотека|почта» → данные. Сменили библиотеку или вошли под другим
+  /// именем без сети — неотправленное ждёт здесь и подтянется, когда человек вернётся
+  static const _archiveName = 'my_status_other.json';
+  bool _localLoaded = false;
+
+  /// Есть прослушанное, которого ещё нет в копии на устройстве
+  bool _unsaved = false;
+  Future<void> _archiving = Future.value();
+
+  static String _profileKey(Object? hub, Object? me) => '$hub|$me';
+
+  /// На Диск статистика уходит не каждые 30 секунд, поэтому между записями храним её здесь: сбой ничего не отнимет.
+  /// Подписываем копию тем, чьи это данные, а не тем, что сейчас в настройках: библиотеку могли только что отключить
   Future<void> _saveLocal() async {
-    if (!_localLoaded || _savingLocal || me == null) return;
-    _savingLocal = true;
+    final p = _profile;
+    if (!_localLoaded || p == null) return;
+    _unsaved = false;
     try {
-      await lib.store.writeJson(_localName, {'hub': lib.settings.hubId, 'me': me, 'data': _myJson()});
+      // Снимок берётся сразу, а записи в файл идут по очереди: последняя всегда самая полная
+      await lib.store.writeJson(_localName, {'hub': p.hub, 'me': p.me, 'data': _myJson()});
     } catch (e) {
+      _unsaved = true;
       AppLog.warn('Статистика не сохранилась на устройстве', e);
-    } finally {
-      _savingLocal = false;
     }
   }
 
+  /// Дописать на устройство всё, что ещё не сохранено: пауза, уход в фон, выход из приложения
+  Future<void> flushLocal() => Future.wait([history.flush(), _flushCounts()]);
+
+  Future<void> _flushCounts() {
+    if (!_unsaved || !_localLoaded) return Future.value();
+    final saved = _saveLocal();
+    if (pollError != null) _refreshMe(); // без сети запись на Диск не обновит профиль — обновляем сами
+    return saved;
+  }
+
+  Future<void> _archive(String key, Map<dynamic, dynamic> data) => _archiving = _archiving.then((_) async {
+        try {
+          final j = await lib.store.readJson(_archiveName);
+          final all = j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{};
+          final old = all[key];
+          if (old is Map && '${old['updated']}'.compareTo('${data['updated']}') >= 0) return;
+          all[key] = data;
+          await lib.store.writeJson(_archiveName, all);
+        } catch (e) {
+          AppLog.warn('Статистика прежней библиотеки не сохранилась', e);
+        }
+      });
+
   Future<void> _loadLocal() async {
-    if (_localLoaded) return;
+    final p = _profile;
+    if (_localLoaded || p == null) return;
+    final key = _profileKey(p.hub, p.me);
     final j = await lib.store.readJson(_localName);
+    final data = j is Map ? j['data'] : null;
+    final same = j is Map && _profileKey(j['hub'], j['me']) == key;
+    // Копия от другой библиотеки или аккаунта: откладываем, иначе следующая запись её затрёт
+    if (j is Map && data is Map && !same && j['hub'] != null && j['me'] != null) {
+      await _archive(_profileKey(j['hub'], j['me']), data);
+    }
+    await _archiving;
+    final archive = await lib.store.readJson(_archiveName);
+    if (_profile != p) return; // пока читали, библиотеку сменили
+    final early = _ledger.takeMine();
+    if (same && data is Map) _mergeMine(data);
+    final kept = archive is Map ? archive[key] : null;
+    if (kept is Map) _mergeMine(kept);
+    _ledger.addMine(early);
     _localLoaded = true;
-    if (j is! Map || j['hub'] != lib.settings.hubId || j['me'] != me || j['data'] is! Map) return;
-    _mergeMine(j['data'] as Map);
-    _markDirty();
+    if ((same && data is Map) || kept is Map) {
+      _markDirty();
+      _refreshMe(); // без сети своя статистика и итоги тоже должны быть видны
+    }
   }
 
   /// Своя история (с Диска или с этого устройства) объединяется с накопленной; повторное чтение ничего не удваивает
@@ -471,15 +597,21 @@ class SocialController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Библиотеку сменили (переезд, подключение к другой, отключение): файлы старой cave-data больше не наши.
+  /// Библиотеку сменили (переезд, подключение к другой, отключение) или вошли под другим аккаунтом:
+  /// файлы старой cave-data больше не наши.
   /// Без этого статус до перезапуска писался бы в файл старой библиотеки
   void _checkHub() {
-    final hub = lib.settings.hubId;
-    if (hub == _hubSeen) return;
-    final changed = _hubSeen != null;
-    _hubSeen = hub;
-    if (!changed) return; // первый запуск: сбрасывать нечего
-    AppLog.info('Статусы: библиотека сменилась, свой файл в cave-data ищу заново');
+    final hub = lib.settings.hubId, m = me;
+    if (hub == null || m == null) return;
+    final old = _profile, now = (hub: hub, me: m);
+    if (old == now) return;
+    _profile = now;
+    if (old == null) return; // первый запуск: сбрасывать нечего
+    AppLog.info('Статусы: библиотека или аккаунт сменились, свой файл в cave-data ищу заново');
+    // Прослушанное без сети могло ещё не уйти на Диск — откладываем, а не выбрасываем
+    if (_localLoaded) unawaited(_archive(_profileKey(old.hub, old.me), _myJson()));
+    _unsaved = false;
+    _sentMine = 0;
     _myFileId = null;
     _myFileFolder = null;
     _loadedMine = false;
@@ -537,6 +669,7 @@ class SocialController extends ChangeNotifier {
     _dirty = false;
     try {
       final body = jsonEncode(_myJson());
+      final sent = _ledger.mineSize;
       final folder = await lib.dataFolder();
       // Папку cave-data сменили (своя папка в настройках или сброс): старый файл не трогаем, пишем в новую
       if (_myFileId != null && _myFileFolder != folder) _forgetMyFile('cave-data сменилась');
@@ -560,6 +693,8 @@ class SocialController extends ChangeNotifier {
       });
       if (lastWrite == null) AppLog.info('Статус сохранён в cave-data');
       lastWrite = DateTime.now();
+      _writeFailed = null;
+      _sentMine = sent;
       unawaited(_saveLocal());
       if (player.playing) otherDevice = null; // теперь играем здесь
       _refreshMe();
@@ -568,7 +703,8 @@ class SocialController extends ChangeNotifier {
         onWritten?.call();
       }
     } catch (e) {
-      _dirty = true;
+      _dirty = true; // повторит poll(), когда связь вернётся
+      _writeFailed = DateTime.now();
       AppLog.warn('Не удалось сохранить статус', e);
     } finally {
       _writing = false;
@@ -631,7 +767,9 @@ class SocialController extends ChangeNotifier {
             _myFileId = f.id;
             _myFileFolder = main;
           }
-          if (_loadedMine && (_fileModified[f.id] == f.modifiedTime || deviceId.isEmpty)) continue;
+          // Файл изменило другое моё устройство — перечитываем и на ПК: иначе следующая запись отсюда
+          // затёрла бы то, что телефон наслушал без сети
+          if (_loadedMine && _fileModified[f.id] == f.modifiedTime) continue;
         }
         if (_fileModified[f.id] == f.modifiedTime && members.containsKey(email)) continue;
         toLoad.add(() async {
@@ -654,6 +792,11 @@ class SocialController extends ChangeNotifier {
         _refreshMe();
       }
       _checkNotices();
+      // Запись не удалась (не было сети), а новых событий нет: музыка уже не играет. Связь есть — отправляем
+      if (_dirty && !_writing && !(_writeTimer?.isActive ?? false) &&
+          DateTime.now().difference(_writeFailed ?? DateTime(2000)) > const Duration(seconds: 30)) {
+        _markDirty();
+      }
       notifyListeners();
     } catch (e) {
       pollError = '$e';
@@ -693,6 +836,8 @@ class SocialController extends ChangeNotifier {
         notifyListeners();
       }
       _mergeMine(j); // история с другого компьютера
+      // Другое устройство записало файл, не успев прочитать наши прослушивания, — возвращаем их
+      if (_ledger.sizeInFile(j['dv']) < _sentMine) _markDirty();
       _loadedMine = true;
       _refreshMe();
       return;
@@ -764,6 +909,11 @@ class SocialController extends ChangeNotifier {
     final newest = fresh.first.at.isAfter(now) ? now : fresh.first.at;
     lib.settings.noticeSeen = newest.toIso8601String();
     unawaited(lib.saveSettings());
+    for (final n in fresh) {
+      if (n.kind != NoticeKind.share) continue;
+      // Чьи советы заходят: было ли прослушивание после этого, видно по истории
+      history.event({'k': 'got', 'from': n.from, 'ids': n.trackIds, if (n.thingKey != null) 'thing': n.thingKey, 'u': me});
+    }
     for (final n in fresh.take(5).toList().reversed) {
       onFreshNotice?.call(n);
       noticeStream.add(n);
@@ -935,10 +1085,12 @@ class SocialController extends ChangeNotifier {
 
   /// Событие, которое должно дойти быстро (приглашение в джем): запись на Диск сразу, без отсрочки
   Future<void> emitEvent(Map<String, dynamic> e) async {
+    history.event({...e, 'u': me});
     _myEvents.add({...e, 'at': DateTime.now().toUtc().toIso8601String()});
     if (_myEvents.length > 80) _myEvents = _myEvents.sublist(_myEvents.length - 80);
     _eventPending = true;
     _dirty = true;
+    unawaited(_saveLocal());
     _refreshMe();
     _writeTimer?.cancel();
     await _write();

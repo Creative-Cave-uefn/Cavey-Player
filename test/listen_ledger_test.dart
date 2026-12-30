@@ -79,4 +79,22 @@ void main() {
     expect(l.total.plays.containsKey('2024-01-01'), isFalse);
     expect(l.total.playTotals['t'], 2);
   });
+
+  test('Прослушанное до загрузки сохранённой копии прибавляется к ней, а не поглощается', () {
+    final saved = file(ListenLedger('ph1')..addTime(day, 't', 60000));
+    final l = ListenLedger('ph1')..addTime(day, 't', 900);
+    final early = l.takeMine();
+    l.merge(saved.total, saved.dv);
+    l.addMine(early);
+    expect(l.total.time[day]!['t'], 60900);
+    expect(l.total.timeTotals['t'], 60900);
+  });
+
+  test('По файлу видно, что его переписали без наших прослушиваний', () {
+    final phone = ListenLedger('ph1')..addPlay(day, 't');
+    final pc = ListenLedger('pc1')..addPlay(day, 't');
+    expect(phone.sizeInFile(phone.devicesJson()), phone.mineSize);
+    expect(phone.sizeInFile(pc.devicesJson()), 0);
+    expect(phone.sizeInFile(null), 0);
+  });
 }

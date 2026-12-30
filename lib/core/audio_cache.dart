@@ -176,6 +176,11 @@ class AudioCache extends ChangeNotifier {
         _scheduleRetry();
       }
       AppLog.warn('Не удалось сохранить «${t.title}» в кэш', e);
+      // Скачать просил человек: говорим, почему не вышло (обычный кэш пробует молча)
+      if (settings.offlineTracks.contains(id) && (failures == 1 || failures == 6)) {
+        lib.messages.add('Не скачался «${t.title}»: ${e is DriveException ? e.message : e}. '
+            '${failures < 6 ? 'Пробую ещё' : 'Нажмите «Скачать» ещё раз'}.');
+      }
     }
   }
 
