@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
@@ -114,6 +115,31 @@ Future<void> sealFile(Uint8List root, String id, File source, File destination) 
     await input.close();
   }
 }
+
+/// Обратно к [sealFile]: проверяет каждый кусок и пишет расшифрованный файл
+Future<void> unsealFile(Uint8List root, String id, File source, File destination) async {
+  final input = await source.open();
+  final out = destination.openWrite();
+  try {
+    final reader = await V2Reader.open(root, id, await source.length(), (a, b) async {
+      await input.setPosition(a);
+      return input.read(b - a);
+    });
+    await for (final p in reader.read(0, reader.plainSize)) {
+      out.add(p);
+      await out.flush();
+    }
+  } finally {
+    await out.close();
+    await input.close();
+  }
+}
+
+/// Шифр считает сам Dart: целый трек в главном изоляте на телефоне подвешивает интерфейс и сетевые таймеры
+Future<void> sealFileInBackground(Uint8List root, String id, String source, String destination) =>
+    Isolate.run(() => sealFile(root, id, File(source), File(destination)));
+Future<void> unsealFileInBackground(Uint8List root, String id, String source, String destination) =>
+    Isolate.run(() => unsealFile(root, id, File(source), File(destination)));
 
 typedef CipherRange = Future<Uint8List> Function(int start, int end);
 class V2Reader {

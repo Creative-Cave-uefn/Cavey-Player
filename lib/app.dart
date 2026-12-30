@@ -34,6 +34,7 @@ import 'core/jam.dart';
 import 'core/library.dart';
 import 'core/lyric_sources.dart';
 import 'core/perf.dart';
+import 'core/track_facts.dart';
 import 'core/log.dart';
 import 'core/lyrics.dart';
 import 'core/player.dart';
@@ -263,6 +264,7 @@ class AppServices {
     app.exporter = DeviceExport(lib, drive, cache, Tools(store.sub('tools')));
     app.migration = LibraryMigration(lib, store);
     app.web = WebInfoService(store.sub('web'), lib);
+    TrackFacts(store, app.web.recording).attach(social);
     // Докачали альбом из Deezer — ставим треки в порядок Deezer (с задержкой: часть файлов ещё может грузиться на Диск)
     downloads.onJobDone = (job) {
       final title = (job.intoAlbum ?? '').trim();

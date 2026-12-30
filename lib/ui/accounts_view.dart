@@ -227,22 +227,22 @@ class _AccountsPageState extends State<AccountsPage> {
               const _DiscordSection(),
               gap,
               const _FastMessagesSection(),
-              gap,
-              const LibrarySection(parts: {'invite'}),
+              // В хранилище Cavey приглашают ссылкой из блока «Аккаунт»; письмо от Google там никто не отправит
+              if (accounts is! VpsAccountManager) ...const [gap, LibrarySection(parts: {'invite'})],
               ...keyBlock,
             ],
-          'library' => const [
-              LibrarySection(parts: {'folders'}),
+          'library' => [
+              const LibrarySection(parts: {'folders'}),
               gap,
-              MigrationSection(),
+              // Перенос на диск владельца нужен только при прямой работе с Google Дисками
+              if (accounts is! VpsAccountManager) ...const [MigrationSection(), gap],
+              const _CacheSection(),
               gap,
-              _CacheSection(),
+              const _DownloaderSection(),
               gap,
-              _DownloaderSection(),
+              const _SpotifySettingsSection(),
               gap,
-              _SpotifySettingsSection(),
-              gap,
-              LibrarySection(parts: {'leave'}),
+              const LibrarySection(parts: {'leave'}),
             ],
           'notify' => const [_NotifySection()],
           'debug' => const [_DebugSection()],
@@ -1807,7 +1807,7 @@ class _SpotifySettingsSectionState extends State<_SpotifySettingsSection> {
                 ? 'Подключён: ${dl.spotifyAccount.isEmpty ? 'Spotify' : dl.spotifyAccount}. '
                   'Можно импортировать свои плейлисты целиком, до 2000 записей.'
                 : 'Подключите Spotify, чтобы импортировать свои плейлисты полностью. '
-                  'Плейлисты других пользователей могут быть ограничены Spotify API.',
+                  'Spotify разрешает одному приложению не больше пяти аккаунтов: шестому человеку он ответит отказом.',
             style: const TextStyle(color: C.muted, fontSize: 13, height: 1.5),
           ),
           if (!dl.spotifyConnected && !dl.spotifyConfigured) ...[

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app.dart';
+import '../core/cloud/vps_accounts.dart';
 import '../core/drive.dart';
 import '../core/library.dart';
 import 'shell.dart';
@@ -74,18 +75,22 @@ class _LibrarySectionState extends State<LibrarySection> {
       listenable: app.lib,
       builder: (context, _) {
         final lib = app.lib;
+        // Хранилище Cavey: у папок свои ID, на Google Диске по ним ничего не открыть и не добавить
+        final cloud = app.accounts is VpsAccountManager;
         final hubLink = folderUrl(app.settings.hubId ?? '');
         final last = DateTime.tryParse(app.settings.lastScan ?? '');
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (widget.parts.contains('folders')) ...[
             Text('Папки с музыкой', style: display(20)),
             const SizedBox(height: 10),
-            const Text(
-              'Библиотека собирается из папок на Google Дисках. Папки могут лежать у разных людей и на разных аккаунтах.',
-              style: TextStyle(color: C.muted, fontSize: 15, height: 1.5),
+            Text(
+              cloud
+                  ? 'Музыка лежит в общем зашифрованном хранилище. Добавить её можно кнопкой «Загрузить» или в разделе «Скачать».'
+                  : 'Библиотека собирается из папок на Google Дисках. Папки могут лежать у разных людей и на разных аккаунтах.',
+              style: const TextStyle(color: C.muted, fontSize: 15, height: 1.5),
             ),
             const SizedBox(height: 18),
-            _Panel(children: [
+            if (!cloud) _Panel(children: [
               Row(children: [
                 Expanded(
                   child: TextField(
@@ -113,7 +118,7 @@ class _LibrarySectionState extends State<LibrarySection> {
                 style: TextStyle(color: C.faint, fontSize: 13, height: 1.45),
               ),
             ]),
-            const SizedBox(height: 18),
+            if (!cloud) const SizedBox(height: 18),
             Text(
               'Музыка в библиотеке: ${countTracks(lib.data.tracks.length - lib.data.hidden.length)}, '
               '${formatBytes(lib.data.tracks.values.where((t) => !lib.data.hidden.contains(t.id)).fold(0, (a, t) => a + t.size))}',
@@ -130,7 +135,7 @@ class _LibrarySectionState extends State<LibrarySection> {
                 name: s.name,
                 detail:
                     '${countTracks(lib.tracksIn(s.id))} · ${formatBytes(lib.data.tracks.values.where((t) => t.source == s.id).fold(0, (a, t) => a + t.size))} · от ${lib.firstNameOf(s.addedBy)}',
-                via: app.settings.sourceAccess[s.id],
+                via: cloud ? null : app.settings.sourceAccess[s.id],
                 addedBy: s.addedBy,
                 warning: lib.suspiciousSources[s.id] == null
                     ? null
@@ -145,7 +150,7 @@ class _LibrarySectionState extends State<LibrarySection> {
                             action: 'Убрать');
                         if (ok) await lib.rescanAndPrune(s.id);
                       },
-                onOpen: () => launchUrl(Uri.parse(folderUrl(s.id))),
+                onOpen: cloud ? null : () => launchUrl(Uri.parse(folderUrl(s.id))),
               ),
             const SizedBox(height: 18),
             Row(children: [
@@ -353,7 +358,7 @@ class _SourceRow extends StatelessWidget {
   final String detail;
   final String? via;
   final String addedBy;
-  final VoidCallback onOpen;
+  final VoidCallback? onOpen;
   final String? warning;
   final VoidCallback? onPrune;
   const _SourceRow({
@@ -396,7 +401,7 @@ class _SourceRow extends StatelessWidget {
         ),
         if (onPrune != null)
           TextButton(onPressed: onPrune, child: const Text('Убрать пропавшие')),
-        IconButton(tooltip: 'Открыть на Диске', onPressed: onOpen, icon: const Icon(Icons.open_in_new_rounded, size: 18)),
+        if (onOpen != null) IconButton(tooltip: 'Открыть на Диске', onPressed: onOpen, icon: const Icon(Icons.open_in_new_rounded, size: 18)),
       ]),
     );
   }
@@ -486,17 +491,18 @@ class _LocationPanelState extends State<_LocationPanel> {
     final app = Services.of(context);
     final lib = app.lib;
     final r = _report;
+    final cloud = app.accounts is VpsAccountManager;
     final fmt = r?.libModified == null ? '—' : r!.libModified!.replaceFirst('T', ' ').split('.').first;
     return _Panel(children: [
       if (r == null || _loading && r.hubId == null)
         const LinearProgressIndicator()
       else ...[
-        _row('Папка библиотеки', '${r.hubName ?? '—'}  (${r.hubId ?? '—'})', link: r.hubId == null ? null : folderUrl(r.hubId!)),
+        _row('Папка библиотеки', '${r.hubName ?? '—'}  (${r.hubId ?? '—'})', link: cloud || r.hubId == null ? null : folderUrl(r.hubId!)),
         _row('Файл library.json', r.libFileId == null ? '—' : '${formatBytes(r.libSize)}, изменён $fmt'),
         if (r.libraryFilesInHub > 1)
           _row('Внимание', 'В этой папке ${r.libraryFilesInHub} файла library.json. Используется самый большой, лишние лучше убрать на Диске.'),
         _row('Папка cave-data', r.dataId == null ? '—' : '${r.dataId}${r.dataOverride ? '  (выбрана вручную)' : ''}',
-            link: r.dataId == null ? null : folderUrl(r.dataId!)),
+            link: cloud || r.dataId == null ? null : folderUrl(r.dataId!)),
         _row('Статусов друзей в ней', '${r.dataFiles}'),
         if (r.dataFolderCount > 1) _row('Внимание', 'Папок cave-data несколько: ${r.dataFolderCount}. Статусы читаются из всех.'),
         if (r.error != null) _row('Ошибка', r.error!),
@@ -509,6 +515,7 @@ class _LocationPanelState extends State<_LocationPanel> {
           label: const Text('Проверить ещё раз'),
         ),
       ),
+      if (!cloud) ...[
       const Divider(height: 28, color: C.line),
       const Text('Подключить другую папку с библиотекой', style: TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 4),
@@ -593,6 +600,7 @@ class _LocationPanelState extends State<_LocationPanel> {
           ),
         ],
       ]),
+      ],
       if (_busy) const Padding(padding: EdgeInsets.only(top: 14), child: LinearProgressIndicator()),
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: C.danger))),
       if (_ok != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_ok!, style: TextStyle(color: C.accent))),

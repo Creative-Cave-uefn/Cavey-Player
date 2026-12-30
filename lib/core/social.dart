@@ -284,6 +284,15 @@ class SocialController extends ChangeNotifier {
   String? _lastTrack;
   String? _countedFor;
 
+  /// Трек засчитан как прослушанный: пора узнать его темп и жанр
+  void Function(Track track)? onListened;
+
+  /// Самые слушаемые мной треки, частые первыми
+  List<Track> get myMostPlayed {
+    final all = _ledger.total.playTotals.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    return [for (final e in all) if (lib.data.tracks[lib.data.resolve(e.key)] case final t?) t];
+  }
+
   /// Пока true, прослушивания не засчитываются (отрывки в Cavey Wrapped не должны накручивать статистику)
   bool countingMuted = false;
 
@@ -403,6 +412,7 @@ class SocialController extends ChangeNotifier {
     if (_countedFor == key || _tickHeard < const Duration(seconds: 30)) return;
     _countedFor = key;
     _ledger.addPlay(_day(DateTime.now()), t.id);
+    onListened?.call(t);
     unawaited(_saveLocal()); // на Диск уйдёт со следующей записью статуса
   }
 
