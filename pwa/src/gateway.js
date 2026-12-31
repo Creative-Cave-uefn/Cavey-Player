@@ -317,7 +317,8 @@ export class CaveyGateway {
       job.promise = Promise.resolve().then(async () => {
         checkAbort(signal)
         checkAbort(state.controller.signal)
-        const index = await loadLibrary(state.store, state.session.user.identity, cache, {signal, onProgress})
+        const index = await loadLibrary(state.store, state.session.user.identity, cache,
+          {signal, onProgress, previous:options.previous})
         checkAbort(signal)
         checkAbort(state.controller.signal)
         cache.index = index
@@ -365,6 +366,7 @@ export class CaveyGateway {
   cover(input, options = {}) { return this.#media(input, true, options) }
 
   get people() { return this.#state?.people || [] }
+  get historyVersion() { return this.#state?.cache.historyVersion }
 
   async presence({signal}={}) {
     const state = this.#active()
@@ -387,6 +389,7 @@ export class CaveyGateway {
 
   async playlistArt(id, banner, options = {}) {
     const state = this.#active()
+    if (!state.cache.index) await this.library({signal:options.signal})
     const playlist = state.cache.index?.library.playlists.find(p => p.id === id)
     const image = banner ? playlist?.bannerId : playlist?.coverId
     if (!safeId(image)) return null

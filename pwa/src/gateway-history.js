@@ -3,6 +3,7 @@
 // present a day but must not treat a bucket as one precise listening event.
 import { GatewayError, checkAbort, decode64, hex, utf8 } from './gateway-crypto.js'
 import { pool, signature } from './gateway-drive.js'
+import {background} from './background.js'
 
 const partKey = /^([cli])\.([a-f0-9]{24})\.(\d{4}-(?:0[1-9]|1[0-2])|all|meta)$/
 const dayKey = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
@@ -254,7 +255,7 @@ export async function projectHistory(index, me, parts) {
   return history.sort((a, b) => b.at - a.at || b.plays - a.plays || b.ms - a.ms)
 }
 
-export async function readHistory(store, me, cache, {signal, onProgress} = {}) {
+export async function readHistory(store, me, cache, {signal, onProgress, previous} = {}) {
   const files = await store.list('p', cache.dataFolders, signal)
   const encoded = btoa(String.fromCharCode(...utf8.encode(me))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   const prefix = 'listens-v3-' + encoded + '.'
@@ -278,6 +279,10 @@ export async function readHistory(store, me, cache, {signal, onProgress} = {}) {
   own.sort((a, b) => a.file.modified - b.file.modified || a.file.id.localeCompare(b.file.id))
   const version = cache.index.library.version + '|' + own.map(e => signature(e.file)).join('|')
   if (cache.historyVersion === version) return cache.history
+  if (previous?.version === version && previous.member === me && Array.isArray(previous.rows)) {
+    Object.assign(cache, {labels, historyVersion: version, history:previous.rows})
+    return previous.rows
+  }
   let loaded = 0
   const parts = await pool(own, 4, async ({file, key}) => {
     const row = await store.json(file, signal)
@@ -285,7 +290,11 @@ export async function readHistory(store, me, cache, {signal, onProgress} = {}) {
     return {key, row}
   }, signal)
   checkAbort(signal)
-  const history = await projectHistory(cache.index, me, parts)
+  const index=cache.index
+  const projected=parts.length && await background('history',{
+    tracks:index.library.tracks,merges:index.library.checkpoint?.merges||[...index.merges],me,parts
+  })
+  const history = projected || await projectHistory(index, me, parts)
   checkAbort(signal)
   Object.assign(cache, {labels, historyVersion: version, history})
   return history

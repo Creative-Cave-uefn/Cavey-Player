@@ -224,13 +224,22 @@ test('The watchdog leaves an advancing track alone while the phone remains locke
   player.clear()
 })
 test('iPhone and iPad request track arrows, retain scrubbing and skip back even mid-song',async()=>{
-  for(const platform of [{userAgent:'Mozilla/5.0 (iPhone)'},{platform:'MacIntel',maxTouchPoints:5}]){
-    const {player,audio,actions}=setup({platform})
-    assert.equal(actions.seekforward,null)
-    assert.equal(actions.seekbackward,null)
+  for(const platform of [{userAgent:'Mozilla/5.0 (iPhone)'},{platform:'MacIntel',maxTouchPoints:5},{standalone:true}]){
+    const {player,audio,actions,env,page}=setup({platform})
+    // Simulate a system that drops every handler registered before playback.
+    const bind=env.mediaSession.setActionHandler
+    env.mediaSession.setActionHandler=(name,fn)=>{if(!audio.paused)bind(name,fn)}
     player.setQueue(tracks)
     await tick()
+    assert.equal(actions.seekforward,null)
+    assert.equal(actions.seekbackward,null)
+    delete actions.previoustrack
     actions.nexttrack()
+    assert.equal(player.index,1)
+    assert.equal(typeof actions.previoustrack,'function')
+    delete actions.previoustrack
+    page.hidden=true
+    page.dispatchEvent(new Event('visibilitychange'))
     actions.seekto({seekTime:9})
     assert.equal(audio.currentTime,9)
     actions.previoustrack()

@@ -60,6 +60,49 @@ test('Catalogue uses encrypted name tags, picks the largest base and replays jou
   await assert.rejects(f.client.library({force:true}),{code:'incomplete_catalog'})
 })
 
+test('Sealed projection survives restart with embedded art, aliases and versioned history',async()=>{
+  const f=fixture()
+  catalog(f)
+  f.put('old','user-'+me+'.json',{email:me,plays:{'2026-01-02':{copy:2}}},'stats')
+  await f.client.pair(pair())
+  const saved=JSON.parse(JSON.stringify(await f.client.library()))
+  const rows=await f.client.history()
+  const previous={member:me,version:f.client.historyVersion,rows}
+  const fresh=new CaveyGateway({server,fetch:f.fetch})
+  await fresh.restore(f.sessions[0])
+  f.media.length=0
+  assert.equal(await fresh.library({previous:saved}),saved)
+  assert.equal(await fresh.history({previous}),rows)
+  assert.equal(f.media.length,0)
+  const image=await fresh.cover('a1')
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()),png)
+  f.put('old','user-'+me+'.json',{email:me,plays:{'2026-01-02':{copy:3}}},'stats')
+  assert.equal((await fresh.history({previous}))[0].plays,3)
+  f.put('edit','j-3.json',{ops:[{op:'hideTrack',id:'a2',on:true}]},'journal')
+  const update=await fresh.library({force:true,previous:saved})
+  assert.ok(!update.tracks.some(t=>t.id==='a2'))
+  assert.notEqual(update.version,saved.version)
+  await assert.rejects(fresh.audio('a2'),{code:'unknown_track'})
+})
+
+test('A checkpoint cannot be reused for a different account, store, schema or changed root',async()=>{
+  const f=fixture()
+  catalog(f)
+  await f.client.pair(pair())
+  const saved=await f.client.library()
+  for (const change of [{me:'other'},{store:'elsewhere'},{v:0},{}]) {
+    const fresh=new CaveyGateway({server,fetch:f.fetch})
+    await fresh.restore(f.sessions[0])
+    const previous=structuredClone(saved)
+    if (!Object.keys(change).length) f.put('base','library.json',{tracks:{new:{t:'New track',a:'Fixture'}}})
+    Object.assign(previous.checkpoint,change)
+    f.media.length=0
+    const next=await fresh.library({previous})
+    assert.notEqual(next,previous)
+    assert.ok(f.media.some(e=>e.id==='base'))
+  }
+})
+
 test('Authenticated multi-record reads and only needed records for embedded or custom artwork', async () => {
   const f = fixture()
   catalog(f)

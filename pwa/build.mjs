@@ -16,6 +16,7 @@ for (const name of ['GolosText-Regular.ttf','GolosText-Medium.ttf','GolosText-Se
   await copyFile('../assets/fonts/' + name, 'dist/' + name)
 }
 const config = {bundle:true, minify:true, platform:'browser', target:'safari16', legalComments:'inline'}
+await build({...config,entryPoints:['src/process.js'],outfile:'dist/process.js'})
 // Emit the metadata parsers in one lazy module. Otherwise the worker must
 // request dozens of tiny format-specific chunks before it can activate.
 await build({...config,format:'esm',outfile:'dist/metadata.js',

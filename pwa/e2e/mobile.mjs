@@ -15,6 +15,20 @@ const browser = await (engine === 'webkit' ? webkit.launch() :
   chromium.launch(engine === 'edge' ? {channel:'msedge'} : {}))
 const context = await browser.newContext({isMobile:true,hasTouch:true,viewport:{width:390,height:844},locale:'ru-RU'})
 const page = await context.newPage()
+if(engine==='edge') await page.addInitScript(()=>{
+  // Keep the real element and decoder, but drop early commands like an iOS
+  // session that only attaches after the playing event.
+  Object.defineProperty(navigator,'standalone',{value:true})
+  const session=navigator.mediaSession, bind=session.setActionHandler.bind(session)
+  let live=false
+  window.commands={}
+  document.addEventListener('playing',()=>{live=true;window.commands={}},true)
+  session.setActionHandler=(name,action)=>{
+    if (!live) return
+    window.commands[name]=action
+    bind(name,action)
+  }
+})
 const errors=[]
 page.on('pageerror',e=>{errors.push(e.message); console.log('JS error',e.message.slice(0,200))})
 page.on('console',m=>{ if (m.type()==='error') console.log('console',m.text().replace(/https:\/\/\S+/g,'[url]').slice(0,160)) })
@@ -100,6 +114,17 @@ try {
   await page.tap('#miniNext')
   await page.waitForFunction(()=>document.querySelector('#expand b').textContent.endsWith('03') && document.querySelector('audio').currentTime > .1)
   await page.tap('#miniToggle')
+  if(engine==='edge'){
+    await page.evaluate(()=>window.commands.previoustrack())
+    await page.waitForFunction(()=>navigator.mediaSession.metadata.title.endsWith('02') && document.querySelector('audio').currentTime>.08)
+    assert.ok(await page.evaluate(()=>window.commands.seekforward===null && window.commands.seekbackward===null))
+    await page.evaluate(()=>window.commands.seekto({seekTime:1.5}))
+    await page.waitForFunction(()=>document.querySelector('audio').currentTime>=1.5)
+    await page.evaluate(()=>window.commands.nexttrack())
+    await page.waitForFunction(()=>navigator.mediaSession.metadata.title.endsWith('03') && document.querySelector('audio').currentTime>.08)
+    await page.tap('#miniToggle')
+    console.log('Rebound track commands, seek slider and real decoder passed')
+  }
   console.log(hasSW ? 'offline replay passed':'persisted replay passed (no SW in this engine)')
   assert.deepEqual(errors,[])
   }

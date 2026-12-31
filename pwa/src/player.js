@@ -5,7 +5,7 @@ export class Player {
     page = document, urls = URL, makeMetadata = data => new MediaMetadata(data)}) {
     Object.assign(this, {audio, getBlob, getArtwork, bridge, onChange, onError, onSave,
       env, page, urls, makeMetadata})
-    this.ios = /iPad|iPhone|iPod/.test(env.userAgent) ||
+    this.ios = /iPad|iPhone|iPod/.test(env.userAgent) || env.standalone === true ||
       (env.platform === 'MacIntel' && env.maxTouchPoints > 1)
     this.queue = []
     this.index = -1
@@ -23,6 +23,9 @@ export class Player {
       this.position()
       this.metadata()
       this.notify()
+      // iOS can discard handlers registered before Now Playing owns the
+      // audio element or when the source changes, including on resume.
+      if (this.ios) this.bindActions()
       this.prepare()
     })
     listen('pause', () => {
@@ -70,6 +73,7 @@ export class Player {
       if (job.ready) this.fail(job, new Error('Этот формат не воспроизводится в Safari.'))
     })
     page.addEventListener('visibilitychange', () => {
+      if (this.ios && this.active?.started) this.bindActions()
       if (page.hidden) {
         this.planHandoff()
         if (this.want) this.prepare()
@@ -79,7 +83,7 @@ export class Player {
     page.defaultView?.addEventListener('pagehide', () => this.save())
     page.defaultView?.addEventListener('pageshow', () => this.foreground())
     page.defaultView?.addEventListener('online', () => this.prepare())
-    const actions = {
+    this.actions = {
       play: () => this.resume(), pause: () => this.pause(),
       stop: () => { this.pause(); this.seek(0) },
       nexttrack: () => this.next(), previoustrack: () => this.previous(),
@@ -89,8 +93,11 @@ export class Player {
       seekbackward: this.ios ? null : ({seekOffset}) => this.seek(audio.currentTime - (seekOffset ?? 10)),
       seekforward: this.ios ? null : ({seekOffset}) => this.seek(audio.currentTime + (seekOffset ?? 10))
     }
-    for (const [action, fn] of Object.entries(actions)) {
-      try { env.mediaSession?.setActionHandler(action, fn) } catch { /* optional on iOS */ }
+    if (!this.ios) this.bindActions()
+  }
+  bindActions() {
+    for (const [action, fn] of Object.entries(this.actions)) {
+      try { this.env.mediaSession?.setActionHandler(action, fn) } catch { /* optional on iOS */ }
     }
   }
   get track() { return this.queue[this.index] }

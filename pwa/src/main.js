@@ -2,6 +2,7 @@ import {CaveyGateway} from './gateway.js'
 import {catalogGroups,greeting,renderPage,playlistImage} from './mobile.js'
 import {Player} from './player.js'
 import {motion} from './motion.js'
+import {stopBackground} from './background.js'
 import {mediaBridge} from './bridge.js'
 import {openDB, read, write, getFile, dropFile, seal, unseal, cloudKeys, dropCloud,
   clearCloud, audioKey, imageKey} from './store.js'
@@ -16,10 +17,13 @@ let account, mode, gateway, filter = 'all', pageSize = 60, pair = false, syncing
 let view = 0, lastQueue, currentArt, lastTrack, scrubbing = false, painting = false
 let importing = false, signingOut = false
 let page = 'home', originTab = 'home', stack = [], selection, albums, waveMode = 'Всё сразу'
-let historyRows = [], hubRequest = new AbortController()
+let historyRows = [], historySaved, historyPending, connecting, hubRequest = new AbortController()
+let mediaView = {}, visits = []
+const thumbnails = new Set()
 const artUrls = new Set()
 const saves = new Set()
 const observers = new Map()
+const nearScreen = new Set()
 const covers = new Map()
 const loaders = []
 let inFlight = 0
@@ -40,6 +44,24 @@ const player = new Player({
 })
 const effects=motion({player,redraw:()=>drawPlayer('state'),refresh:sync,cloud:()=>mode==='cloud'})
 let route,routeRect,oldIndex=-1
+function visit(type,id) {
+  if (!id || !mode) return
+  visits = [{type,id,at:Date.now()},...visits.filter(v=>v.type!==type||v.id!==id).slice(0,79)]
+  void (mode==='local'?write('visits',visits):seal('visits',visits)).catch(()=>{})
+}
+$('#audio').addEventListener('playing',()=>{
+  if (player.active?.started && player.playing && !player.active.visited) {
+    player.active.visited=true
+    visit('track',player.track.id)
+  }
+})
+function setView(changes) {
+  Object.assign(mediaView,changes,{loaded:0,items:null})
+  const {grid,sort,filter,mine}=mediaView
+  void write('mediaView:'+mode,{grid,sort,filter,mine}).catch(()=>{})
+  window.scrollTo(0,0)
+  render()
+}
 
 function errorText(error) {
   if (error?.name === 'QuotaExceededError') return 'Недостаточно памяти. Удалите часть загрузок.'
@@ -134,7 +156,6 @@ $('#credentials').onsubmit = async e => {
     $('#password').type = 'password'
     glyph($('#eye'),'eye','Показать пароль')
     await enter('cloud')
-    void sync()
   } catch (error) {
     $('#loginError').textContent = errorText(error)
     $('#loginError').hidden = false
@@ -159,19 +180,28 @@ async function enter(type) {
   page = originTab = 'home'
   stack = []
   selection = null
-  waveMode = await read('wave') || 'Всё сразу'
-  historyRows = local ? [] : await unseal('history') || []
+  const [wave,media,rows,keys,data,queue,seen] = await Promise.all([
+    read('wave'),read('mediaView:'+mode),local ? null : unseal('history').catch(()=>null),
+    local ? read('likes') : cloudKeys(),local ? read('tracks') : unseal('library'),
+    local ? read('queue') : unseal('queue'),local ? read('visits') : unseal('visits').catch(()=>null)
+  ])
+  waveMode = wave || 'Всё сразу'
+  mediaView = {sort:media?.sort || 'recent', grid:!!media?.grid,filter:media?.filter,mine:media?.mine}
+  visits = seen || []
+  historySaved = rows?.rows ? rows : null
+  historyRows = historySaved?.rows || rows || []
   $('#profile').replaceChildren(local ? icon('user') : (account.name || account.username).slice(0,1).toUpperCase())
   glyph($('#refresh'),'download','Добавить музыку')
   if (local) {
-    library = {...localLibrary(), tracks:await read('tracks') || [], likes:await read('likes') || []}
-    lastQueue = await read('queue')
+    library = {...localLibrary(), tracks:data || [], likes:keys || []}
   } else {
-    downloaded = new Set((await cloudKeys()).filter(key => key.startsWith('audio-')))
-    library = await unseal('library') || localLibrary()
-    lastQueue = await unseal('queue')
+    downloaded = new Set(keys.filter(key => key.startsWith('audio-')))
+    for (const key of keys) if (key.startsWith('thumb-')) thumbnails.add(key)
+    library = data || localLibrary()
   }
+  lastQueue = queue
   status()
+  if (!local) void sync()
   showLibrary()
   effects.launch()
 }
@@ -185,9 +215,13 @@ function leave() {
   player.clear()
   $('#sheet').close()
   effects.leave()
+  stopBackground()
   $('#options').replaceChildren()
   resetHub()
   historyRows = []
+  historySaved = historyPending = connecting = null
+  thumbnails.clear()
+  visits = []
   $('#songs').replaceChildren()
   releaseCovers()
   visible = []
@@ -201,26 +235,42 @@ async function sync() {
   if (!navigator.onLine) { status('Без сети доступны сохранённые треки.'); return }
   syncing = true
   const turn = view
-  status('Подключаемся к библиотеке…')
+  const cold = !library.tracks.length
+  if (cold) status('Подключаемся к библиотеке…')
   try {
-    if (!gateway.user) await gateway.restore(await unseal('session'))
+    if (!gateway.user) {
+      const instance = gateway
+      connecting = unseal('session').then(session=>instance.restore(session))
+      await connecting
+    }
     if (turn !== view) return
-    const data = await gateway.library({force:true,onProgress:({phase,loaded,total}) => {
-      if (turn !== view) return
+    const data = await gateway.library({force:true,previous:library,onProgress:({phase,loaded,total}) => {
+      if (turn !== view || !cold) return
       status(phase === 'journal' ? 'Обновляем библиотеку · ' + loaded + ' из ' + total : 'Загружаем медиатеку…')
     }})
     if (turn !== view) return
-    library = data
     status()
+    if (library === data) {
+      if (page==='company') render()
+      void loadHistory()
+      return
+    }
+    library = data
     showLibrary()
     await seal('library',library)
     if (turn === view) void loadHistory()
     if (turn !== view) return
-    const valid = new Set(data.tracks.flatMap(t => [audioKey(t),imageKey(t)]))
+    const stored = (await cloudKeys()).filter(key=>/^(audio|cover|banner)-/.test(key))
+    if (!stored.length) return
+    const valid = new Set()
+    for (const t of data.tracks) if (available(t)) {
+      valid.add(audioKey(t))
+      valid.add(imageKey(t))
+    }
     for (const p of data.playlists) if (p.bannerId) valid.add('banner-' + p.bannerId)
-    for (const key of await cloudKeys()) {
+    for (const key of stored) {
       if (turn !== view) return
-      if (/^(audio|cover|banner)-/.test(key) && !valid.has(key)) {
+      if (!valid.has(key)) {
         await dropCloud(key)
         downloaded.delete(key)
       }
@@ -234,6 +284,7 @@ async function sync() {
     } else status(errorText(e))
   } finally {
     if (turn === view) {
+      connecting = null
       syncing = false
       $('#refresh').disabled = false
       $('#empty').hidden = !!visible.length || page !== 'songs' && page !== 'find' && !!library.tracks.length
@@ -241,6 +292,8 @@ async function sync() {
   }
 }
 function showLibrary() {
+  mediaView.items=null
+  if (mode==='local') library.tracks.forEach((t,i)=>{t.addedAt=i+1})
   byId = new Map(library.tracks.map(t => [t.id,t]))
   albums = catalogGroups(library.tracks)
   if (lastQueue && !player.track && byId.has(lastQueue.ids[lastQueue.index])) {
@@ -276,6 +329,8 @@ async function audioBlob(t,signal) {
     if (file) return file
   }
   if (!navigator.onLine) throw new Error('Для этого трека нужен интернет.')
+  if (connecting) await connecting
+  signal?.throwIfAborted()
   if (!gateway?.user) throw new Error('Дождитесь подключения к библиотеке.')
   return gateway.audio(t,{signal})
 }
@@ -372,8 +427,9 @@ function row(t,play,options = true,note = '') {
 const observer = new IntersectionObserver(entries => {
   for (const {target,isIntersecting} of entries) {
     if (!observers.has(target)) continue
-    if (isIntersecting) loaders.push(target)
+    if (isIntersecting) {nearScreen.add(target);loaders.push(target)}
     else {
+      nearScreen.delete(target)
       target.querySelector('img')?.remove()
       const i = loaders.indexOf(target)
       if (i !== -1) loaders.splice(i,1)
@@ -385,12 +441,14 @@ function resetRows(container) {
   for (const node of container.querySelectorAll('.art')) {
     observer.unobserve(node)
     observers.delete(node)
+    nearScreen.delete(node)
   }
   container.replaceChildren()
 }
 function releaseCovers() {
   observer.disconnect()
   observers.clear()
+  nearScreen.clear()
   loaders.length = 0
   for (const entry of covers.values()) {
     entry.controller.abort()
@@ -400,26 +458,82 @@ function releaseCovers() {
 }
 async function artBlob(t,signal) {
   if (t.local) return getFile('cover-' + t.id)
-  return await unseal(imageKey(t)) || (gateway?.user && navigator.onLine ?
-    gateway.cover(t,{signal}) : null)
+  if (!t.playlist && available(t)) {
+    const saved = await unseal(imageKey(t))
+    if (saved) return saved
+  }
+  if (connecting) await connecting
+  signal?.throwIfAborted()
+  if (!gateway?.user || !navigator.onLine) return null
+  return t.playlist ? gateway.playlistArt(t.playlist,false,{signal}) : gateway.cover(t,{signal})
 }
 function artKey(t) { return !t.local && t.coverVersion ? 'album-art:' + t.coverVersion : imageKey(t) }
-function cover(t) {
-  const key = artKey(t)
-  if (covers.has(key)) return covers.get(key).promise
+// Only small previews persist automatically. Full covers remain available for
+// the player and explicit offline downloads, independent of the thumbnail LRU.
+async function previewBlob(t,signal) {
+  const key = 'thumb-' + artKey(t)
+  if (!t.local && thumbnails.has(key)) {
+    const cached = await unseal(key).catch(()=>null)
+    if (signal.aborted) return
+    thumbnails.delete(key)
+    if (cached) {thumbnails.add(key); return cached}
+  }
+  const full = await cover(t)
+  if (!full || signal.aborted) return
+  const blob = covers.get(artKey(t))?.blob
+  if (!blob) return
+  let preview = blob
+  if (blob.size > 48000) {
+    let img,canvas
+    try {
+      img = await createImageBitmap(blob,{resizeWidth:360,resizeQuality:'high'})
+      if (signal.aborted) return
+      const size = Math.min(360,img.width,img.height)
+      const side = Math.min(img.width,img.height)
+      canvas = el('canvas')
+      canvas.width=canvas.height=size
+      canvas.getContext('2d').drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,size,size)
+      preview = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.91)) || blob
+    } catch { /* Older WebKit can still show the original. */ }
+    finally {img?.close();if(canvas)canvas.width=canvas.height=1}
+  }
+  if (signal.aborted) return
+  if (!t.local && preview.size <= 131072) {
+    thumbnails.add(key)
+    void seal(key,preview).catch(()=>thumbnails.delete(key))
+    while (thumbnails.size > 96) {
+      const oldest = thumbnails.values().next().value
+      thumbnails.delete(oldest)
+      void dropCloud(oldest).catch(()=>{})
+    }
+  }
+  return preview
+}
+function cover(t,small=false) {
+  const key = (small?'small:':'')+artKey(t)
+  if (covers.has(key)) {
+    const hit=covers.get(key)
+    covers.delete(key)
+    covers.set(key,hit)
+    return hit.promise
+  }
   const entry = {controller:new AbortController()}
   covers.set(key,entry)
-  entry.promise = artBlob(t,entry.controller.signal).then(blob => {
+  entry.promise = (small ? previewBlob : artBlob)(t,entry.controller.signal).then(blob => {
     if (blob && !entry.controller.signal.aborted) {
       entry.type = blob.type
+      if (!small) entry.blob = blob
       entry.url = URL.createObjectURL(blob)
       return entry.url
     }
   }).catch(() => null).finally(() => {
     if (!entry.url && covers.get(key) === entry) covers.delete(key)
-    if (covers.size > 40) {
+    const limit=small?48:10
+    let size=0
+    for (const [id,item] of covers) if(item.url && id.startsWith('small:')===small) size++
+    if (size > limit) {
       for (const [id,item] of covers) {
-        if (!item.url || id === key || id === currentArt ||
+        if (id.startsWith('small:')!==small || !item.url || id === key || id === currentArt ||
             (player.track && id === artKey(player.track)) ||
             (player.staged && id === artKey(player.staged.track))) continue
         URL.revokeObjectURL(item.url)
@@ -431,16 +545,17 @@ function cover(t) {
   return entry.promise
 }
 function pump() {
-  while (loaders.length && inFlight < 3) {
+  while (loaders.length && inFlight < 6 && !document.hidden) {
     const node = loaders.shift()
     const t = observers.get(node)
-    if (!t || !node.isConnected || node.querySelector('img')) continue
+    if (!t || !nearScreen.has(node) || !node.isConnected || node.querySelector('img')) continue
     inFlight++
-    cover(t).then(url => {
-      if (url && node.isConnected && observers.has(node) && !node.querySelector('img')) drawArt(node,url)
+    cover(t,true).then(url => {
+      if (url && node.isConnected && nearScreen.has(node) && !node.querySelector('img')) drawArt(node,url)
     }).finally(() => { inFlight--; pump() })
   }
 }
+document.addEventListener('visibilitychange',pump)
 function trackMenu(track) {
   const opts = [button('Слушать','play',() => {
     closeSheet()
@@ -552,14 +667,8 @@ async function historyView() {
   const text = el('p','','Загружаем историю…')
   sheet('История',text)
   try {
-    let events = await unseal('history')
-    if (navigator.onLine && gateway?.user) {
-      const turn = view
-      events = await gateway.history()
-      if (turn !== view) return
-      historyRows = events
-      await seal('history',events)
-    }
+    if (!historyRows.length && navigator.onLine && gateway?.user) await loadHistory()
+    const events = historyRows
     if (!text.isConnected) return
     if (!events?.length) {text.textContent = 'Нет сохранённой истории.'; return}
     let day = ''
@@ -587,12 +696,12 @@ async function historyView() {
 }
 $('#profile').onclick = () => {
   if (mode === 'local') {
-    sheet('На устройстве',el('p','','Файлы хранятся в Cavey на этом устройстве. Они останутся здесь после выхода.'),
+    sheet('На устройстве',el('p','','Cavey 851 · Файлы останутся на этом устройстве после выхода.'),
       button('Добавить файлы','plus',() => { closeSheet(); $('#files').click() }),
       button('Вернуться ко входу','logout',() => {leave(); showLogin()}))
   } else {
     sheet(account.name || account.username,
-      el('p','',account.username + ' · ' + count(library.tracks.length)),
+      el('p','',account.username + ' · ' + count(library.tracks.length) + ' · Cavey 851'),
       button('История прослушиваний','history',historyView),
       button('Загрузки','download',() => {closeSheet(); openList('Скачано на телефон',[],null,'offline')}),
       button('Выйти из Cavey','logout',() => {
@@ -615,15 +724,18 @@ function position() {
   if (scrubbing || !player.track) return
   const t = player.active ? player.time : player.savedOffset || 0
   const d = player.duration || 0
-  const ratio = (d ? Math.min(1,t/d) * 100 : 0) + '%'
-  $('.progress').style.setProperty('--played',ratio)
+  const progress = d ? Math.min(1,t/d) : 0
+  $('.progress').style.transform='scaleX('+progress+')'
   if (!$('#now').open) return
-  $('#seek').max = d || 1
-  $('#seek').disabled = !d || !player.active
-  $('#seek').value = t
-  $('#seek').style.setProperty('--played',ratio)
-  $('#time').textContent = time(t)
-  $('#length').textContent = '−' + time(d-t)
+  const seek=$('#seek'),at=$('#time'),left=$('#length')
+  if (Number(seek.max)!==(d||1)) seek.max = d || 1
+  const disabled=!d || !player.active
+  if (seek.disabled!==disabled) seek.disabled=disabled
+  seek.value = t
+  seek.style.setProperty('--played',progress*100+'%')
+  const current=time(t),remaining='−' + time(d-t)
+  if (at.textContent!==current) at.textContent=current
+  if (left.textContent!==remaining) left.textContent=remaining
 }
 function drawPlayer(kind) {
   if (kind === 'time') return position()
@@ -763,7 +875,6 @@ async function init() {
     account = stored.user
     gateway = client()
     await enter('cloud')
-    void sync()
   } else if (await read('mode') === 'local') await enter('local')
   else showLogin()
 }
@@ -785,6 +896,7 @@ function place(node,blob) {
   drawArt(node,url)
 }
 function navigate(id,root = false) {
+  if (id==='media' && root) {mediaView.loaded=0;mediaView.items=null}
   route=root?'tab':'push'
   routeRect=effects.source()
   effects.ambient.collection()
@@ -802,6 +914,7 @@ function go(id,root=false) {
   if (id === 'find') $('#search').focus()
 }
 function openList(name,tracks,p=null,kind='all') {
+  if (p) visit('playlist',p.id)
   listSort = 'default'
   navigate('songs')
   selection = {name,ids:p || kind !== 'all' ? null : tracks.map(t=>t.id)}
@@ -893,6 +1006,7 @@ function render(reset=true) {
     if (!empty || page==='company' || page==='media') renderPage(page,{
       ...albums,lib:library,liked:library.likes.map(id=>byId.get(id)).filter(Boolean),
       history:historyRows,client:gateway,queue:player,byId,signal:hubRequest.signal,
+      mediaView,setView,visits,visit,identity:account?.identity,userName:account?.name || account?.username,
       available,art:makeArt,place,open:openList,go,showPlayer,play:playTracks,startWave,waveMode,
       setWave:title=>{waveMode=title;void write('wave',title);render()}
     })
@@ -917,14 +1031,21 @@ $('#device').onclick = () => {
   options.push(button('Открыть очередь','queue',()=>{closeSheet();$('#queue').click()}))
   sheet('Воспроизведение',...options)
 }
-async function loadHistory() {
+function loadHistory() {
+  if (historyPending) return historyPending
   const turn = view
+  historyPending = refreshHistory(turn).finally(()=>{if(turn===view)historyPending=null})
+  return historyPending
+}
+async function refreshHistory(turn) {
   try {
-    const rows = await gateway.history()
-    if (turn!==view || (!rows.length && !historyRows.length)) return
+    const rows = await gateway.history({previous:historySaved})
+    if (turn!==view || rows===historyRows) return
+    historySaved = {rows,version:gateway.historyVersion,member:gateway.user.identity}
+    const changed = rows.length || historyRows.length
     historyRows = rows
-    await seal('history',rows)
-    if (turn===view && page==='home' && window.scrollY < 10) render()
+    await seal('history',historySaved)
+    if (changed && turn===view && page==='home' && window.scrollY < 10) render()
   } catch { /* History is optional, the catalog is already available. */ }
 }
 async function likeTrack(track) {
@@ -937,6 +1058,7 @@ async function likeTrack(track) {
       await gateway.like(track.id,liked)
     }
     if (turn!==view) return
+    delete library.checkpoint
     library.likes = library.likes.filter(id=>id!==track.id)
     if (liked) library.likes.unshift(track.id)
     track.liked = liked
@@ -1023,6 +1145,7 @@ async function updateBanner(p,blob) {
     if (turn!==view) return
     const target = library.playlists.find(list=>list.id===p.id)
     if (target) target.bannerId=id
+    delete library.checkpoint
     if (id) await seal('banner-'+id,blob)
     if (before) await dropCloud('banner-'+before)
     await seal('library',library)

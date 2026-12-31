@@ -1,6 +1,7 @@
 // An isolated mock for both hosts. Never authenticate against a live deployment.
 import {webkit,chromium} from 'playwright'
 import {once} from 'node:events'
+import {setTimeout as delay} from 'node:timers/promises'
 import {mkdir,readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {fixture,key,server,me,pair} from './fixture.mjs'
@@ -79,6 +80,34 @@ try {
     await snap('cloud-'+width)
   }
   await page.setViewportSize({width:390,height:844})
+  await page.tap('#mediaTab')
+  await page.waitForSelector('.collections .collection.playlist')
+  await page.waitForFunction(()=>!document.querySelector('#library').getAnimations().length)
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('nav>div')).borderRadius==='21px')
+  assert.deepEqual(await page.evaluate(()=>['.navPill','#findTab'].map(s=>getComputedStyle(document.querySelector(s)).borderRadius)),['17px','21px'])
+  const density=await page.evaluate(()=>{
+    const box=sel=>document.querySelector(sel).getBoundingClientRect()
+    const a=box('.collection:first-child .badge'),b=box('.collection:nth-child(2) .badge')
+    return {start:a.y,art:a.width,step:b.y-a.y,chip:box('.mediaFilters button').height}
+  })
+  assert.ok(density.start>=132 && density.start<=138)
+  assert.ok(Math.abs(density.art-59)<.1)
+  assert.ok(Math.abs(density.step-74)<.1)
+  assert.ok(density.chip>=44)
+  assert.equal(await page.locator('#hub .rail .album').count(),0)
+  assert.equal(await page.locator('.collection.pinned').count(),2)
+  await page.locator('.mediaFilters button').filter({hasText:'Плейлисты'}).tap()
+  assert.equal(await page.locator('.collection.playlist').count(),6)
+  await page.locator('.mediaFilters button').filter({hasText:'Общие'}).tap()
+  assert.equal(await page.locator('.collection').count(),0)
+  await page.locator('.mediaFilters button').filter({hasText:'Плейлисты'}).tap()
+  await page.tap('.mediaTools .icon')
+  await page.waitForSelector('.collections.grid')
+  await page.tap('.mediaTools button:first-child')
+  await page.locator('#options button').filter({hasText:'По названию'}).tap()
+  await page.waitForSelector('#sheet',{state:'hidden'})
+  assert.ok(await page.locator('.mediaTools').textContent().then(t=>t.includes('По названию')))
+  await page.tap('.mediaTools .icon')
   await page.tap('#companyTab')
   await page.waitForSelector('#hub .link')
   await page.tap('#homeTab')
@@ -88,8 +117,8 @@ try {
   await page.evaluate(()=>document.fonts.ready)
   await page.waitForFunction(()=>!document.querySelector('#library').getAnimations().length)
   const square=await page.locator('#banner').boundingBox()
-  assert.equal(square.width,260)
-  assert.equal(square.height,260)
+  assert.equal(square.width,224)
+  assert.equal(square.height,224)
   await page.tap('#back')
   await page.waitForSelector('button.tile:nth-child(3)')
   await page.tap('button.tile:nth-child(3)')
@@ -165,15 +194,19 @@ try {
   await page.waitForSelector('#songs small [data-icon=saved]')
   const postCount=f.posts.length
   await page.reload()
-  await page.waitForFunction(()=>document.querySelector('.tiles') && document.querySelector('#sync').hidden)
+  await page.waitForSelector('.tiles')
+  // Cached pages draw before the authentication round trip completes.
+  for(let i=0;i<100&&!f.posts.slice(postCount).some(p=>p.a==='refresh');i++) await delay(50)
   assert.ok(f.posts.slice(postCount).some(p=>p.a==='refresh'))
+  if(engine==='edge') assert.deepEqual(await page.locator('#hub .shelfTitle').allTextContents(),
+    ['Быстрый доступ','Недавно слушали','Недавно добавленное'])
   await page.tap('button.tile:nth-child(3)')
   await page.waitForSelector('#banner img')
   await context.setOffline(true)
   await page.reload({waitUntil:'domcontentloaded'})
   await page.waitForSelector('.tiles')
   await page.tap('#mediaTab')
-  await page.locator('#hub .link').filter({hasText:'Скачано на телефон'}).tap()
+  await page.locator('.mediaFilters button').filter({hasText:'Скачано'}).tap()
   await page.waitForSelector('#songs .row')
   assert.equal(await page.locator('#songs .row').count(),1)
   if(engine==='edge'){

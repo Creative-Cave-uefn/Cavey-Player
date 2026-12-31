@@ -1,6 +1,7 @@
 // Same four destinations, tile order and collection hierarchy as
 // mobile_home.dart and mobile_hub.dart. All items point into the live catalog.
 import {$,el,icon,button,shuffle,sheet,closeSheet,count} from './ui.js'
+import {collectionRows,sorts,byTitle} from './collections.js'
 
 export function greeting(hour = new Date().getHours()) {
   return hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер'
@@ -15,10 +16,12 @@ function groups(list,get) {
   return [...values.values()]
 }
 export function catalogGroups(tracks) {
-  const artists = groups(tracks, t => t.artist || 'Без исполнителя').sort((a,b) => a[0].artist.localeCompare(b[0].artist,'ru'))
+  const artists = groups(tracks, t => t.artist || 'Без исполнителя').sort((a,b) => byTitle(a[0].artist,b[0].artist))
   const albums = groups(tracks,t => t.albumKey || (t.album ? t.artist + '/' + t.album : t.id))
   const recent = [...albums].sort((a,b) => (b[0].addedAt||0)-(a[0].addedAt||0))
-  return {artists,albums,recent}
+  const albumByTrack = new Map()
+  for (const album of albums) for (const t of album) albumByTrack.set(t.id,album)
+  return {artists,albums,recent,albumByTrack}
 }
 function collectionName(list) {return list[0].album || list[0].title}
 function link(label,media,action,suffix='') {
@@ -37,15 +40,18 @@ function badge(symbol) {
   return box
 }
 export function playlistImage(p,ctx) {
-  if (p.coverId && ctx.client?.user) {
-    const node = badge('queue')
-    ctx.client.playlistArt(p.id,false).then(blob => {
-      if (blob && node.isConnected) ctx.place(node,blob)
-    }).catch(() => {})
-    return node
+  if (p.coverId && ctx.client)
+    return ctx.art({playlist:p.id,hasCover:true,id:p.id,coverVersion:p.coverId,title:p.name})
+  const icons = [], seen = new Set()
+  for (const id of p.trackIds) {
+    const track=ctx.byId.get(id)
+    if (!track) continue
+    const key=track.coverVersion || track.albumKey || track.id
+    if (seen.has(key)) continue
+    seen.add(key)
+    icons.push(track)
+    if (icons.length===4) break
   }
-  const tracks = p.trackIds.map(id=>ctx.byId.get(id)).filter(Boolean)
-  const icons = Array.from(new Map(tracks.map(t=>[t.coverVersion || t.albumKey || t.id,t])).values())
   if (!icons.length) return badge('queue')
   if (icons.length < 4) return ctx.art(icons[0])
   const grid = el('span','mosaic')
@@ -70,7 +76,7 @@ function shelf(ctx,title,items,more) {
   $('#hub').append(head,rail)
 }
 function home(ctx) {
-  const {lib,go,open,liked,albums,recent,queue,history} = ctx
+  const {lib,go,open,liked,albumByTrack,recent,queue,history} = ctx
   const hub = $('#hub')
   const tiles = el('div','tiles')
   tiles.append(tile('Любимое',badge('heart'),()=>open('Любимое',liked,null,'liked')),
@@ -83,11 +89,17 @@ function home(ctx) {
       tiles.append(tile(collectionName(album),ctx.art(album[0]),()=>open(collectionName(album),album)))
     }
   }
-  const recentIds = new Set([queue.track?.id,...history.map(e=>e.trackId)])
-  const albumByTrack = new Map()
-  for (const album of albums) for (const t of album) albumByTrack.set(t.id,album)
-  const continued = [...new Set([...recentIds].map(id=>albumByTrack.get(id)).filter(Boolean))]
-  shelf(ctx,'Недавно слушали',continued)
+  const continued=[], seen=new Set()
+  function include(id) {
+    const a=albumByTrack.get(id)
+    if (a && !seen.has(a)) {seen.add(a);continued.push(a)}
+  }
+  include(queue.track?.id)
+  for (const e of ctx.visits) if (e.type==='track' && continued.length<12) include(e.id)
+  for (const e of history) {
+    if (continued.length>=12) break
+    include(e.trackId)
+  }
   const title = el('h2','shelfTitle','Быстрый доступ')
   if (ctx.client) {
     const more = button('','right',()=>go('lists'),'icon')
@@ -95,24 +107,81 @@ function home(ctx) {
     title.append(more)
   }
   hub.append(title,tiles)
+  shelf(ctx,'Недавно слушали',continued)
   shelf(ctx,'Недавно добавленное',recent,()=>go('albums'))
 
 }
 function media(ctx) {
-  const {lib,go,open,artists,albums,liked,recent,available} = ctx
-  const offline = lib.tracks.filter(available)
-  const uploaded = lib.tracks.filter(t => t.uploader && t.uploader === ctx.client?.user?.identity)
-  const root = $('#hub')
-  if (ctx.client) root.append(link('Плейлисты','queue',()=>go('lists'),lib.playlists.length))
-  root.append(
-    link('Исполнители','mic',()=>go('artists'),artists.length),
-    link('Альбомы','disc',()=>go('albums'),albums.length),
-    link('Песни','music',()=>open('Песни',lib.tracks),lib.tracks.length),
-    link('Любимое','heart',()=>open('Любимое',liked,null,'liked'),liked.length),
-    link('Скачано на телефон','download',()=>open('Скачано на телефон',offline,null,'offline'),offline.length || '')
-  )
-  if (ctx.client) root.append(link('Мои загрузки','upload',()=>open('Мои загрузки',uploaded),uploaded.length))
-  shelf(ctx,'Недавно добавленное',recent,()=>go('albums'))
+  const {lib,open,liked,mediaView:view,setView}=ctx
+  const hub=$('#hub'),filters=el('div','rail mediaFilters'),tools=el('div','mediaTools')
+  const list=el('div','collections'+(view.grid?' grid':''))
+  for (const [type,label] of [['playlist','Плейлисты'],['album','Альбомы'],['artist','Исполнители']]) {
+    if (type==='playlist' && !ctx.client) continue
+    const active=view.filter===type
+    const chip=button(label,null,()=>setView({filter:active?null:type,mine:null,left:0}))
+    chip.setAttribute('aria-pressed',String(active))
+    filters.append(chip)
+    if (type==='playlist' && active) for (const mine of [true,false]) {
+      const owner=button(mine?'Мои':'Общие',null,()=>setView({mine:view.mine===mine?null:mine}))
+      owner.setAttribute('aria-pressed',String(view.mine===mine))
+      filters.append(owner)
+    }
+  }
+  filters.append(button('Скачано','download',()=>open('Скачано на телефон',[],null,'offline')))
+  if (ctx.client) filters.append(button('Мои загрузки','upload',()=>
+    open('Мои загрузки',lib.tracks.filter(t=>t.uploader && t.uploader===ctx.identity))))
+  const sort=button(sorts[view.sort] || sorts.recent,'sort',()=>{
+    sheet('Сортировка',...Object.entries(sorts).map(([id,title])=>
+      button(title,id===view.sort?'check':null,()=>{closeSheet();setView({sort:id})})))
+  })
+  sort.setAttribute('aria-label','Сортировка · '+sort.textContent)
+  const toggle=button('',view.grid?'list':'grid',()=>setView({grid:!view.grid}),'icon')
+  toggle.setAttribute('aria-label',view.grid?'Показать списком':'Показать сеткой')
+  tools.append(sort,toggle)
+  hub.append(filters,tools,list)
+  filters.scrollLeft=view.left||0
+  filters.addEventListener('scroll',()=>{view.left=filters.scrollLeft},{passive:true})
+  function add(title,subtitle,art,action,type,id=title) {
+    const item=button('',null,action,'link collection '+(type==='album'?'release':type))
+    item.dataset.key=type+':'+id
+    const labels=el('span','details')
+    labels.append(el('b','',title),el('small','',subtitle))
+    item.append(art,labels)
+    list.append(item)
+  }
+  if (!view.filter) {
+    add('Любимое','Плейлист · '+count(liked.length),badge('heart'),()=>open('Любимое',liked,null,'liked'),'pinned')
+    add('Песни','Все треки · '+lib.tracks.length,badge('music'),()=>open('Песни',lib.tracks),'pinned')
+  }
+  // Keep the order and depth stable while returning from a detail screen.
+  const items=view.items ??= collectionRows(ctx)
+  if (!items.length && view.filter) hub.append(el('p','hint','В этой категории пока ничего нет.'))
+  const more=button('Показать ещё',null,()=>append(),'textAction')
+  hub.append(more)
+  let end=0
+  const observe=new IntersectionObserver(entries=>{
+    if (entries.some(e=>e.isIntersecting) && !ctx.signal.aborted) append()
+  },{rootMargin:'500px 0px'})
+  ctx.signal.addEventListener('abort',()=>observe.disconnect(),{once:true})
+  function append(amount=32) {
+    observe.unobserve(more)
+    const to=Math.min(end+amount,items.length)
+    for (;end<to;end++) {
+      const {name,type,tracks,playlist:p,id}=items[end]
+      const lead=tracks?.[0]
+      const author=p && (p.mine?ctx.userName:ctx.client?.people?.find(person=>person.identity===p.owner)?.name)
+      const subtitle=p ? ['Плейлист',author,count(p.trackIds.length)].filter(Boolean).join(' · ')
+        : type==='artist'?'Исполнитель · '+count(tracks.length):(view.grid?'':'Альбом · ')+(lead.albumArtist||lead.artist)
+      add(name,subtitle,p?playlistImage(p,ctx):ctx.art(lead),()=>{
+        if (!p) ctx.visit(type,id)
+        open(name,tracks||[],p)
+      },type,id)
+    }
+    view.loaded=end
+    more.hidden=end>=items.length
+    if (!more.hidden) observe.observe(more)
+  }
+  append(Math.max(32,view.loaded||0))
 }
 function waveTab(ctx) {
   const root = $('#hub')

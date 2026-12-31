@@ -44,8 +44,11 @@ import MicVocal from 'lucide/dist/esm/icons/mic-vocal.mjs'
 import ChevronRight from 'lucide/dist/esm/icons/chevron-right.mjs'
 import ChevronLeft from 'lucide/dist/esm/icons/chevron-left.mjs'
 import Settings2 from 'lucide/dist/esm/icons/settings-2.mjs'
-import FastForward from 'lucide/dist/esm/icons/fast-forward.mjs'
-import Rewind from 'lucide/dist/esm/icons/rewind.mjs'
+import SkipForward from 'lucide/dist/esm/icons/skip-forward.mjs'
+import SkipBack from 'lucide/dist/esm/icons/skip-back.mjs'
+import Sort from 'lucide/dist/esm/icons/arrow-up-down.mjs'
+import Grid from 'lucide/dist/esm/icons/layout-grid.mjs'
+import List from 'lucide/dist/esm/icons/list.mjs'
 import Images from 'lucide/dist/esm/icons/images.mjs'
 import MessageSquare from 'lucide/dist/esm/icons/message-square.mjs'
 import Smartphone from 'lucide/dist/esm/icons/smartphone.mjs'
@@ -55,8 +58,8 @@ import ImagePlus from 'lucide/dist/esm/icons/image-plus.mjs'
 
 const icons = {share:Share,edit:Pencil,qr:QrCode, eye:Eye, hidden:EyeOff, camera:Camera, help:CircleHelp,
   arrow:ArrowRight, folder:FolderOpen, refresh:RefreshCw, user:UserRound, shuffle:Shuffle,
-  search:Search, music:Music2, plus:Plus, play:Play, pause:Pause, next:FastForward,
-  prev:Rewind, down:ChevronDown, queue:ListMusic, download:Download, saved:CircleCheck,
+  search:Search, music:Music2, plus:Plus, play:Play, pause:Pause, next:SkipForward,
+  prev:SkipBack, sort:Sort, grid:Grid, list:List, down:ChevronDown, queue:ListMusic, download:Download, saved:CircleCheck,
   repeat:Repeat, one:Repeat1, close:X, more:Ellipsis, heart:Heart, logout:LogOut,
   history:History, trash:Trash2, later:ListEnd, save:ArrowDownToLine, offline:WifiOff,
   disk:HardDrive, disc:Disc3,home:House,library:Library,people:Users,wave:Waves,sparks:Sparkles,

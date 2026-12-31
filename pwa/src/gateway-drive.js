@@ -107,7 +107,9 @@ export class DriveStore {
     if (found) return found
     if (!this.pending) {
       this.pending = []
-      queueMicrotask(() => this.flushLookups())
+      // IndexedDB thumbnail misses complete in different tasks. Group them
+      // into a single lookup, also sharing the audio and its embedded art.
+      setTimeout(() => this.flushLookups(), 6)
     }
     const job = new Promise((resolve, reject) => this.pending.push({id, resolve, reject}))
     this.media.set(id, job)

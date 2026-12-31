@@ -1,8 +1,10 @@
 // MobileAmbient, ported from lib/mobile/mobile_ambient.dart. Bake the four
 // images once per cover. No canvas filters, readbacks or decoding per frame.
+import {background} from './background.js'
 const N = 96, edge = 15, side = N + 2 * edge
 const {sin,cos,max,min} = Math
 function surface(w,h=w) {
+  if(typeof document==='undefined')return new OffscreenCanvas(w,h)
   const c=document.createElement('canvas')
   c.width=w;c.height=h
   return c
@@ -26,7 +28,7 @@ function blur(input,output,r,horizontal) {
   }
 }
 
-function bake(image){
+export function bake(image){
   const w=image.naturalWidth || image.width,h=image.naturalHeight || image.height
   const scratch=surface(side)
   const ctx=scratch.getContext('2d',{willReadFrequently:true})
@@ -53,7 +55,7 @@ function bake(image){
   return [part(0,0,1,8),part(0,0,.55,6),part(.45,.45,.55,6),part(.45,0,.55,6)]
 }
 
-function brand(){
+export function brand(){
   const c=surface(96),g=c.getContext('2d')
   g.fillStyle='#152831';g.fillRect(0,0,96,96)
   for(const [x,y,color] of [[6,46,'#007685'],[85,17,'#336ca0'],[48,87,'#a63312'],[86,58,'#b57621']]){
@@ -149,12 +151,27 @@ export function createAmbient(reduced){
       invalidate()
     }
     if(cache.has(url))return apply(cache.get(url))
-    if(url==='brand')return apply(brand())
+    async function prepare(image){
+      let pack
+      if(typeof OffscreenCanvas!=='undefined' && typeof createImageBitmap==='function'){
+        try {
+          const bitmap=image?await createImageBitmap(image,{resizeWidth:252,resizeHeight:252}):null
+          if(id!==revision){bitmap?.close();return}
+          pack=await background('light',bitmap,bitmap?[bitmap]:[])
+          if(!pack)bitmap?.close()
+        } catch { /* Older WebKit uses the same filter on the page. */ }
+      }
+      if(id!==revision){pack?.forEach(b=>b.close());return}
+      if(document.hidden||hidden){active='';return}
+      try{apply(pack || (image?bake(image):brand()))}
+      catch{active='';if(!target)apply(brand())}
+    }
+    if(url==='brand'){void prepare(null);return}
     const image=new Image()
     image.onload=()=>{
       if(id!==revision)return
       if(document.hidden||hidden){active='';return}
-      try{apply(bake(image))}catch{image.onerror()}
+      void prepare(image)
     }
     image.onerror=()=>{if(id===revision){active='';if(!target)apply(brand())}}
     image.src=url

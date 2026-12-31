@@ -2,6 +2,7 @@
 // compact a journal, or create missing folders when opening someone’s library.
 import { GatewayError, checkAbort, hex, utf8 } from './gateway-crypto.js'
 import { pool, safeId, signature } from './gateway-drive.js'
+import {background} from './background.js'
 
 const items = value => Array.isArray(value) ? value : []
 const text = value => typeof value === 'string' ? value : ''
@@ -155,7 +156,7 @@ function replay(base, journal, me) {
       }
     }
   }
-  return {records, edits, liked, playlists, hidden, deleted, resolve}
+  return {records, edits, liked, playlists, hidden, deleted, resolve, merges}
 }
 
 function ownArt(id, record, custom, version) {
@@ -223,12 +224,47 @@ export function projectLibrary(base, journal, me, version) {
       description:text(edits.get('pl:' + p.id)?.description),
       trackIds: [...new Set(p.items.map(resolve).filter(id => byId.has(id)))]
     }))
-  return {library: {tracks, playlists, likes, version}, byId, artwork, resolve}
+  return {library: {tracks, playlists, likes, version}, byId, artwork, resolve, merges:state.merges}
 }
 
 async function revision(root, journal) {
   const descriptors = [root, ...journal].map(signature).join('|')
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8.encode(descriptors))))
+}
+
+// Stored inside the sealed projection, never in the public service-worker
+// cache. Include absorbed journals in this check so we can validate a snapshot
+// without downloading the base to find its list of absorbed operations.
+export function projectSnapshot(base,journal,me,version,snapshot,store) {
+  const index=projectLibrary(base,journal,me,version)
+  remember(index,snapshot,store,me)
+  return index
+}
+function remember(index, snapshot, store, me) {
+  const embedded = []
+  for (const [id, source] of index.artwork) {
+    if (source.offset != null) embedded.push([id,source.id,source.offset,source.length])
+  }
+  index.library.checkpoint = {v:1, store:store.id, me, snapshot, embedded, merges:[...index.merges]}
+}
+function restore(library, snapshot, store, me) {
+  const saved = library?.checkpoint
+  if (saved?.v !== 1 || saved.me !== me || saved.store !== store.id ||
+      saved.snapshot !== snapshot || !library.version) return
+  const byId = new Map(), artwork = new Map(), merges = new Map(saved.merges)
+  for (const t of library.tracks) {
+    byId.set(t.id,t)
+    if (t.hasCover && safeId(t.coverVersion)) artwork.set(t.id,{id:t.coverVersion,version:t.coverVersion})
+  }
+  for (const [id,source,offset,length] of saved.embedded) {
+    if (!byId.has(id) || !safeId(source)) return
+    artwork.set(id,{id:source,offset,length,version:byId.get(id).coverVersion})
+  }
+  function resolve(id) {
+    for (let i=0; i<10 && merges.has(id); i++) id=merges.get(id)
+    return id
+  }
+  return {library,byId,artwork,resolve,merges}
 }
 
 export async function loadLibrary(store, me, cache, options) {
@@ -255,6 +291,16 @@ export async function loadLibrary(store, me, cache, options) {
     checkAbort(signal)
     const rows = await store.list('p', journals.map(f => f.id), signal)
     const root = await store.version(roots[0], signal)
+    const all = rows.filter(f => !f.folder).sort(byCreated)
+    const snapshot = await revision(root, all)
+    const saved = cache.index?.library ?? options.previous
+    if (saved?.checkpoint?.snapshot === snapshot) {
+      const restored = cache.index || restore(saved, snapshot, store, me)
+      if (restored) {
+        cache.dataFolders = dataFolders
+        return restored
+      }
+    }
     const baseVersion = signature(root)
     const changed = cache.baseVersion !== baseVersion
     progress('library', 0, 1)
@@ -262,10 +308,11 @@ export async function loadLibrary(store, me, cache, options) {
     if (changed && signature(await store.version(root, signal)) !== baseVersion) continue
     progress('library', 1, 1)
     const absorbed = new Set(items(base?.absorbed))
-    const files = rows.filter(f => !f.folder && !absorbed.has(f.id)).sort(byCreated)
+    const files = all.filter(f => !absorbed.has(f.id))
     const version = await revision(root, files)
     if (cache.index?.library.version === version) {
       cache.dataFolders = dataFolders
+      remember(cache.index, snapshot, store, me)
       return cache.index
     }
     let count = 0
@@ -283,7 +330,11 @@ export async function loadLibrary(store, me, cache, options) {
     })
     if (!journal) continue
     checkAbort(signal)
-    const index = projectLibrary(base, journal, me, version)
+    const projection = root.size > 64000 && await background('catalog',
+      {base,journal,me,version,snapshot,store:{id:store.id}})
+    checkAbort(signal)
+    const index = (projection && restore(projection,snapshot,store,me)) ||
+      projectSnapshot(base,journal,me,version,snapshot,store)
     Object.assign(cache, {baseVersion, base, journal: next, dataFolders})
     store.media.clear()
     return index
