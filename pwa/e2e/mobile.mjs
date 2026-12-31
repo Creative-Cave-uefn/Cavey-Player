@@ -19,7 +19,13 @@ const errors=[]
 page.on('pageerror',e=>{errors.push(e.message); console.log('JS error',e.message.slice(0,200))})
 page.on('console',m=>{ if (m.type()==='error') console.log('console',m.text().replace(/https:\/\/\S+/g,'[url]').slice(0,160)) })
 page.setDefaultTimeout(9500)
-const snap = name => page.screenshot({path:folder + '/' + name + '.png',fullPage:true})
+const snap = async name => {
+  await page.waitForFunction(()=>!document.querySelector('#now.moving'))
+  await page.evaluate(()=>Promise.all(document.getAnimations()
+    .filter(a=>a.effect.getTiming().iterations!==Infinity)
+    .map(a=>a.finished.catch(()=>{}))))
+  await page.screenshot({path:folder + '/' + name + '.png',fullPage:true})
+}
 const state = () => page.evaluate(() => {
   const a = document.querySelector('audio')
   return {time:a.currentTime,duration:a.duration,paused:a.paused,error:a.error?.message,ready:a.readyState,
@@ -77,6 +83,7 @@ try {
   await snap('queue')
   await page.tap('#close')
   await page.tap('#collapse')
+  await page.waitForSelector('#now',{state:'hidden'})
   await snap('collection')
   console.log('advanced',await state())
   await page.fill('#search','03')

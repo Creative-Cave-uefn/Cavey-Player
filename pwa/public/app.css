@@ -361,3 +361,88 @@ nav svg{width:21px;height:21px}
   #bar #miniNext{display:none}
   #findTab{height:56px;width:56px}
 }
+
+/* The background is one small, pre-blurred composition. Only the visible
+   canvas receives frames. The original gradients stay as the cold fallback. */
+.living{display:block;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;opacity:0}
+.living.painted{opacity:1}
+#now>.living{position:absolute}
+body:has(>.living.painted)::after,#now:has(>.living.painted)::after{
+  content:"";inset:0;position:fixed;z-index:-1;pointer-events:none;
+  background:linear-gradient(#0004,#0009)
+}
+#now:has(>.living.painted)::after{position:absolute}
+body:has(#library:not([hidden])){overscroll-behavior-y:contain}
+#library{overflow-wrap:anywhere}
+main{overflow:clip}
+#now::backdrop{background:rgb(0 0 0 / calc(var(--reveal,1)*.52))}
+#now.moving{overflow:hidden;will-change:clip-path}
+#now.moving #hero,#now.moving .nowBody>*{will-change:transform,opacity}
+#hero,#nowText,#collapse,#expand,#sheet .top{touch-action:none}
+#hero{user-select:none;-webkit-touch-callout:none;transition:scale .45s cubic-bezier(.27,1.35,.49,1)}
+#hero img,#expand img{-webkit-user-drag:none;pointer-events:none}
+.art:has(>img)>svg{visibility:hidden}
+#hero img,#expand .art img,.art.flying img{animation:none}
+#hero{cursor:pointer}
+#now.resting:not(.moving) #hero{scale:.8}
+#now.moving #hero{transition:none}
+.miniEcho{display:none;pointer-events:none}
+#now.moving .miniEcho{position:absolute;display:flex;align-items:center;padding:0 20px 0 80px;gap:22px;opacity:var(--mini-fade);background:linear-gradient(90deg,transparent 11%,#141419cc 36%)}
+.miniEcho .details{gap:2px}
+.miniEcho .details b{font-weight:600}
+.art.flying{position:absolute;z-index:2;pointer-events:none;border-radius:12px;box-shadow:0 12px 40px #0004}
+nav>div{position:relative;isolation:isolate}
+.navPill{display:block;pointer-events:none;position:absolute;z-index:-1;inset:4px auto 4px 0;background:#ffffff29;border-radius:28px;transition:opacity .16s}
+#bar nav>div button[aria-pressed=true]{background:none}
+#bar nav button{transition:color .18s,opacity .18s,background-color .18s,scale .25s}
+#sheet .top:before{content:"";height:4px;width:36px;border-radius:4px;background:#ffffff52;position:absolute;top:7px;left:calc(50% - 18px)}
+#sheet .top{padding-top:18px}
+.launch,.pull{position:fixed;pointer-events:none;display:grid;place-items:center;z-index:6}
+.launch{inset:0;background:#000}
+.launch svg,.pull svg{fill:#e8cd4b;width:160px;height:160px;overflow:visible}
+.pull{inset:calc(env(safe-area-inset-top) - 62px) 0 auto;opacity:var(--fraction,0)}
+.pull svg{width:50px;height:50px}
+.pull polygon:first-child{transform:translateY(calc(-240px * (1 - var(--fraction))))}
+.pull polygon:last-child{transform:translateY(calc(240px * (1 - var(--fraction))))}
+@media(max-width:599px) and (min-height:501px){
+  #bar nav{justify-content:space-between}
+  #bar nav>div{flex:0 0 auto;width:calc(100% - 72px)}
+  #bar #dock{width:100%;position:relative;z-index:2}
+  #bar #expand .details{transition:margin .28s}
+  #bar nav>div,#bar #findTab,#bar #dock,#bar .mini{transition:width .34s cubic-bezier(.18,.79,.18,1),height .34s,transform .34s cubic-bezier(.18,.79,.18,1)}
+  #bar.compact #dock{width:calc(100% - 128px);transform:translateY(74px)}
+  #bar.compact .mini{height:56px;padding-right:2px}
+  #bar.compact #expand .details{margin-left:48px}
+  #bar.compact #expand .art{width:65px}
+  #bar.compact #miniNext{display:none}
+  #bar.compact nav{pointer-events:none;height:64px}
+  #bar.compact nav>div,#bar.compact #findTab{width:56px;height:56px;pointer-events:auto}
+  #bar.compact nav>div button{font-size:0;gap:0;display:none}
+  #bar.compact nav>div button[aria-pressed=true],#bar.compact nav>div:not(:has([aria-pressed=true])) button:first-of-type{display:flex}
+  #bar.compact .navPill{display:none}
+  #bar.compact nav>div button svg{height:24px;width:24px;color:var(--yellow)}
+}
+@media(prefers-reduced-motion:no-preference){
+  button{transition:opacity .15s,background-color .15s,scale .26s cubic-bezier(.18,1.35,.49,1)}
+  button:not(#expand):active{scale:.94;transition-duration:.1s}
+  button:is(.tile,.row>button,.link,.album):active{scale:.97}
+  .art img,.badge img,#banner>img{animation:appear .24s ease-out}
+  #splash img{animation:appear .2s ease-out}
+  #message:not([hidden]){animation:toastIn .26s cubic-bezier(.14,1.1,.42,1)}
+  #sheet[open]::backdrop{animation:appear .25s}
+  #like[aria-pressed=true] svg,#save[aria-pressed=true] svg{animation:pop .36s}
+  .waveLine{animation:swell 8s ease-in-out infinite alternate}
+  .pull.loading svg{animation:pulse .9s infinite}
+  #seek{touch-action:none;transition:background-size .18s,scale .28s,translate .27s cubic-bezier(.15,1.35,.35,1)}
+  #seek:active{background-size:100% 12px;scale:1.04;transition-duration:.15s,.19s,0s}
+  #seek::-webkit-slider-thumb{transition:transform .18s}
+  #seek:active::-webkit-slider-thumb{transform:scale(2)}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+@keyframes appear{from{opacity:0}to{opacity:1}}
+@keyframes pop{0%{scale:.72}40%{scale:1.23}100%{scale:1}}
+@keyframes pulse{0%,100%{scale:.86;opacity:.65}50%{scale:1.12;opacity:1}}
+@keyframes toastIn{from{opacity:0;translate:0 16px;scale:.96}}
+@keyframes swell{0%{transform:translate(-5%,8%) rotate(-12deg)}55%{transform:translate(6%,-5%) rotate(9deg)}100%{transform:translate(9%,3%) rotate(-4deg)}}

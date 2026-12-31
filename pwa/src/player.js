@@ -84,8 +84,10 @@ export class Player {
       stop: () => { this.pause(); this.seek(0) },
       nexttrack: () => this.next(), previoustrack: () => this.previous(),
       seekto: ({seekTime}) => this.seek(seekTime),
-      seekbackward: ({seekOffset}) => this.seek(audio.currentTime - (seekOffset ?? 10)),
-      seekforward: ({seekOffset}) => this.seek(audio.currentTime + (seekOffset ?? 10))
+      // iOS has one pair of transport buttons. Request track changes only,
+      // while retaining absolute seek for the system progress slider.
+      seekbackward: this.ios ? null : ({seekOffset}) => this.seek(audio.currentTime - (seekOffset ?? 10)),
+      seekforward: this.ios ? null : ({seekOffset}) => this.seek(audio.currentTime + (seekOffset ?? 10))
     }
     for (const [action, fn] of Object.entries(actions)) {
       try { env.mediaSession?.setActionHandler(action, fn) } catch { /* optional on iOS */ }
@@ -339,8 +341,9 @@ export class Player {
     else this.active.offset = pos
   }
   previous() {
-    if (this.time > 4 || this.index === 0) this.seek(0)
-    else this.select(this.index - 1)
+    if (this.index > 0) this.select(this.index - 1)
+    else if (this.repeat === 'all' && this.queue.length > 1) this.select(this.queue.length - 1)
+    else this.seek(0)
   }
   next() { if (this.upcoming >= 0) this.select(this.upcoming) }
   metadata() {

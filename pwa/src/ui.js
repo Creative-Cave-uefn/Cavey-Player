@@ -1,4 +1,5 @@
 import Share from 'lucide/dist/esm/icons/share.mjs'
+import {showSheet,hideSheet} from './motion.js'
 import Pencil from 'lucide/dist/esm/icons/pencil.mjs'
 import createElement from 'lucide/dist/esm/createElement.mjs'
 import QrCode from 'lucide/dist/esm/icons/qr-code.mjs'
@@ -114,7 +115,7 @@ export function blankArt(node, track) {
 }
 export function drawArt(node, url) {
   const img = new Image()
-  img.loading = 'lazy'
+  img.loading = node.id==='hero'||node.closest('#expand') ? 'eager' : 'lazy'
   img.decoding = 'async'
   img.alt = ''
   img.src = url
@@ -138,6 +139,6 @@ export function notify(text) {
 export function sheet(title, ...nodes) {
   $('#sheetTitle').textContent = title
   $('#options').replaceChildren(...nodes)
-  if (!$('#sheet').open) $('#sheet').showModal()
+  showSheet()
 }
-export function closeSheet() { $('#sheet').close() }
+export function closeSheet() { hideSheet() }

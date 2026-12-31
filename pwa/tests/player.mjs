@@ -36,11 +36,11 @@ class Media extends EventTarget {
     this.dispatchEvent(new Event('ended'))
   }
 }
-function setup(options={}) {
+function setup({platform,...options}={}) {
   const page = new EventTarget()
   const audio=new Media()
   const actions={},revoked=[],saved=[],errors=[]
-  const env = {audioSession:{},mediaSession:{setActionHandler:(a,fn)=>actions[a]=fn}}
+  const env = {...platform,audioSession:{},mediaSession:{setActionHandler:(a,fn)=>actions[a]=fn}}
   const player=new Player({audio,page,env,makeMetadata:data=>data,
     getBlob:async t=>({id:t.id,size:120}),onChange:()=>{},onError:e=>errors.push(e),onSave:s=>saved.push(s),
     urls:{createObjectURL:t=>'blob:'+t.id,revokeObjectURL:url=>revoked.push(url)},...options})
@@ -222,6 +222,24 @@ test('The watchdog leaves an advancing track alone while the phone remains locke
   assert.deepEqual(audio.starts,['blob:one','blob:two'])
   assert.equal(audio.currentTime,1.5)
   player.clear()
+})
+test('iPhone and iPad request track arrows, retain scrubbing and skip back even mid-song',async()=>{
+  for(const platform of [{userAgent:'Mozilla/5.0 (iPhone)'},{platform:'MacIntel',maxTouchPoints:5}]){
+    const {player,audio,actions}=setup({platform})
+    assert.equal(actions.seekforward,null)
+    assert.equal(actions.seekbackward,null)
+    player.setQueue(tracks)
+    await tick()
+    actions.nexttrack()
+    actions.seekto({seekTime:9})
+    assert.equal(audio.currentTime,9)
+    actions.previoustrack()
+    assert.equal(player.index,0)
+    player.toggleRepeat()
+    actions.previoustrack()
+    assert.equal(player.index,2)
+    player.clear()
+  }
 })
 test('Media Session, user pause, seeking and foreground recovery',async()=>{
   const {player,page,audio,actions,env,saved}=setup()

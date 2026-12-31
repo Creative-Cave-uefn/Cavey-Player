@@ -86,9 +86,15 @@ try {
   await page.waitForSelector('#editBanner')
   await page.waitForSelector('#banner .art img')
   await page.evaluate(()=>document.fonts.ready)
+  await page.waitForFunction(()=>!document.querySelector('#library').getAnimations().length)
   const square=await page.locator('#banner').boundingBox()
   assert.equal(square.width,260)
   assert.equal(square.height,260)
+  await page.tap('#back')
+  await page.waitForSelector('button.tile:nth-child(3)')
+  await page.tap('button.tile:nth-child(3)')
+  await page.waitForSelector('#banner .art img')
+  await page.waitForFunction(()=>!document.querySelector('#library').getAnimations().length)
   const regular = await page.locator('#playList').boundingBox()
   await snap('square')
   await page.tap('#editBanner')
@@ -98,6 +104,7 @@ try {
   ])
   await page.waitForSelector('.bannerPreview')
   await page.locator('#options button').last().tap()
+  await page.waitForSelector('#sheet',{state:'hidden'})
   await page.waitForSelector('#banner img')
   await page.waitForSelector('#message',{state:'hidden'})
   await page.waitForSelector('#playlistHead.wide')
@@ -124,6 +131,10 @@ try {
     await page.waitForFunction(()=>document.querySelector('#audio').currentTime>.08 &&
       document.querySelector('#ready').textContent.startsWith('Далее') &&
       navigator.mediaSession.metadata?.artwork[0]?.src.startsWith('blob:'))
+    await page.tap('#expand')
+    await page.waitForSelector('#now[open]:not(.moving)')
+    await page.waitForFunction(()=>document.querySelector('#hero img')?.naturalWidth>0)
+    await snap('full-cover')
     const first=await page.evaluate(()=>{
       Object.defineProperty(document,'hidden',{value:true,configurable:true})
       document.dispatchEvent(new Event('visibilitychange'))
@@ -142,6 +153,8 @@ try {
     })
     await page.waitForFunction(()=>document.querySelector('#expand b').textContent==='Вторая запись' &&
       document.querySelector('#expand .art img')?.src===navigator.mediaSession.metadata.artwork[0].src)
+    await page.tap('#collapse')
+    await page.waitForSelector('#now',{state:'hidden'})
     await page.tap('#miniToggle')
     await context.setOffline(false)
     assert.equal(f.media.filter(x=>x.id==='two').length,1)

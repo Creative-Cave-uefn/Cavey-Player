@@ -1,6 +1,7 @@
 import {CaveyGateway} from './gateway.js'
 import {catalogGroups,greeting,renderPage,playlistImage} from './mobile.js'
 import {Player} from './player.js'
+import {motion} from './motion.js'
 import {mediaBridge} from './bridge.js'
 import {openDB, read, write, getFile, dropFile, seal, unseal, cloudKeys, dropCloud,
   clearCloud, audioKey, imageKey} from './store.js'
@@ -37,6 +38,8 @@ const player = new Player({
     action.catch(() => {})
   }
 })
+const effects=motion({player,redraw:()=>drawPlayer('state'),refresh:sync,cloud:()=>mode==='cloud'})
+let route,routeRect,oldIndex=-1
 
 function errorText(error) {
   if (error?.name === 'QuotaExceededError') return 'Недостаточно памяти. Удалите часть загрузок.'
@@ -170,6 +173,7 @@ async function enter(type) {
   }
   status()
   showLibrary()
+  effects.launch()
 }
 function leave() {
   view++
@@ -179,8 +183,8 @@ function leave() {
   syncing = false
   $('#refresh').disabled = false
   player.clear()
-  closeSheet()
-  $('#now').close()
+  $('#sheet').close()
+  effects.leave()
   $('#options').replaceChildren()
   resetHub()
   historyRows = []
@@ -635,8 +639,13 @@ function drawPlayer(kind) {
     return
   }
   const t = player.track
+  const first=$('#dock').hidden && !!t
   $('#dock').hidden = !t
+  if(first&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    $('.mini').animate([{opacity:0,transform:'translateY(12px) scale(.93)'},{opacity:1,transform:'none'}],{duration:270,easing:'ease-out'})
   if (lastTrack !== t) {
+    if(lastTrack && t)effects.beforeTrack(player.index<oldIndex?-1:1)
+    oldIndex=player.index
     lastTrack = t
     scrubbing=false
     currentArt = t && artKey(t)
@@ -647,17 +656,20 @@ function drawPlayer(kind) {
       if (t) $('#now').style.setProperty('--tone',blankArt(node,t))
       else node.replaceChildren()
     }
+    if (!t?.hasCover) effects.afterTrack('')
     if (t?.hasCover) cover(t).then(url => {
+      if (t === player.track) effects.afterTrack(url || '')
       if (url && t === player.track) {
         drawArt($('#hero'),url)
         drawArt($('#expand .art'),url)
       }
     })
   }
-  if (!t) return
+  if (!t) { effects.change(null,false);return }
   position()
   const active = player.playing || player.want
   for (const node of [$('#toggle'),$('#miniToggle')]) glyph(node,active ? 'pause':'play',active ? 'Пауза':'Слушать')
+  effects.change(t,active)
   $('#next').disabled = $('#miniNext').disabled = player.upcoming < 0
   $('#shuffle').disabled = player.queue.length - player.index < 3
   $('#save').style.visibility = t.local ? 'hidden':'visible'
@@ -676,12 +688,15 @@ function drawPlayer(kind) {
     'В очереди · ' + count(player.queue.length)
 }
 function showPlayer() {
-  $('#now').showModal()
-  drawPlayer('state')
+  effects.open()
 }
-$('#collapse').onclick = () => $('#now').close()
+$('#collapse').onclick = effects.close
 $('#expand').onclick = showPlayer
 $('#toggle').onclick = $('#miniToggle').onclick = playPause
+$('#hero').onclick = playPause
+$('#hero').onkeydown = event => {
+  if(event.key==='Enter'||event.key===' '){event.preventDefault();playPause()}
+}
 $('#prev').onclick = () => player.previous()
 $('#miniNext').onclick = $('#next').onclick = () => player.next()
 $('#repeat').onclick = () => player.toggleRepeat()
@@ -770,8 +785,11 @@ function place(node,blob) {
   drawArt(node,url)
 }
 function navigate(id,root = false) {
+  route=root?'tab':'push'
+  routeRect=effects.source()
+  effects.ambient.collection()
   if (root) { stack=[]; originTab=id }
-  else stack.push({page,selection,filter,scroll:window.scrollY,query:$('#search').value})
+  else stack.push({page,selection,filter,scroll:window.scrollY,query:$('#search').value,rect:routeRect})
   selection = null
   filter = 'all'
   page = id
@@ -792,11 +810,18 @@ function openList(name,tracks,p=null,kind='all') {
 }
 function back() {
   if (!stack.length) return go(originTab,true)
-  const previous = stack.pop()
-  ;({page,selection,filter} = previous)
-  $('#search').value = previous.query
-  render()
-  window.scrollTo(0,previous.scroll)
+  const previous = stack.at(-1)
+  effects.returnTo(previous.rect,()=>{
+    if (previous!==stack.at(-1)) return
+    stack.pop()
+    route='pop'
+    routeRect=previous.rect
+    effects.ambient.collection()
+    ;({page,selection,filter} = previous)
+    $('#search').value = previous.query
+    render()
+    window.scrollTo(0,previous.scroll)
+  })
 }
 function playTracks(tracks) {
   const list = navigator.onLine ? tracks : tracks.filter(available)
@@ -840,6 +865,13 @@ function render(reset=true) {
   $('.titleRow').hidden = $('#searchBox').hidden = !isList
   const playlist = library.playlists.find(p => 'list-' + p.id === filter)
   $('#library').classList.toggle('playlist',!!playlist)
+  if(route && isList && !playlist && selection?.ids?.length){
+    const ids=selection.ids, lead=byId.get(ids[0])
+    if(lead?.hasCover && ids.every(id=>byId.get(id)?.albumKey===lead.albumKey)){
+      const request=hubRequest.signal
+      cover(lead).then(url=>{if(url&&!request.aborted)effects.ambient.collection(url)})
+    }
+  }
   $('#search').placeholder = playlist ? 'Найти трек' : 'Трек, исполнитель или альбом'
   $('#playList').hidden = $('#playlistTools').hidden = $('#sortList').hidden = !playlist
   $('#mix').hidden = !!playlist
@@ -866,6 +898,8 @@ function render(reset=true) {
     })
   }
   if (isList || empty) search(reset)
+  effects.page(originTab,route,routeRect)
+  route=routeRect=null
 }
 for (const name of ['home','media','wave','company','find']) {
   $('#' + name + 'Tab').onclick = () => go(name,true)
@@ -1027,17 +1061,3 @@ $('#bannerInput').onchange = async e => {
   } catch {notify('Не удалось открыть изображение. Выберите другой файл.')}
   finally {URL.revokeObjectURL(image.src)}
 }
-let gesture
-$('#now').addEventListener('touchstart',e=>{
-  if (e.target.closest('button:not(#collapse),input,.slider')) return
-  const t=e.touches[0]
-  gesture=[t.clientX,t.clientY]
-},{passive:true})
-$('#now').addEventListener('touchend',e=>{
-  if (!gesture) return
-  const t=e.changedTouches[0]
-  const dx=t.clientX-gesture[0],dy=t.clientY-gesture[1]
-  gesture=null
-  if (dy>80 && dy>Math.abs(dx) && !$('#now').scrollTop) $('#now').close()
-  else if (Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)) dx<0?player.next():player.previous()
-},{passive:true})
