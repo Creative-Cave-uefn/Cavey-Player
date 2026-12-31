@@ -27,6 +27,10 @@ if (sw) sw.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(() =>
   notify('Не удалось подготовить приложение для офлайна.'))
 const player = new Player({
   audio:$('#audio'),getBlob:audioBlob,bridge:mediaBridge(sw),onChange:drawPlayer,onError:notify,
+  getArtwork:async t => {
+    const src = await cover(t)
+    if (src) return {src, type:covers.get(artKey(t))?.type || ''}
+  },
   onSave:data => {
     if (!mode) return
     const action = mode === 'local' ? write('queue',data) : seal('queue',data)
@@ -403,6 +407,7 @@ function cover(t) {
   covers.set(key,entry)
   entry.promise = artBlob(t,entry.controller.signal).then(blob => {
     if (blob && !entry.controller.signal.aborted) {
+      entry.type = blob.type
       entry.url = URL.createObjectURL(blob)
       return entry.url
     }
@@ -410,7 +415,9 @@ function cover(t) {
     if (!entry.url && covers.get(key) === entry) covers.delete(key)
     if (covers.size > 40) {
       for (const [id,item] of covers) {
-        if (!item.url || id === key || id === currentArt) continue
+        if (!item.url || id === key || id === currentArt ||
+            (player.track && id === artKey(player.track)) ||
+            (player.staged && id === artKey(player.staged.track))) continue
         URL.revokeObjectURL(item.url)
         covers.delete(id)
         break
@@ -644,7 +651,6 @@ function drawPlayer(kind) {
       if (url && t === player.track) {
         drawArt($('#hero'),url)
         drawArt($('#expand .art'),url)
-        player.metadata(url)
       }
     })
   }

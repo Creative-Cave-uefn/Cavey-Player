@@ -12,7 +12,13 @@ class Media extends EventTarget {
   duration=12
   ended=false
   starts=[]
-  removeAttribute() {this.src='';this.currentTime=0;this.ended=false}
+  pauses=0
+  empties=0
+  // A new HTMLMediaElement resource resets the old playback position even
+  // when src is replaced directly, with no removeAttribute()/load() pair.
+  set src(value) {this.resource=value;this.currentTime=0;this.ended=false;this.paused=true}
+  get src(){return this.resource}
+  removeAttribute() {this.empties++;this.src=''}
   hasAttribute(){return !!this.src}
   load(){}
   play() {
@@ -22,7 +28,7 @@ class Media extends EventTarget {
     this.dispatchEvent(new Event('playing'))
     return Promise.resolve()
   }
-  pause() {if(!this.paused){this.paused=true;this.dispatchEvent(new Event('pause'))}}
+  pause() {this.pauses++;if(!this.paused){this.paused=true;this.dispatchEvent(new Event('pause'))}}
   finish() {
     this.currentTime=12
     this.ended=true
@@ -54,6 +60,8 @@ test('A hidden page advances a staged track synchronously on the same element, t
   assert.equal(audio.src,'blob:two')
   assert.deepEqual(audio.starts,['blob:one','blob:two'])
   assert.equal(env.mediaSession.metadata.title,'two')
+  assert.equal(audio.empties,0)
+  assert.equal(audio.pauses,1) // the simulated natural end only
   assert.deepEqual(revoked,['blob:one'])
   await tick()
   audio.finish()
@@ -62,6 +70,158 @@ test('A hidden page advances a staged track synchronously on the same element, t
   assert.equal(player.want,false)
   assert.equal(audio.starts.length,3)
   assert.deepEqual(errors,[])
+})
+test('A hidden switch uses the prefetched cover immediately and ignores late covers of previous tracks',async()=>{
+  const pictures={}, loaded=[]
+  const {player,page,audio,actions,env}=setup({
+    getArtwork:t=>new Promise(r=>{pictures[t.id]=r}),
+    getBlob:async t=>{loaded.push(t.id);return {id:t.id,size:120}}
+  })
+  player.setQueue(tracks.map(t=>({...t,hasCover:true})))
+  await tick()
+  pictures.two({src:'blob:art-two',type:'image/png'})
+  await tick()
+  assert.equal(env.mediaSession.metadata.title,'one')
+  page.hidden=true
+  actions.nexttrack()
+  assert.deepEqual(loaded,['one','two'])
+  assert.equal(audio.src,'blob:two')
+  assert.equal(audio.pauses,0)
+  assert.equal(audio.empties,0)
+  assert.equal(env.mediaSession.playbackState,'playing')
+  assert.deepEqual(env.mediaSession.metadata.artwork,[{src:'blob:art-two',type:'image/png'}])
+  pictures.one({src:'blob:stale'})
+  await tick()
+  assert.equal(env.mediaSession.metadata.artwork[0].src,'blob:art-two')
+  actions.nexttrack()
+  assert.equal(env.mediaSession.metadata.title,'three')
+  pictures.three({src:'blob:art-three'})
+  await tick()
+  assert.equal(env.mediaSession.metadata.artwork[0].src,'blob:art-three')
+  player.clear()
+})
+test('A pending download keeps its request when advanced, and a failed cover is retried in the background',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const reads=[]
+  let downloaded,attempts=0,route=0
+  const {player,page,audio,env}=setup({
+    bridge:{register(){return {url:'_audio/'+(++route),remove(){}}}},
+    getBlob:track=>{
+      reads.push(track.id)
+      return track.id==='two' ? new Promise(r=>{downloaded=r}) : {id:track.id,size:50}
+    },
+    getArtwork:async track=>{
+      if(track.id==='two' && !attempts++) throw new Error('Temporary outage')
+      return {src:'blob:art-'+track.id}
+    }
+  })
+  player.setQueue(tracks.slice(0,2).map(t=>({...t,hasCover:true})))
+  await tick()
+  page.hidden=true
+  audio.finish()
+  assert.equal(audio.src,'_audio/2')
+  assert.equal(player.loading,true)
+  await tick()
+  assert.equal(env.mediaSession.metadata.artwork[0].src,'blob:art-two')
+  t.mock.timers.tick(5000)
+  assert.equal(audio.starts.length,2)
+  downloaded({id:'two',size:50})
+  await tick()
+  assert.equal(player.loading,false)
+  t.mock.timers.tick(1700) // Simulate the worker being suspended after download.
+  assert.deepEqual(audio.starts,['_audio/1','_audio/2','blob:two'])
+  assert.deepEqual(reads,['one','two'])
+  player.clear()
+})
+test('An iOS handoff tolerates a missing ended event, duplicate end events and manual seeks',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {player,page,audio,actions}=setup()
+  player.ios=true
+  player.setQueue(tracks)
+  await tick()
+  page.hidden=true
+  audio.currentTime=11
+  page.dispatchEvent(new Event('visibilitychange'))
+  actions.seekto({seekTime:1})
+  t.mock.timers.tick(1000)
+  assert.equal(player.index,0)
+  audio.currentTime=11.2
+  audio.dispatchEvent(new Event('timeupdate'))
+  t.mock.timers.tick(810) // timer ran, but audio stalled
+  assert.equal(player.index,0)
+  audio.currentTime=11.98
+  audio.dispatchEvent(new Event('timeupdate'))
+  t.mock.timers.tick(25)
+  assert.equal(audio.src,'blob:two')
+  audio.dispatchEvent(new Event('ended'))
+  await tick()
+  assert.equal(player.index,1)
+  assert.equal(audio.pauses,0)
+  player.clear()
+})
+test('No early switch while visible, paused, repeating or waiting for the next download',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let resolve
+  const {player,page,audio,actions}=setup({getBlob:t=>t.id==='two' ?
+    new Promise(r=>{resolve=r}) : {id:t.id,size:50}})
+  player.ios=true
+  player.setQueue(tracks)
+  await tick()
+  const tail=()=>{audio.currentTime=11.99;audio.dispatchEvent(new Event('timeupdate'));t.mock.timers.tick(50)}
+  page.hidden=true
+  tail()
+  page.hidden=false
+  resolve({id:'two',size:50})
+  await tick()
+  tail()
+  assert.equal(player.index,0)
+  player.toggleRepeat()
+  player.toggleRepeat()
+  page.hidden=true
+  tail()
+  assert.equal(player.index,0)
+  player.toggleRepeat()
+  await tick()
+  resolve({id:'two',size:50})
+  await tick()
+  actions.pause()
+  t.mock.timers.tick(3000)
+  assert.equal(player.index,0)
+  assert.ok(audio.paused)
+  player.clear()
+})
+test('Background stall retries exactly once from memory, without requesting extra Drive files',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const fetched=[]
+  const {player,page,audio,actions}=setup({getBlob:async t=>{fetched.push(t.id);return {size:1,id:t.id}}})
+  player.setQueue(tracks)
+  await tick()
+  page.hidden=true
+  actions.nexttrack()
+  await tick()
+  t.mock.timers.tick(1601)
+  t.mock.timers.tick(6000)
+  assert.deepEqual(audio.starts,['blob:one','blob:two','blob:two'])
+  assert.deepEqual(fetched,['one','two','three'])
+  actions.nexttrack()
+  actions.pause()
+  t.mock.timers.tick(3000)
+  assert.equal(audio.starts.length,4)
+  assert.ok(audio.paused)
+  player.clear()
+})
+test('The watchdog leaves an advancing track alone while the phone remains locked',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {player,page,audio}=setup()
+  player.setQueue(tracks)
+  await tick()
+  page.hidden=true
+  audio.finish()
+  audio.currentTime=1.5
+  t.mock.timers.tick(1610)
+  assert.deepEqual(audio.starts,['blob:one','blob:two'])
+  assert.equal(audio.currentTime,1.5)
+  player.clear()
 })
 test('Media Session, user pause, seeking and foreground recovery',async()=>{
   const {player,page,audio,actions,env,saved}=setup()

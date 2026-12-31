@@ -18,8 +18,9 @@ const playlists = Array.from({length:6},(_,i)=>({
 }))
 const song = {t:'Тестовая запись',a:'Cavey',al:'Альбом',m:'audio/wav',sz:64044,by:me}
 f.put('base','library.json',{v:1,tracks:{one:song,two:{...song,t:'Вторая запись',al:'Другой альбом'}},
-  playlists,likes:{one:[me]},edits:{one:{cv:'picture',d:4000},two:{cv:'picture',d:4000},['u:'+me]:{'tg:x':'вечер','tt:one':'x:1000'}}})
+  playlists,likes:{one:[me]},edits:{one:{cv:'picture',d:4000},two:{cv:'picture2',d:4000},['u:'+me]:{'tg:x':'вечер','tt:one':'x:1000'}}})
 f.put('picture','image.png',image)
+f.put('picture2','second.png',await readFile('public/icon.png'))
 f.put('one','one.wav',silent(4))
 f.put('two','two.wav',silent(4))
 const app=preview({port:0})
@@ -116,6 +117,36 @@ try {
   await page.tap('#clearSearch')
   assert.equal(await page.locator('#songs .row').count(),2)
   await page.locator('#search').blur()
+  if(engine==='edge'){
+    // Exercise the real decoder and media session with a hidden document.
+    // This simulates visibility only. The OS is not actually locking a phone.
+    await page.tap('#playList')
+    await page.waitForFunction(()=>document.querySelector('#audio').currentTime>.08 &&
+      document.querySelector('#ready').textContent.startsWith('Далее') &&
+      navigator.mediaSession.metadata?.artwork[0]?.src.startsWith('blob:'))
+    const first=await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{value:true,configurable:true})
+      document.dispatchEvent(new Event('visibilitychange'))
+      return navigator.mediaSession.metadata.artwork[0].src
+    })
+    await context.setOffline(true)
+    await page.waitForFunction(first=>{
+      const session=navigator.mediaSession, a=document.querySelector('#audio')
+      return session.metadata?.title==='Вторая запись' && a.src.startsWith('blob:') &&
+        !a.paused && a.currentTime>.25 && session.playbackState==='playing' &&
+        session.metadata.artwork[0].src.startsWith('blob:') && session.metadata.artwork[0].src!==first
+    },first)
+    await page.evaluate(()=>{
+      delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.waitForFunction(()=>document.querySelector('#expand b').textContent==='Вторая запись' &&
+      document.querySelector('#expand .art img')?.src===navigator.mediaSession.metadata.artwork[0].src)
+    await page.tap('#miniToggle')
+    await context.setOffline(false)
+    assert.equal(f.media.filter(x=>x.id==='two').length,1)
+    console.log('Encrypted queue switched audio and lock-screen artwork while hidden without a new fetch')
+  }
   await page.locator('#songs .row .icon').first().tap()
   await page.locator('#options button').filter({hasText:'Скачать для офлайна'}).tap()
   await page.waitForSelector('#songs small [data-icon=saved]')
