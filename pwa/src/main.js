@@ -104,7 +104,7 @@ $('#photo').onchange = async e => {
   $('#scan').disabled = true
   try {
     $('#pair').value = await (await import('./qr.js')).readCode(file)
-    notify('Код прочитан. Нажмите «Войти».')
+    notify('Код прочитан. Нажмите «Войти по коду».')
   } catch { notify('Не удалось распознать код. Снимите его крупнее или вставьте вручную.') }
   finally { $('#scan').disabled = false }
 }
@@ -730,7 +730,11 @@ window.addEventListener('online',() => {
   if (mode === 'cloud') void sync()
 })
 async function init() {
-  loginType(false)
+  // The public build gets the Apps Script address from the desktop pairing code.
+  loginType(!server)
+  if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
+    $('#welcome').textContent = 'Для установки нажмите «Поделиться» → «На экран Домой». Войдите через значок Cavey.'
+  }
   if (!window.isSecureContext || !crypto.subtle) throw new Error('Для входа нужен защищённый адрес HTTPS.')
   await openDB()
   const stored = await unseal('session')

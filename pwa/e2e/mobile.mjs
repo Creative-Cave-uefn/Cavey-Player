@@ -32,6 +32,7 @@ try {
     wav:document.querySelector('audio').canPlayType('audio/wav'),secure:isSecureContext})))
   await page.waitForSelector('#login')
   await page.evaluate(()=>document.fonts.ready)
+  if (await page.isVisible('#pairFields')) await page.tap('#byPassword')
   await snap('login')
   await page.tap('#byPair')
   await page.waitForSelector('#pairFields')

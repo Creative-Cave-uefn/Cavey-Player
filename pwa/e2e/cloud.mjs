@@ -55,6 +55,8 @@ await page.addInitScript(({server})=>{
 try {
   await page.goto(origin)
   await page.waitForSelector('#login')
+  assert.ok(await page.isVisible('#pairFields'), 'Public build should start on device pairing')
+  await page.tap('#byPassword')
   assert.ok(await page.isVisible('#gateway'),'Run node build.mjs without CAVEY_GATEWAY_URL before this test')
   await page.fill('#gateway',server)
   await page.fill('#username','fixture')
@@ -142,7 +144,7 @@ try {
   await page.locator('#options button').filter({hasText:'Выйти из Cavey'}).tap()
   await page.locator('#options button').filter({hasText:'Выйти'}).tap()
   await page.waitForSelector('#login')
-  await page.tap('#byPair')
+  await page.waitForSelector('#pairFields')
   await page.fill('#pair',pair())
   await page.tap('#enter')
   await page.waitForSelector('.tiles')

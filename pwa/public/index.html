@@ -23,7 +23,7 @@
   <main>
     <section id="login" hidden>
       <header class="brand"><img src="./icon.png" alt=""><h1>Cavey</h1></header>
-      <p class="welcome">Общая музыка, зашифрована ключом библиотеки</p>
+      <p class="welcome" id="welcome">Общая музыка, зашифрована ключом библиотеки</p>
       <div class="loginBody">
         <form id="credentials">
           <div id="passwordFields" class="fields">
@@ -35,7 +35,7 @@
             </label>
           </div>
           <div id="pairFields" class="fields" hidden>
-            <p class="hint">Откройте QR-код привязки устройства в Cavey на компьютере. Сфотографируйте его или вставьте код вручную.</p>
+            <p class="hint">В Cavey на ПК откройте «Настройки» → «Аккаунт» → «Подключить ещё устройство». Снимите QR-код или вставьте код вручную.</p>
             <button type="button" class="soft" id="scan"><i data-i="camera"></i>Считать QR-код с фото</button>
             <label>Код с компьютера<input id="pair" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="caveypair:…"></label>
           </div>
