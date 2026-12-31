@@ -13,7 +13,7 @@
 [hidden]{display:none!important}
 body,h1,h2,p{margin:0}
 body{min-height:100vh;min-height:100dvh;background:linear-gradient(180deg,#100f1140,#090a0d 800px);isolation:isolate}
-body:before,#now:before{
+body:before{
   content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;
   background:radial-gradient(ellipse 75% 480px at 10% 12%,#84401842,transparent),
     radial-gradient(ellipse 74% 380px at 91% 28%,#551c2842,transparent),#0b0b0f
@@ -118,8 +118,10 @@ input:-webkit-autofill{-webkit-text-fill-color:#fff;box-shadow:0 0 0 50px #24232
 dialog{max-width:min(100%,560px);border:none;padding:0;color:inherit;overflow:auto;overscroll-behavior:contain}
 body:has(dialog[open]){overflow:hidden}
 dialog::backdrop{background:#0009}
-#now{isolation:isolate;background:#0d0d10;max-height:100%;height:100%;width:100%;padding:var(--top) var(--pad) var(--safe)}
-#now:before{position:absolute;background:radial-gradient(ellipse 100% 70% at 45% 19%,var(--tone,#664136),transparent),#0c0c11;opacity:.8}
+#now{isolation:isolate;background:transparent;max-height:100%;height:100%;width:100%;padding:var(--top) var(--pad) var(--safe)}
+.nowShade,.nowLight{position:absolute;inset:0;pointer-events:none;z-index:-1}
+.nowShade{background:rgb(0 0 0 / .52)}
+.nowLight{overflow:hidden;isolation:isolate;transform-origin:0 0}
 .nowBody{display:flex;flex-direction:column;justify-content:space-between;gap:clamp(14px,3svh,36px);min-height:100%;max-width:460px;margin:auto}
 #hero{width:min(100%,45svh);margin:0 auto;border-radius:24px;box-shadow:0 16px 48px #0004}
 #hero svg{stroke-width:1}
@@ -144,14 +146,14 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;background:var(-
 
 /* Mobile shell. Shared insets, 4px details, 8px rhythm, 24 logical columns. */
 :root{--pad:15px;--s:4px;--gap:8px;--unit:12px;--section:18px;--card:122px}
-body:has(#library:not([hidden])):before,#now:before{
+body:has(#library:not([hidden])):before{
   background:radial-gradient(ellipse 104% 62% at 73% 10%,#13465bcc,transparent),
     radial-gradient(ellipse 82% 66% at 3% 56%,#033d4bdf,transparent),
     radial-gradient(ellipse 80% 56% at 101% 41%,#53402bcd,transparent),
     radial-gradient(ellipse 74% 54% at 55% 97%,#662c1dba,transparent),
     linear-gradient(155deg,#482f1d,#14181b 65%,#0d1016);
 }
-#now:before{opacity:1;background:radial-gradient(ellipse 100% 70% at 20% 5%,var(--tone,#193b41),transparent),
+.nowLight{background:radial-gradient(ellipse 100% 70% at 20% 5%,var(--tone,#193b41),transparent),
   radial-gradient(ellipse 78% 72% at 92% 43%,#472411,transparent),linear-gradient(189deg,#473827,#161615 65%,#102830)}
 .sr{position:absolute;height:1px;width:1px;clip-path:inset(50%);overflow:hidden}
 #library .top{justify-content:flex-start;gap:8px;min-height:44px}
@@ -349,7 +351,28 @@ nav svg{width:19px;height:19px}
 #playlistText{text-align:center}
 #playlistText h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:1.375rem;line-height:1.2}
 #playlistText p{margin-top:6px;color:#ffffffbb;font-size:13px}
+.albumPage #playlistHead:not(.wide){padding-top:57px}
+.albumPage #playlistHead:not(.wide) #banner{
+  width:min(232px,calc(100vw - 120px),42svh);margin-bottom:14px
+}
+.albumPage #playlistHead.wide{
+  margin-left:calc(-1 * max(env(safe-area-inset-left),var(--pad)));
+  margin-right:calc(-1 * max(env(safe-area-inset-right),var(--pad)));
+  min-height:calc(min(113vw,60svh,570px) + 28px);padding-bottom:0
+}
+.albumPage #playlistHead.wide #banner{
+  -webkit-mask-image:linear-gradient(black 58%,transparent);
+  mask-image:linear-gradient(black 58%,transparent)
+}
+.albumPage #playlistHead.wide #banner:after{background:linear-gradient(#0003,transparent 22%,transparent 55%,#000b)}
+.albumPage #playlistHead.wide #banner>.art{width:100%;height:100%;border-radius:0}
+.albumPage #playlistHead.wide #playlistText{text-shadow:0 1px 9px #000b}
+#albumArtist{font-size:1.0625rem;font-weight:500;line-height:1.25;margin-top:5px}
+.albumPage #playlistText p{margin-top:5px}
+.albumPage #playlistTools{width:46px;padding:0}
+.albumPage #playList{height:48px}
 .playlist .titleRow{gap:8px;margin:10px 0 4px}
+.albumPage .titleRow{margin:10px 0 6px}
 #playList,#editBanner{height:44px;flex:1;min-width:0;font-size:.875rem;gap:8px;font-weight:600;border-radius:12px}
 #editBanner{background:#ffffff1a;color:var(--yellow)}
 #playList svg,#editBanner svg{width:18px;height:18px}
@@ -404,18 +427,19 @@ nav svg{width:19px;height:19px}
    canvas receives frames. The original gradients stay as the cold fallback. */
 .living{display:block;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;opacity:0;transform:translateZ(0);contain:strict}
 .living.painted{opacity:1}
-#now>.living{position:absolute}
-body:has(>.living.painted)::after,#now:has(>.living.painted)::after{
+.nowLight>.living{position:absolute;z-index:0}
+body:has(>.living.painted)::after,.nowLight:has(>.living.painted)::after{
   content:"";inset:0;position:fixed;z-index:-1;pointer-events:none;
   background:linear-gradient(#0004,#0009)
 }
-#now:has(>.living.painted)::after{position:absolute}
+.nowLight:has(>.living.painted)::after{position:absolute;z-index:1}
 body:has(#library:not([hidden])){overscroll-behavior-y:contain}
 #library{overflow-wrap:anywhere}
 main{overflow:clip}
-#now::backdrop{background:rgb(0 0 0 / .52)}
-#now.moving{overflow:hidden;will-change:clip-path}
-#now.moving #hero,#now.moving .nowBody>*{will-change:transform,opacity}
+#now::backdrop{background:transparent}
+#now.moving{overflow:hidden}
+#now.moving .nowLight{border-radius:24px;will-change:transform}
+#now.moving .nowBody>:not(.sr),#now.moving .miniEcho{will-change:transform,opacity}
 #hero,#nowText,#collapse,#expand,#sheet .top{touch-action:none}
 #hero{user-select:none;-webkit-touch-callout:none;transition:scale .45s cubic-bezier(.27,1.35,.49,1)}
 #hero img,#expand img{-webkit-user-drag:none;pointer-events:none}
@@ -446,9 +470,8 @@ nav>div{position:relative;isolation:isolate}
   #bar nav{justify-content:space-between}
   #bar nav>div{flex:0 0 auto;width:calc(100% - 62px)}
   #bar #dock{width:100%;position:relative;z-index:2}
-  #bar #expand .details{transition:margin .28s}
-  #bar nav>div,#bar #findTab,#bar #dock,#bar .mini{transition:width .34s cubic-bezier(.18,.79,.18,1),height .34s,border-radius .28s,transform .34s cubic-bezier(.18,.79,.18,1)}
-  #bar.compact #dock{width:calc(100% - 116px);transform:translateY(59px)}
+  #bar nav>div,#bar #findTab,#bar #dock{transform-origin:0 0}
+  #bar.compact #dock{width:calc(100% - 116px);translate:0 59px}
   #bar.compact .mini{height:50px;padding-right:2px}
   #bar.compact #expand .details{margin-left:48px}
   #bar.compact #expand .art{width:65px}

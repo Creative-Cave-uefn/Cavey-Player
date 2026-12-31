@@ -46,6 +46,9 @@ try{
   await p.waitForFunction(()=>!document.querySelector('.mini').getAnimations().length)
   await drag('#expand',0,-385,'opening')
   await opened()
+  assert.ok(await p.evaluate(()=>document.querySelector('main').style.transform==='' &&
+    document.querySelector('#now').style.clipPath==='' &&
+    !document.querySelector('main').getAnimations().length))
   await snap('open')
   if(engine==='edge'){
     const first=await canvas()

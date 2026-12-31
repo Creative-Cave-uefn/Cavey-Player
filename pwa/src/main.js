@@ -18,7 +18,7 @@ let view = 0, lastQueue, currentArt, lastTrack, scrubbing = false, painting = fa
 let importing = false, signingOut = false
 let page = 'home', originTab = 'home', stack = [], selection, albums, waveMode = 'Всё сразу'
 let historyRows = [], historySaved, historyPending, connecting, hubRequest = new AbortController()
-let mediaView = {}, visits = []
+let mediaView = {}, visits = [], wideAlbums = false
 const thumbnails = new Set()
 const artUrls = new Set()
 const saves = new Set()
@@ -42,7 +42,7 @@ const player = new Player({
     action.catch(() => {})
   }
 })
-const effects=motion({player,redraw:()=>drawPlayer('state'),refresh:sync,cloud:()=>mode==='cloud'})
+const effects=motion({player,redraw:position,refresh:sync,cloud:()=>mode==='cloud'})
 let route,routeRect,oldIndex=-1
 function visit(type,id) {
   if (!id || !mode) return
@@ -180,12 +180,14 @@ async function enter(type) {
   page = originTab = 'home'
   stack = []
   selection = null
-  const [wave,media,rows,keys,data,queue,seen] = await Promise.all([
+  const [wave,media,rows,keys,data,queue,seen,albumStyle] = await Promise.all([
     read('wave'),read('mediaView:'+mode),local ? null : unseal('history').catch(()=>null),
     local ? read('likes') : cloudKeys(),local ? read('tracks') : unseal('library'),
-    local ? read('queue') : unseal('queue'),local ? read('visits') : unseal('visits').catch(()=>null)
+    local ? read('queue') : unseal('queue'),local ? read('visits') : unseal('visits').catch(()=>null),
+    read('albumStyle')
   ])
   waveMode = wave || 'Всё сразу'
+  wideAlbums = albumStyle==='full'
   mediaView = {sort:media?.sort || 'recent', grid:!!media?.grid,filter:media?.filter,mine:media?.mine}
   visits = seen || []
   historySaved = rows?.rows ? rows : null
@@ -335,7 +337,7 @@ async function audioBlob(t,signal) {
   return gateway.audio(t,{signal})
 }
 function search(reset = true) {
-  const query = $('#search').value.trim().toLowerCase()
+  const query = selection?.kind==='album' ? '' : $('#search').value.trim().toLowerCase()
   const playlist = library.playlists.find(p => 'list-' + p.id === filter)
   const ids = filter === 'liked' ? library.likes : playlist?.trackIds
   const list = ids ? ids.map(id => byId.get(id)).filter(Boolean) : selection?.ids ? selection.ids.map(id=>byId.get(id)).filter(Boolean) : library.tracks
@@ -694,14 +696,33 @@ async function historyView() {
     render()
   } catch (e) { text.textContent = errorText(e) }
 }
+function albumStyleOption(){
+  const choose = (label,wide) => {
+    const option = button(label,wideAlbums===wide?'check':wide?'photos':'disc',()=>{
+      wideAlbums = wide
+      void write('albumStyle',wide?'full':'square').catch(()=>notify('Не удалось сохранить вид обложек.'))
+      closeSheet()
+      if (selection?.kind==='album') {
+        $('#playlistHead').classList.toggle('wide',wide && !!$('#banner img'))
+        window.scrollTo(0,0)
+      }
+    })
+    option.setAttribute('aria-pressed',String(wideAlbums===wide))
+    return option
+  }
+  return button('Обложки альбомов','photos',()=>sheet('Обложки альбомов',
+    choose('Квадрат по центру',false),choose('На всю шапку',true)))
+}
 $('#profile').onclick = () => {
   if (mode === 'local') {
-    sheet('На устройстве',el('p','','Cavey 851 · Файлы останутся на этом устройстве после выхода.'),
+    sheet('На устройстве',el('p','','Cavey 852 · Файлы останутся на этом устройстве после выхода.'),
+      albumStyleOption(),
       button('Добавить файлы','plus',() => { closeSheet(); $('#files').click() }),
       button('Вернуться ко входу','logout',() => {leave(); showLogin()}))
   } else {
     sheet(account.name || account.username,
-      el('p','',account.username + ' · ' + count(library.tracks.length) + ' · Cavey 851'),
+      el('p','',account.username + ' · ' + count(library.tracks.length) + ' · Cavey 852'),
+      albumStyleOption(),
       button('История прослушиваний','history',historyView),
       button('Загрузки','download',() => {closeSheet(); openList('Скачано на телефон',[],null,'offline')}),
       button('Выйти из Cavey','logout',() => {
@@ -760,16 +781,17 @@ function drawPlayer(kind) {
     oldIndex=player.index
     lastTrack = t
     scrubbing=false
+    const reuseArt=t?.hasCover && currentArt===artKey(t) && $('#hero img') && $('#expand .art img')
     currentArt = t && artKey(t)
     for (const node of document.querySelectorAll('#songs .row')) node.classList.toggle('chosen',node.dataset.id === t?.id)
     for (const node of document.querySelectorAll('#expand b,#nowText h2')) node.textContent = t?.title || ''
     for (const node of document.querySelectorAll('#expand small,#nowText p')) node.textContent = t?.artist || ''
-    for (const node of [$('#hero'),$('#expand .art')]) {
+    if (!reuseArt) for (const node of [$('#hero'),$('#expand .art')]) {
       if (t) $('#now').style.setProperty('--tone',blankArt(node,t))
       else node.replaceChildren()
     }
     if (!t?.hasCover) effects.afterTrack('')
-    if (t?.hasCover) cover(t).then(url => {
+    if (t?.hasCover && !reuseArt) cover(t).then(url => {
       if (t === player.track) effects.afterTrack(url || '')
       if (url && t === player.track) {
         drawArt($('#hero'),url)
@@ -889,6 +911,7 @@ function resetHub() {
   resetRows($('#banner'))
   $('#playlistHead').hidden = true
   $('#playlistHead').classList.remove('wide')
+  $('#albumArtist').hidden = true
 }
 function place(node,blob) {
   const url = URL.createObjectURL(blob)
@@ -917,8 +940,8 @@ function openList(name,tracks,p=null,kind='all') {
   if (p) visit('playlist',p.id)
   listSort = 'default'
   navigate('songs')
-  selection = {name,ids:p || kind !== 'all' ? null : tracks.map(t=>t.id)}
-  filter = p ? 'list-' + p.id : kind
+  selection = {name,kind,ids:p || kind==='offline' || kind==='liked' ? null : tracks.map(t=>t.id)}
+  filter = p ? 'list-' + p.id : kind==='album' ? 'all' : kind
   render()
 }
 function back() {
@@ -975,21 +998,24 @@ function render(reset=true) {
   $('#library .actions').hidden = isList || !!stack.length
   $('#hub').hidden = isList
   $('#catalog').hidden = !isList && !empty
-  $('.titleRow').hidden = $('#searchBox').hidden = !isList
+  const album = isList && selection?.kind==='album'
+  $('.titleRow').hidden = !isList
+  $('#songFilter').hidden = $('#searchBox').hidden = !isList || album
   const playlist = library.playlists.find(p => 'list-' + p.id === filter)
-  $('#library').classList.toggle('playlist',!!playlist)
-  if(route && isList && !playlist && selection?.ids?.length){
-    const ids=selection.ids, lead=byId.get(ids[0])
-    if(lead?.hasCover && ids.every(id=>byId.get(id)?.albumKey===lead.albumKey)){
-      const request=hubRequest.signal
-      cover(lead).then(url=>{if(url&&!request.aborted)effects.ambient.collection(url)})
-    }
-  }
+  $('#library').classList.toggle('playlist',!!playlist || album)
+  $('#library').classList.toggle('albumPage',album)
   $('#search').placeholder = playlist ? 'Найти трек' : 'Трек, исполнитель или альбом'
-  $('#playList').hidden = $('#playlistTools').hidden = $('#sortList').hidden = !playlist
-  $('#mix').hidden = !!playlist
+  $('#playList').hidden = !playlist && !album
+  $('#playlistTools').hidden = !playlist && !album
+  $('#shareList').hidden = $('#sortList').hidden = !playlist
+  $('#mix').hidden = !!playlist || album
   $('#editBanner').hidden = !playlist?.mine
-  if (playlist) {
+  if (album) {
+    showAlbum(selection)
+    $('#listMore').onclick = () => sheet(selection.name,
+      button('Перемешать','shuffle',()=>{closeSheet();playTracks(shuffle(visible))}),
+      albumStyleOption())
+  } else if (playlist) {
     $('#editBanner').onclick = () => bannerMenu(playlist)
     $('#shareList').onclick = () => shareList(playlist)
     $('#listMore').onclick = () => listMenu(playlist)
@@ -1106,18 +1132,54 @@ $('#sortList').onclick = () => {
   })))
   sheet('Сортировка и фильтры',...items)
 }
-async function showBanner(p) {
-  const container = $('#banner')
-  const header = $('#playlistHead')
-  const signal = hubRequest.signal
-  header.hidden = false
-  const tracks = p.trackIds.map(id=>byId.get(id)).filter(Boolean)
+function describeRelease(name, tracks) {
+  $('#playlistHead').hidden = false
   const minutes = Math.floor(tracks.reduce((d,t)=>d+(t.durationMs||0),0)/60000)
   const year = tracks.find(t=>t.year)?.year
   const length = minutes >= 60 ? Math.floor(minutes/60)+' ч '+minutes%60+' мин' :
     minutes>0 ? minutes+' мин' : ''
-  $('#playlistText h2').textContent = p.name
+  $('#playlistText h2').textContent = name
   $('#playlistText p').textContent = [year,count(tracks.length),length].filter(Boolean).join(' · ')
+}
+function showAlbum({name,ids}){
+  const tracks = ids.map(id=>byId.get(id)).filter(Boolean)
+  describeRelease(name,tracks)
+  const first = tracks[0], artist = $('#albumArtist')
+  artist.textContent = first?.albumArtist || first?.artist || ''
+  artist.hidden = !artist.textContent
+  const source = tracks.find(t=>t.hasCover)
+  const header = $('#playlistHead'), signal = hubRequest.signal
+  header.classList.toggle('wide',wideAlbums && !!source)
+  const art = el('span','art')
+  blankArt(art,source || first || {title:name})
+  $('#banner').append(art)
+  if (!source) return
+  // Use the full cover for both layouts. The list thumbnail may be a crop.
+  const key = artKey(source), preview = covers.get('small:'+key)?.url
+  if (preview) drawArt(art,preview)
+  cover(source).then(url=>{
+    if (signal.aborted) return
+    if (!url) {
+      if(!preview) header.classList.remove('wide')
+      return
+    }
+    if (wideAlbums) header.classList.add('wide')
+    effects.ambient.collection(url)
+    if (url!==preview) {
+      const image = drawArt(art,url)
+      image.onload=()=>{
+        if (signal.aborted) return
+        art.querySelectorAll('img').forEach(node=>{if(node!==image)node.remove()})
+      }
+      image.onerror=()=>{image.remove();if(!preview) header.classList.remove('wide')}
+    }
+  })
+}
+async function showBanner(p) {
+  const container = $('#banner')
+  const header = $('#playlistHead')
+  const signal = hubRequest.signal
+  describeRelease(p.name,p.trackIds.map(id=>byId.get(id)).filter(Boolean))
   function square() {
     header.classList.remove('wide')
     container.replaceChildren(playlistImage(p,{client:gateway,byId,art:makeArt,place}))

@@ -67,7 +67,7 @@
       <div id="catalog">
       <div id="playlistHead" hidden>
         <div id="banner"></div>
-        <div id="playlistText"><h2></h2><p></p></div>
+        <div id="playlistText"><h2></h2><div id="albumArtist" hidden></div><p></p></div>
       </div>
       <div class="titleRow">
         <div><p id="count" class="sub"></p></div>
@@ -104,6 +104,8 @@
   </div><button id="findTab" aria-label="Поиск"><i data-i="search"></i></button></nav>
   </div>
   <dialog id="now" aria-label="Сейчас играет">
+    <div class="nowShade" aria-hidden="true"></div>
+    <div class="nowLight" aria-hidden="true"></div>
     <div class="nowBody">
       <button id="collapse" aria-label="Свернуть"><span></span></button>
       <div id="hero" class="art" role="button" tabindex="0" aria-label="Воспроизведение или пауза"></div>

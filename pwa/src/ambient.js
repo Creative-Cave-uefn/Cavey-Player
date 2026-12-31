@@ -88,9 +88,9 @@ export function createAmbient(reduced){
   const base=surface(1),full=surface(1)
   for(const c of [base,full]){c.className='living';c.setAttribute('aria-hidden','true')}
   document.body.prepend(base)
-  now.prepend(full)
+  now.querySelector('.nowLight').prepend(full)
   let playing=false,track='',collection='',active='',target,previous,fadeAt=0
-  let canvas,clock=0,speed=0,timer=0,stamp=0,hidden=false,revision=0
+  let canvas,clock=0,speed=0,timer=0,stamp=0,hidden=false,revision=0,transition=false
   const cache=new Map()
   function size(){
     const w=innerWidth,h=innerHeight
@@ -101,12 +101,15 @@ export function createAmbient(reduced){
     }
   }
   function stop(){
-    clearTimeout(timer);timer=0;stamp=0
+    cancelAnimationFrame(timer);timer=0;stamp=0
   }
-  function draw(){
+  function draw(time=performance.now()){
     timer=0
     if(document.hidden||hidden||library.hidden||!target){stamp=0;return}
-    const time=performance.now(),dt=stamp?min(.1,(time-stamp)/1000):0
+    const dt=stamp?min(.1,(time-stamp)/1000):0
+    // Draw the ambient texture on display frames up to 60 Hz. Gestures and
+    // compositor animations still run at the full display refresh rate.
+    if(stamp && dt < .015){timer=requestAnimationFrame(draw);return}
     if(reduced.matches)speed=0
     else speed+=((playing?1:0)-speed)*min(1,dt*.8)
     if(!playing&&speed<.03)speed=0
@@ -117,14 +120,14 @@ export function createAmbient(reduced){
     if(previous&&p<1)layers(g,previous,clock,w,h)
     else previous=null
     layers(g,target,clock,w,h,previous ? 1-(1-p)**2 : 1)
-    if(!reduced.matches && (playing||speed>0||previous)){
+    if(!transition && !reduced.matches && (playing||speed>0||previous)){
       stamp=time
-      timer=setTimeout(draw,1000/15)
+      timer=requestAnimationFrame(draw)
     }else stamp=0
   }
   function invalidate(){
     if(!target||document.hidden||hidden||library.hidden)return
-    clearTimeout(timer);draw()
+    stop();draw()
   }
   function update(){
     if(library.hidden||document.hidden||hidden){stop();return}
@@ -133,7 +136,9 @@ export function createAmbient(reduced){
       canvas=next
       const w=now.open?now.clientWidth:innerWidth,h=now.open?now.clientHeight:innerHeight
       const scale=min(1,480/max(w,h))
-      canvas.width=max(1,Math.round(w*scale));canvas.height=max(1,Math.round(h*scale))
+      const width=max(1,Math.round(w*scale)),height=max(1,Math.round(h*scale))
+      if(canvas.width!==width)canvas.width=width
+      if(canvas.height!==height)canvas.height=height
       invalidate()
     }
     const url=(!now.open && collection)||track||'brand'
@@ -192,6 +197,12 @@ export function createAmbient(reduced){
   },true)
   return {
     show(){update();if(target)canvas?.classList.add('painted')},
+    moving(value){
+      if(transition===value)return
+      transition=value
+      if(value)stop()
+      else update()
+    },
     play(value){if(value!==playing){playing=value;update()}},
     track(url){track=url;update()},
     collection(url=''){collection=url;update()},
@@ -199,7 +210,7 @@ export function createAmbient(reduced){
       stop();revision++
       cache.clear()
       target=previous=canvas=null
-      active=track=collection='';clock=speed=0;playing=false
+      active=track=collection='';clock=speed=0;playing=transition=false
       for(const c of [base,full]){c.classList.remove('painted');c.width=c.height=1}
     }
   }

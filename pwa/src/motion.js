@@ -54,7 +54,7 @@ export function hideSheet(){
 export function motion({player,redraw,refresh,cloud}){
   const ambient=createAmbient(reduced)
   const now=$('#now'),dock=$('#dock'),bar=$('#bar'),hero=$('#hero')
-  const main=$('main'),nav=$('nav>div'),library=$('#library'),sheet=$('#sheet')
+  const light=$('.nowLight'),shade=$('.nowShade'),nav=$('nav>div'),library=$('#library'),sheet=$('#sheet')
   const controls=[...document.querySelectorAll('.nowBody>:not(#hero,.sr)')]
   const pill=document.createElement('span')
   pill.className='navPill'
@@ -66,7 +66,7 @@ export function motion({player,redraw,refresh,cloud}){
     const view=now.getBoundingClientRect(),a=hero.getBoundingClientRect()
     const src=$('#expand .art').getBoundingClientRect()
     const m=$('.mini').getBoundingClientRect()
-    box={view,m,a,src,scroll:window.scrollY}
+    box={view,m,a,src}
   }
   function miniEcho(){
     const echo=now.querySelector('.miniEcho')||document.createElement('div')
@@ -82,22 +82,25 @@ export function motion({player,redraw,refresh,cloud}){
   function geometry(p){
     const k=1-p
     const {view,m,a,src}=box
-    const inset=[m.top-view.top,view.right-m.right,view.bottom-m.bottom,m.left-view.left]
-      .map(x=>Math.max(0,x*k)+'px').join(' ')
-    const clipPath='inset('+inset+' round '+(30*k+36*Math.sin(p*Math.PI))+'px)'
-    const dx=(src.left+src.width/2-a.left-a.width/2)*k
+    // Only move the player layers. A changing full-screen clip and a
+    // transform on the entire backing library are expensive on WebKit.
+    const x=(m.left-view.left)*k, y=(m.top-view.top)*k
+    const sx=p+k*m.width/view.width, sy=p+k*m.height/view.height
+    const backdrop='translate3d('+x+'px,'+y+'px,0) scale('+sx+','+sy+')'
+    const edge=Math.min(src.width,src.height)
+    const dx=(src.left+edge/2-a.left-a.width/2)*k
     const dy=(src.top+src.height/2-a.top-a.height/2)*k
     const goal=now.classList.contains('resting') ? .8 : 1
-    const scale=goal*p+src.width/Math.max(a.width,1)*k
+    const scale=goal*p+edge/Math.max(a.width,1)*k
     const cover='translate3d('+dx+'px,'+dy+'px,0) scale('+scale+')'
     const alpha=clamp((p-.35)/.65)
     const fade={opacity:1-clamp(p*4)}
     const travel=y=>({opacity:alpha,transform:'translate3d(0,'+k*y+'px,0)'})
-    return [{clipPath},{transform:cover},{transform:'translate3d(0,'+p*10+'px,0) scale('+(1-.1*p)+')'},
+    return [{transform:backdrop},{transform:cover},{opacity:p},
       fade,fade,travel(m.top-view.top),travel(src.top+src.height/2+src.width/2-a.bottom)]
   }
   function targets(){
-    return [now,hero,main,bar,now.querySelector('.miniEcho'),...controls]
+    return [light,hero,shade,bar,now.querySelector('.miniEcho'),...controls]
   }
   function paint(value){
     const styles=geometry(reveal=clamp(value))
@@ -133,25 +136,23 @@ export function motion({player,redraw,refresh,cloud}){
   }
   function reset(){
     stop?.();stop=null;reveal=0;box=null;swipe=0
-    now.style.clipPath=main.style.transform=main.style.borderRadius=main.style.transformOrigin=''
-    hero.style.transform=bar.style.opacity=''
+    light.style.transform=shade.style.opacity=hero.style.transform=bar.style.opacity=''
     for(const node of controls)node.style.opacity=node.style.transform=''
     now.querySelector('.miniEcho')?.remove()
     now.classList.remove('moving')
     if(now.open)now.close()
-    ambient.show()
+    ambient.moving(false);ambient.show()
   }
   function mount(){
     if(now.open)return
     now.showModal()
     now.classList.add('moving')
     now.scrollTop=0
+    ambient.moving(true)
     redraw()
     ambient.show()
     measure()
     miniEcho()
-    main.style.transformOrigin='50% '+(box.scroll+innerHeight*.5)+'px'
-    main.style.borderRadius='22px'
     paint(0)
   }
   function settle(open,velocity=0,gesture=false){
@@ -159,13 +160,15 @@ export function motion({player,redraw,refresh,cloud}){
     if(open)mount()
     if(!now.open)return
     now.classList.add('moving')
+    ambient.moving(true)
     if(!open&&reveal===1){measure();miniEcho()}
     stop=glide(open?1:0,velocity,gesture ? .36 : .34,open&&gesture ? .86 : 1,()=>{
       stop=null
       if(!open)return reset()
-      now.style.clipPath=hero.style.transform=''
+      light.style.transform=hero.style.transform=''
       for(const node of controls)node.style.opacity=node.style.transform=''
       now.classList.remove('moving')
+      ambient.moving(false)
     })
   }
   function open(){settle(true)}
@@ -196,8 +199,25 @@ export function motion({player,redraw,refresh,cloud}){
   }
   function compact(on){
     if(bar.classList.contains('compact')===on)return
+    const parts=[dock,nav,$('#findTab')]
+    const before=skip()?[]:parts.map(el=>el.getBoundingClientRect())
     bar.classList.toggle('compact',on)
     if(!on)updatePill(false)
+    if(!before.length)return
+    // Commit the new dimensions once, then interpolate on the compositor.
+    for(const part of parts)part.getAnimations().forEach(a=>a.cancel())
+    const after=parts.map(el=>el.getBoundingClientRect())
+    after.forEach((rect,i)=>{
+      const prev=before[i]
+      if(!rect.width||!prev.width||!rect.height)return
+      const dx=prev.left-rect.left,dy=prev.top-rect.top
+      // Avoid stretching the selected glyph to the width of all four tabs.
+      const sx=clamp(prev.width/rect.width,.92,1.08)
+      animate(parts[i],[
+        {opacity:.55,transform:'translate3d('+dx+'px,'+dy+'px,0) scale('+sx+','+prev.height/rect.height+')'},
+        {opacity:1,transform:'translate3d(0,0,0) scale(1,1)'}
+      ],315)
+    })
   }
   const compactWidth=matchMedia('(max-width:599px) and (min-height:501px)')
   let lastY=0
@@ -210,7 +230,6 @@ export function motion({player,redraw,refresh,cloud}){
     lastY=y
   },{passive:true})
   compactWidth.addEventListener('change',()=>compact(false))
-  nav.addEventListener('transitionend',e=>{if(e.target===nav)updatePill(false)})
   document.addEventListener('click',e=>{
     if(performance.now()<ignoreClick&&e.detail){
       e.preventDefault();e.stopImmediatePropagation();return
@@ -226,14 +245,9 @@ export function motion({player,redraw,refresh,cloud}){
   function zoom(rect){
     const r=library.getBoundingClientRect()
     const x=rect.left+rect.width/2-r.left,y=rect.top+rect.height/2-r.top
-    if(r.height>innerHeight*2) return [
-      {opacity:.28,transform:'scale(.94)',transformOrigin:x+'px '+y+'px'},
-      {opacity:1,transform:'scale(1)',transformOrigin:x+'px '+y+'px'}
-    ]
-    const start='inset('+[rect.top-r.top,r.right-rect.right,r.bottom-rect.bottom,rect.left-r.left].map(p=>p+'px').join(' ')+' round 14px)'
     return [
-      {clipPath:start,opacity:.38,transform:'scale(.86)',transformOrigin:x+'px '+y+'px'},
-      {clipPath:'inset(-32px -32px -32px -32px round 0px)',opacity:1,transform:'scale(1)',transformOrigin:x+'px '+y+'px'}
+      {opacity:.24,transform:'translateZ(0) scale(.91)',transformOrigin:x+'px '+y+'px'},
+      {opacity:1,transform:'translateZ(0) scale(1)',transformOrigin:x+'px '+y+'px'}
     ]
   }
   function returnTo(rect,finish){
@@ -346,12 +360,14 @@ export function motion({player,redraw,refresh,cloud}){
         if(d.axis==='x' && now.classList.contains('moving')){
           paint(1)
           now.classList.remove('moving')
-          now.style.clipPath=hero.style.transform=''
+          light.style.transform=hero.style.transform=''
+          ambient.moving(false)
           for(const node of controls)node.style.opacity=node.style.transform=''
         }
         d.start=reveal
         if(d.axis==='y'){
           now.classList.add('moving')
+          ambient.moving(true)
           if(reveal===1){measure();miniEcho()}
         }
         for(const a of hero.getAnimations())if(a.effect?.getKeyframes().some(k=>k.transform))a.cancel()

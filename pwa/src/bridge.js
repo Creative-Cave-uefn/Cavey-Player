@@ -16,7 +16,11 @@ export function mediaBridge(sw) {
       const key = crypto.randomUUID()
       const url = new URL('./_audio/' + key, document.baseURI).href
       streams.set(key, promise)
-      return {url, remove() {
+      return {url, prime(blob) {
+        // A locked page may not answer a new MessageChannel request in time.
+        // Pass a reference to the immutable Blob while the page is running.
+        if (streams.has(key)) sw.controller?.postMessage({type:'cavey:ready',key,blob})
+      }, remove() {
         streams.delete(key)
         sw.controller?.postMessage({type:'cavey:release', key})
       }}

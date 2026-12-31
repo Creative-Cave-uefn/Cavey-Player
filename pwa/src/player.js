@@ -12,7 +12,7 @@ export class Player {
     this.repeat = 'off'
     this.want = false
     this.lastSave = -1
-    this.active = this.staged = null
+    this.active = this.staged = this.previousFile = null
     this.generation = 0
     const listen = (event, fn) => audio.addEventListener(event, fn)
     listen('playing', () => {
@@ -20,6 +20,7 @@ export class Player {
       if (!this.active || audio.paused) return
       this.active.started = true
       this.active.switching = false
+      if (this.active.background) this.checkTrack()
       this.position()
       this.metadata()
       this.notify()
@@ -44,6 +45,7 @@ export class Player {
       this.notify()
     })
     listen('loadedmetadata', () => {
+      if (this.active?.background) this.checkTrack()
       if (this.active?.offset > 0) {
         this.seek(this.active.offset)
         this.active.offset = 0
@@ -86,7 +88,7 @@ export class Player {
     this.actions = {
       play: () => this.resume(), pause: () => this.pause(),
       stop: () => { this.pause(); this.seek(0) },
-      nexttrack: () => this.next(), previoustrack: () => this.previous(),
+      nexttrack: () => this.next(true), previoustrack: () => this.previous(true),
       seekto: ({seekTime}) => this.seek(seekTime),
       // iOS has one pair of transport buttons. Request track changes only,
       // while retaining absolute seek for the system progress slider.
@@ -113,11 +115,12 @@ export class Player {
   }
   setQueue(queue, index = 0, {play = true, offset = 0, repeat = this.repeat} = {}) {
     if (!queue[index]) return
+    this.previousFile = null
     this.queue = queue.slice()
     this.repeat = repeat
     this.select(index, play, offset)
   }
-  select(index, play = true, offset = 0) {
+  select(index, play = true, offset = 0, remote = false) {
     if (!this.queue[index]) return
     this.cancelTimers()
     const track = this.queue[index]
@@ -126,6 +129,12 @@ export class Player {
     if (job !== this.staged) this.release(this.staged)
     this.staged = null
     const old = this.active
+    // Keep at most one adjacent compressed file. No download is needed for
+    // Next → Previous, even if the device has gone offline in the meantime.
+    const adjacent = Math.abs(index-this.index)===1 || this.repeat==='all' &&
+      Math.abs(index-this.index)===this.queue.length-1
+    this.previousFile = this.ios && adjacent && this.queue[this.index]===old?.track &&
+      old?.blob?.size<=32*1024*1024 ? {track:old.track,blob:old.blob} : null
     this.active = job
     this.generation++
     this.index = index
@@ -133,11 +142,18 @@ export class Player {
     this.lastSave = -1
     job.offset = offset
     job.switching = !!old && play
-    job.background = !!old && play && this.page.hidden
+    job.background = !!old && play && (this.page.hidden || this.ios && remote)
+    // Only trust the optional byte counter if it worked for this element.
+    job.expectDecoded = this.ios && this.audio.webkitAudioDecodedByteCount > 0
     if (play) this.configure()
     // Keep an audible media session across track changes. No intermediate
     // pause, empty src, UI work or await before the new play() on iOS.
-    if (job.url) this.start(job, job.url)
+    if (job.url) {
+      // On iOS keep the same range-capable HTTPS transport as the first
+      // play, even for an already decrypted file. Retain the blob as fallback.
+      if (play) this.prime(job)
+      this.start(job,job.route?.url || job.url)
+    }
     else {
       job.route = play ? this.bridge?.register(job.promise) : null
       if (job.route) this.start(job, job.route.url)
@@ -179,19 +195,40 @@ export class Player {
     const controller = new AbortController()
     const job = {track, controller, loading:true, started:false, ready:false}
     void this.loadArt(job)
-    job.promise = Promise.resolve().then(() => this.getBlob(track, controller.signal)).then(blob => {
+    const accept = blob => {
       if (controller.signal.aborted) throw new DOMException('Отменено', 'AbortError')
       if (!blob?.size) throw new Error('Аудиофайл пуст.')
+      job.blob = blob
       job.url = this.urls.createObjectURL(blob)
       job.ready = true
       job.loading = false
       return blob
-    })
+    }
+    if (track===this.previousFile?.track) {
+      job.promise = Promise.resolve(accept(this.previousFile.blob))
+      this.previousFile=null
+    } else job.promise = Promise.resolve().then(() => this.getBlob(track, controller.signal)).then(accept)
     return job
+  }
+  prime(job) {
+    if (!this.ios || !job.ready || job.route) return
+    job.route = this.bridge?.register(job.promise)
+    try { job.route?.prime?.(job.blob) } catch { /* The worker can also request it on demand. */ }
+  }
+  checkTrack() {
+    // Some WebKit releases expose the tracks but don't select the new
+    // audio stream after a source swap. Never override system volume/mute.
+    const tracks = this.audio.audioTracks
+    if (this.ios && tracks?.length===1 && tracks[0].enabled===false) {
+      try { tracks[0].enabled=true } catch { /* optional API */ }
+    }
   }
   start(job, url) {
     this.audio.src = url
     if (this.want) {
+      // Reset the previous demuxer inside the actual Media Session action,
+      // before play(). Never pause, clear src or wait for an async event here.
+      if (this.ios && job.background) this.audio.load()
       this.play(job)
       if (job.background && job.ready) this.watchStart(job)
     }
@@ -244,7 +281,7 @@ export class Player {
     this.release(this.staged)
     const job = this.staged = this.job(next)
     job.promise.then(() => {
-      if (this.staged === job) { this.planHandoff(); this.notify() }
+      if (this.staged === job) { this.prime(job); this.planHandoff(); this.notify() }
     }, () => {
       if (this.staged === job) { this.staged = null; this.notify() }
     })
@@ -273,8 +310,8 @@ export class Player {
       if (this.playing && left >= 0 && left <= .025) this.select(this.upcoming)
     }, Math.max(0, remaining * 1000 / (a.playbackRate || 1) - 16))
   }
-  // A resolved WebKit play() is not proof of progress after a locked-screen
-  // handoff. Retry once from the already decrypted file, never over a pause.
+  // Neither play() nor a moving clock guarantees an active audio route.
+  // Retry once from memory, never over a pause or a system interruption.
   watchStart(job) {
     if (!job.background || job.retried || this.startCheck != null || !this.want) return
     const a = this.audio, before = a.currentTime
@@ -282,8 +319,16 @@ export class Player {
       this.startCheck = null
       if (job !== this.active || !this.want || job.failed || a.seeking || a.ended) return
       job.background = false
-      if (!a.paused && a.currentTime > .05 && a.currentTime !== before) return
+      const state = this.env.audioSession?.state
+      if (state==='interrupted' || a.muted || a.volume===0) return
+      const moving = !a.paused && a.currentTime > .05 && a.currentTime !== before
+      const tracks = a.audioTracks
+      const silent = this.ios && (state==='inactive' ||
+        tracks?.length===1 && tracks[0].enabled===false ||
+        job.expectDecoded && a.webkitAudioDecodedByteCount===0)
+      if (moving && !silent) return
       job.retried = job.switching = true
+      if (moving) job.offset = a.currentTime
       job.route?.remove()
       job.route = null
       this.configure()
@@ -347,12 +392,12 @@ export class Player {
     if (this.audio.readyState) this.audio.currentTime = pos
     else this.active.offset = pos
   }
-  previous() {
-    if (this.index > 0) this.select(this.index - 1)
-    else if (this.repeat === 'all' && this.queue.length > 1) this.select(this.queue.length - 1)
+  previous(remote=false) {
+    if (this.index > 0) this.select(this.index - 1,true,0,remote)
+    else if (this.repeat === 'all' && this.queue.length > 1) this.select(this.queue.length - 1,true,0,remote)
     else this.seek(0)
   }
-  next() { if (this.upcoming >= 0) this.select(this.upcoming) }
+  next(remote=false) { if (this.upcoming >= 0) this.select(this.upcoming,true,0,remote) }
   metadata() {
     const t = this.track
     if (!this.env.mediaSession || !t) return
@@ -400,7 +445,7 @@ export class Player {
     this.release(this.active)
     this.release(this.staged)
     this.generation++
-    this.active = this.staged = null
+    this.active = this.staged = this.previousFile = null
     this.queue = []
     this.index = -1
     if (this.env.mediaSession) this.env.mediaSession.metadata = null

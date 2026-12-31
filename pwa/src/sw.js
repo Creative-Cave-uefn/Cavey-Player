@@ -17,8 +17,17 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
   }
   await self.clients.claim()
 })()))
+function remember(key,stream) {
+  if (!media.has(key) && media.size >= 3) media.delete(media.keys().next().value)
+  media.set(key,stream)
+}
 self.addEventListener('message', e => {
-  if (e.data?.type === 'cavey:release') media.delete(e.data.key)
+  const {type,key,blob}=e.data || {}
+  if (type==='cavey:release') media.delete(key)
+  if (type==='cavey:ready' && e.source?.url?.startsWith(scope) &&
+      /^[\da-f-]{36}$/.test(key) && blob instanceof Blob && blob.size && !media.has(key)) {
+    remember(key,Promise.resolve(blob))
+  }
 })
 async function source(key, clientId) {
   // WebKit can omit clientId on internal media requests. Only the window
@@ -43,10 +52,7 @@ async function source(key, clientId) {
   })
 }
 async function serveMedia(event, key) {
-  if (!media.has(key)) {
-    if (media.size >= 3) media.delete(media.keys().next().value)
-    media.set(key, source(key, event.clientId))
-  }
+  if (!media.has(key)) remember(key,source(key, event.clientId))
   const blob = await media.get(key)
   if (!blob) {
     media.delete(key)

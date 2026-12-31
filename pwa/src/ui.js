@@ -118,12 +118,13 @@ export function blankArt(node, track) {
 }
 export function drawArt(node, url) {
   const img = new Image()
-  img.loading = node.id==='hero'||node.closest('#expand') ? 'eager' : 'lazy'
+  img.loading = node.id==='hero'||node.closest('#expand,#banner') ? 'eager' : 'lazy'
   img.decoding = 'async'
   img.alt = ''
   img.src = url
   img.onerror = () => img.remove()
   node.append(img)
+  return img
 }
 export function initUI() {
   for (const node of document.querySelectorAll('i[data-i]')) node.replaceWith(icon(node.dataset.i))

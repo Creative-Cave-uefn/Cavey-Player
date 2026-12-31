@@ -69,7 +69,7 @@ function shelf(ctx,title,items,more) {
   const rail = el('div','rail')
   for (const album of items.slice(0,12)) {
     const lead = album[0],name = collectionName(album)
-    const b = button('',null,()=>ctx.open(name,album),'album')
+    const b = button('',null,()=>ctx.open(name,album,null,'album'),'album')
     b.append(ctx.art(lead),el('b','',name),el('small','',lead.albumArtist || lead.artist))
     rail.append(b)
   }
@@ -86,7 +86,7 @@ function home(ctx) {
   }
   if (lib.playlists.length < 6 && ctx.client) {
     for (const album of recent.slice(0,6-lib.playlists.length)) {
-      tiles.append(tile(collectionName(album),ctx.art(album[0]),()=>open(collectionName(album),album)))
+      tiles.append(tile(collectionName(album),ctx.art(album[0]),()=>open(collectionName(album),album,null,'album')))
     }
   }
   const continued=[], seen=new Set()
@@ -174,7 +174,7 @@ function media(ctx) {
         : type==='artist'?'Исполнитель · '+count(tracks.length):(view.grid?'':'Альбом · ')+(lead.albumArtist||lead.artist)
       add(name,subtitle,p?playlistImage(p,ctx):ctx.art(lead),()=>{
         if (!p) ctx.visit(type,id)
-        open(name,tracks||[],p)
+        open(name,tracks||[],p,type==='album'?'album':'all')
       },type,id)
     }
     view.loaded=end
@@ -263,7 +263,7 @@ export function renderPage(page,ctx) {
         const name = page==='albums'?collectionName(g):g[0].artist
         const media = ctx.art(g[0])
         if (page==='albums') {
-          const btn = button('',null,()=>open(name,g),'album')
+          const btn = button('',null,()=>open(name,g,null,'album'),'album')
           btn.append(media,el('b','',name),el('small','',g[0].artist))
           list.append(btn)
         } else list.append(link(name,media,()=>open(name,g),g.length))

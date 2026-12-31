@@ -277,6 +277,62 @@ test('Media Session, user pause, seeking and foreground recovery',async()=>{
   assert.equal(env.mediaSession.metadata,null)
   assert.equal(player.track,undefined)
 })
+test('iOS remote skips use primed range URLs on the action stack and reuse the previous file',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const reads=[],primed=[],removed=[]
+  let serial=0
+  const {player,audio,actions,page}=setup({platform:{standalone:true},
+    getBlob:track=>{reads.push(track.id);return {id:track.id,size:300}},
+    bridge:{register(){const url='range/'+(++serial);return {url,
+      prime:b=>primed.push([url,b.id]),remove:()=>removed.push(url)}}}})
+  player.setQueue(tracks)
+  await tick()
+  assert.deepEqual(primed,[['range/2','two']])
+  page.hidden=true
+  actions.nexttrack()
+  assert.equal(audio.src,'range/2')
+  assert.equal(audio.paused,false)
+  actions.previoustrack()
+  assert.equal(audio.src,'range/3')
+  assert.deepEqual(primed.at(-1),['range/3','one'])
+  assert.equal(audio.pauses,0)
+  assert.equal(audio.empties,0)
+  await tick()
+  assert.deepEqual(reads.filter(id=>id!=='three'),['one','two'])
+  actions.nexttrack()
+  assert.equal(audio.src,'range/4')
+  assert.equal(player.index,1)
+  assert.deepEqual(reads.filter(id=>id!=='three'),['one','two'])
+  player.clear()
+  assert.equal(player.previousFile,null)
+  assert.equal(removed.length,serial)
+})
+test('iOS retries a moving clock with inactive output or a stalled decoder, preserving position',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  for(const reason of ['inactive','no-bytes','no-track','interrupted','mute','pause','healthy']){
+    const {player,audio,actions,env}=setup({platform:{userAgent:'iPhone'},
+      bridge:{register:()=>({url:'range/'+reason,remove(){}})}})
+    player.setQueue(tracks)
+    await tick()
+    audio.webkitAudioDecodedByteCount=100
+    actions.nexttrack()
+    env.audioSession.state=reason==='inactive'||reason==='pause'?'inactive':reason==='interrupted'?'interrupted':'active'
+    audio.currentTime=1.42
+    audio.webkitAudioDecodedByteCount=reason==='no-bytes'?0:88
+    audio.audioTracks=[{enabled:reason!=='no-track'}]
+    if(reason==='pause')actions.pause()
+    if(reason==='mute')audio.muted=true
+    t.mock.timers.tick(1800)
+    if (['inactive','no-bytes','no-track'].includes(reason)){
+      assert.equal(audio.src,'blob:two',reason)
+      audio.dispatchEvent(new Event('loadedmetadata'))
+      assert.equal(audio.currentTime,1.42)
+      t.mock.timers.tick(6000)
+      assert.equal(audio.starts.length,3)
+    }else assert.equal(audio.starts.length,2,reason)
+    player.clear()
+  }
+})
 test('Cancelled fetch cannot replace a later selection or restart after user pause',async()=>{
   const pending={}
   const {player,audio,errors}=setup({getBlob:t=>new Promise(r=>{pending[t.id]=r})})
