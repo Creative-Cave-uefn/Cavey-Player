@@ -1,7 +1,9 @@
 import {CaveyGateway} from './gateway.js'
 import {catalogGroups,greeting,renderPage,playlistImage} from './mobile.js'
+import {settings} from './settings.js'
 import {Player} from './player.js'
 import {motion} from './motion.js'
+import {indexPreviews,hasPreview,savedArt,rememberArt,thumbnail} from './previews.js'
 import {stopBackground} from './background.js'
 import {mediaBridge} from './bridge.js'
 import {openDB, read, write, getFile, dropFile, seal, unseal, cloudKeys, dropCloud,
@@ -19,22 +21,26 @@ let importing = false, signingOut = false
 let page = 'home', originTab = 'home', stack = [], selection, albums, waveMode = 'Всё сразу'
 let historyRows = [], historySaved, historyPending, connecting, hubRequest = new AbortController()
 let mediaView = {}, visits = [], wideAlbums = false
-const thumbnails = new Set()
 const artUrls = new Set()
 const saves = new Set()
 const observers = new Map()
 const nearScreen = new Set()
 const covers = new Map()
-const loaders = []
-let inFlight = 0
+const loaders = new Map(), pendingArt = new Map()
+let networkLoads = 0, cachedLoads = 0
 const sw = navigator.serviceWorker
 if (sw) sw.register('./sw.js',{scope:'./',updateViaCache:'none'}).catch(() =>
   notify('Не удалось подготовить приложение для офлайна.'))
 const player = new Player({
   audio:$('#audio'),getBlob:audioBlob,bridge:mediaBridge(sw),onChange:drawPlayer,onError:notify,
-  getArtwork:async t => {
+  getArtwork:async (t,onPreview) => {
+    const id=artKey(t)
+    void quickArt(t,url=>onPreview({src:url,type:covers.get('small:'+id)?.type || ''}))
     const src = await cover(t)
-    if (src) return {src, type:covers.get(artKey(t))?.type || ''}
+    if (!src) return
+    const entry=covers.get(id)
+    if (!t.local && !available(t) && entry?.url===src) rememberArt(id,entry.blob,true)
+    return {src,type:entry?.type || ''}
   },
   onSave:data => {
     if (!mode) return
@@ -42,7 +48,22 @@ const player = new Player({
     action.catch(() => {})
   }
 })
-const effects=motion({player,redraw:position,refresh:sync,cloud:()=>mode==='cloud'})
+const effects=motion({player,redraw:position,refresh:sync,cloud:()=>mode==='cloud',resume:pump})
+const preferences=settings({
+  player,effects,cloud:()=>mode==='cloud',account:()=>$('#profile').click(),
+  downloads:()=>downloaded.size,showDownloads:()=>{closeSheet(); openList('Скачано на телефон',[],null,'offline')},
+  changeTabs(){
+    if (preferences.hidden(originTab)) go('home',true)
+    else {syncTabs(); effects.tabs()}
+  },
+  changeCover(full){
+    wideAlbums=full
+    if (selection?.kind==='album') {
+      $('#playlistHead').classList.toggle('wide',full && !!$('#banner img'))
+      window.scrollTo(0,0)
+    }
+  }
+})
 let route,routeRect,oldIndex=-1
 function visit(type,id) {
   if (!id || !mode) return
@@ -180,14 +201,14 @@ async function enter(type) {
   page = originTab = 'home'
   stack = []
   selection = null
-  const [wave,media,rows,keys,data,queue,seen,albumStyle] = await Promise.all([
+  const [wave,media,rows,keys,data,queue,seen,albumStyle,look,auto] = await Promise.all([
     read('wave'),read('mediaView:'+mode),local ? null : unseal('history').catch(()=>null),
     local ? read('likes') : cloudKeys(),local ? read('tracks') : unseal('library'),
     local ? read('queue') : unseal('queue'),local ? read('visits') : unseal('visits').catch(()=>null),
-    read('albumStyle')
+    read('albumStyle'),read('playerLook'),local ? false : unseal('autoLiked').catch(()=>false)
   ])
   waveMode = wave || 'Всё сразу'
-  wideAlbums = albumStyle==='full'
+  preferences.load(albumStyle,look,auto)
   mediaView = {sort:media?.sort || 'recent', grid:!!media?.grid,filter:media?.filter,mine:media?.mine}
   visits = seen || []
   historySaved = rows?.rows ? rows : null
@@ -198,7 +219,7 @@ async function enter(type) {
     library = {...localLibrary(), tracks:data || [], likes:keys || []}
   } else {
     downloaded = new Set(keys.filter(key => key.startsWith('audio-')))
-    for (const key of keys) if (key.startsWith('thumb-')) thumbnails.add(key)
+    indexPreviews(keys)
     library = data || localLibrary()
   }
   lastQueue = queue
@@ -214,6 +235,7 @@ function leave() {
   gateway = account = lastQueue = null
   syncing = false
   $('#refresh').disabled = false
+  preferences.cancelTimer()
   player.clear()
   $('#sheet').close()
   effects.leave()
@@ -222,7 +244,7 @@ function leave() {
   resetHub()
   historyRows = []
   historySaved = historyPending = connecting = null
-  thumbnails.clear()
+  indexPreviews()
   visits = []
   $('#songs').replaceChildren()
   releaseCovers()
@@ -334,11 +356,12 @@ async function audioBlob(t,signal) {
   if (connecting) await connecting
   signal?.throwIfAborted()
   if (!gateway?.user) throw new Error('Дождитесь подключения к библиотеке.')
-  return gateway.audio(t,{signal})
+  return gateway.audio(t,{signal,priority:'high'})
 }
 function search(reset = true) {
-  const query = selection?.kind==='album' ? '' : $('#search').value.trim().toLowerCase()
   const playlist = library.playlists.find(p => 'list-' + p.id === filter)
+  const query = $('#songFilter').hidden ? '' : $('#search').value.trim().toLowerCase()
+  const filters = playlist ? selection?.tags || [] : []
   const ids = filter === 'liked' ? library.likes : playlist?.trackIds
   const list = ids ? ids.map(id => byId.get(id)).filter(Boolean) : selection?.ids ? selection.ids.map(id=>byId.get(id)).filter(Boolean) : library.tracks
   const terms = query.split(/\s+/).filter(Boolean)
@@ -347,21 +370,21 @@ function search(reset = true) {
   const words = terms.filter(word=>!/^(-?)#/.test(word))
   visible = list.filter(t => {
     if (filter==='offline' && !available(t)) return false
+    if (!filters.every(tag=>t.tags?.includes(tag))) return false
     if (!tags.every(tag=>tag.exclude !== (t.tags||[]).some(name=>tag.names.includes(name.toLowerCase())))) return false
     if (!words.length) return true
     const text = [t.title,t.artist,t.album].join(' ').toLowerCase().replaceAll('ё','е')
     return words.every(word=>text.includes(word.replaceAll('ё','е')))
   })
   $('#clearSearch').hidden = !$('#search').value
-  $('#sortList').setAttribute('aria-pressed',String(tags.length>0 || listSort!=='default'))
   if (filter.startsWith('list-') && listSort !== 'default') {
     visible.sort((a,b) => listSort === 'duration' ? (b.durationMs || 0)-(a.durationMs || 0)
       : String(a[listSort] || '').localeCompare(String(b[listSort] || ''),'ru'))
   }
   if (reset) pageSize = 60
   $('#count').textContent = count(visible.length) + (mode === 'local' ? ' на устройстве' : '')
-  $('#listCount').hidden = !playlist || !query
-  $('#listCount').textContent = count(visible.length)
+  $('#listCount').hidden = !filters.length
+  $('#listCount').textContent = [...filters.map(tag=>'#'+tag),count(visible.length)].join(' · ')
   $('#mix').disabled = $('#playList').disabled = !visible.length
   $('#empty').hidden = !!visible.length || syncing
   const localEmpty = mode === 'local' && !library.tracks.length
@@ -427,23 +450,25 @@ function row(t,play,options = true,note = '') {
   return box
 }
 const observer = new IntersectionObserver(entries => {
-  for (const {target,isIntersecting} of entries) {
+  for (const {target,isIntersecting,boundingClientRect:bounds} of entries) {
     if (!observers.has(target)) continue
-    if (isIntersecting) {nearScreen.add(target);loaders.push(target)}
-    else {
+    if (isIntersecting) {
+      nearScreen.add(target)
+      queueArt(target,observers.get(target),bounds.bottom>=0 && bounds.top<=innerHeight && bounds.left<=innerWidth && bounds.right>=0)
+    } else {
       nearScreen.delete(target)
       target.querySelector('img')?.remove()
-      const i = loaders.indexOf(target)
-      if (i !== -1) loaders.splice(i,1)
+      loaders.delete(target)
     }
   }
   pump()
-},{rootMargin:'100px'})
+},{rootMargin:'280px 80px'})
 function resetRows(container) {
   for (const node of container.querySelectorAll('.art')) {
     observer.unobserve(node)
     observers.delete(node)
     nearScreen.delete(node)
+    loaders.delete(node)
   }
   container.replaceChildren()
 }
@@ -451,67 +476,56 @@ function releaseCovers() {
   observer.disconnect()
   observers.clear()
   nearScreen.clear()
-  loaders.length = 0
+  loaders.clear()
+  pendingArt.clear()
   for (const entry of covers.values()) {
     entry.controller.abort()
     if (entry.url) URL.revokeObjectURL(entry.url)
   }
   covers.clear()
 }
-async function artBlob(t,signal) {
+async function artBlob(t,signal,priority='high') {
   if (t.local) return getFile('cover-' + t.id)
   if (!t.playlist && available(t)) {
     const saved = await unseal(imageKey(t))
     if (saved) return saved
   }
+  const id=artKey(t)
+  if (hasPreview(id,true)) {
+    const saved=await savedArt(id,signal,true)
+    if (saved) return saved
+  }
   if (connecting) await connecting
   signal?.throwIfAborted()
   if (!gateway?.user || !navigator.onLine) return null
-  return t.playlist ? gateway.playlistArt(t.playlist,false,{signal}) : gateway.cover(t,{signal})
+  return t.playlist ? gateway.playlistArt(t.playlist,false,{signal,priority}) : gateway.cover(t,{signal,priority})
 }
 function artKey(t) { return !t.local && t.coverVersion ? 'album-art:' + t.coverVersion : imageKey(t) }
-// Only small previews persist automatically. Full covers remain available for
-// the player and explicit offline downloads, independent of the thumbnail LRU.
+// A memory hit can paint in the same event as the title. Disk thumbnails
+// can race the original without starting another network request.
+function quickArt(t,show) {
+  const id=artKey(t), small=covers.get('small:'+id)
+  if (covers.get(id)?.url) return
+  if (small?.url) return show(small.url)
+  if (small || hasPreview(id)) return cover(t,true).then(url=>{
+    if (url && !covers.get(id)?.url) show(url)
+  })
+}
 async function previewBlob(t,signal) {
-  const key = 'thumb-' + artKey(t)
-  if (!t.local && thumbnails.has(key)) {
-    const cached = await unseal(key).catch(()=>null)
-    if (signal.aborted) return
-    thumbnails.delete(key)
-    if (cached) {thumbnails.add(key); return cached}
+  const id=artKey(t)
+  if (!t.local && hasPreview(id)) {
+    const cached=await savedArt(id,signal)
+    if (signal.aborted || cached) return cached
   }
-  const full = await cover(t)
+  const full=await cover(t,false,'low')
   if (!full || signal.aborted) return
-  const blob = covers.get(artKey(t))?.blob
+  const blob=covers.get(id)?.blob
   if (!blob) return
-  let preview = blob
-  if (blob.size > 48000) {
-    let img,canvas
-    try {
-      img = await createImageBitmap(blob,{resizeWidth:360,resizeQuality:'high'})
-      if (signal.aborted) return
-      const size = Math.min(360,img.width,img.height)
-      const side = Math.min(img.width,img.height)
-      canvas = el('canvas')
-      canvas.width=canvas.height=size
-      canvas.getContext('2d').drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,size,size)
-      preview = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.91)) || blob
-    } catch { /* Older WebKit can still show the original. */ }
-    finally {img?.close();if(canvas)canvas.width=canvas.height=1}
-  }
-  if (signal.aborted) return
-  if (!t.local && preview.size <= 131072) {
-    thumbnails.add(key)
-    void seal(key,preview).catch(()=>thumbnails.delete(key))
-    while (thumbnails.size > 96) {
-      const oldest = thumbnails.values().next().value
-      thumbnails.delete(oldest)
-      void dropCloud(oldest).catch(()=>{})
-    }
-  }
+  const preview=await thumbnail(blob,signal)
+  if (!t.local && !signal.aborted) rememberArt(id,preview)
   return preview
 }
-function cover(t,small=false) {
+function cover(t,small=false,priority='high') {
   const key = (small?'small:':'')+artKey(t)
   if (covers.has(key)) {
     const hit=covers.get(key)
@@ -521,7 +535,7 @@ function cover(t,small=false) {
   }
   const entry = {controller:new AbortController()}
   covers.set(key,entry)
-  entry.promise = (small ? previewBlob : artBlob)(t,entry.controller.signal).then(blob => {
+  entry.promise = (small ? previewBlob : artBlob)(t,entry.controller.signal,priority).then(blob => {
     if (blob && !entry.controller.signal.aborted) {
       entry.type = blob.type
       if (!small) entry.blob = blob
@@ -530,14 +544,15 @@ function cover(t,small=false) {
     }
   }).catch(() => null).finally(() => {
     if (!entry.url && covers.get(key) === entry) covers.delete(key)
-    const limit=small?48:10
+    const limit=small?72:10
     let size=0
     for (const [id,item] of covers) if(item.url && id.startsWith('small:')===small) size++
     if (size > limit) {
       for (const [id,item] of covers) {
-        if (id.startsWith('small:')!==small || !item.url || id === key || id === currentArt ||
-            (player.track && id === artKey(player.track)) ||
-            (player.staged && id === artKey(player.staged.track))) continue
+        const base=small?id.slice(6):id
+        if (id.startsWith('small:')!==small || !item.url || id === key || base === currentArt ||
+            (player.track && base === artKey(player.track)) ||
+            (player.staged && base === artKey(player.staged.track))) continue
         URL.revokeObjectURL(item.url)
         covers.delete(id)
         break
@@ -546,15 +561,42 @@ function cover(t,small=false) {
   })
   return entry.promise
 }
+function putPreview(node,url) {
+  if (url && node.isConnected && nearScreen.has(node) && !node.querySelector('img')) drawArt(node,url)
+}
+function queueArt(node,t,visible=true) {
+  const id=artKey(t),url=covers.get('small:'+id)?.url
+  if (url) return putPreview(node,url)
+  loaders.set(node,{id,t,visible})
+}
+// A mosaic or an album with repeated artwork occupies one slot. Slow
+// requests never block the encrypted disk cache, including on a long fling.
 function pump() {
-  while (loaders.length && inFlight < 6 && !document.hidden) {
-    const node = loaders.shift()
-    const t = observers.get(node)
-    if (!t || !nearScreen.has(node) || !node.isConnected || node.querySelector('img')) continue
-    inFlight++
-    cover(t,true).then(url => {
-      if (url && node.isConnected && nearScreen.has(node) && !node.querySelector('img')) drawArt(node,url)
-    }).finally(() => { inFlight--; pump() })
+  if (document.hidden || !loaders.size) return
+  const playerOpen=$('#now').open
+  for (const priority of [true,false]) for (const [node,{id,t,visible}] of loaders) {
+    if (priority!==visible) continue
+    if (!nearScreen.has(node) || !node.isConnected) {loaders.delete(node);continue}
+    if (playerOpen && !node.closest('#sheet')) continue
+    const url=covers.get('small:'+id)?.url
+    if (url) { loaders.delete(node);putPreview(node,url);continue }
+    const group=pendingArt.get(id)
+    if (group) { loaders.delete(node);group.add(node);continue }
+    const fast=t.local || available(t) || hasPreview(id) || hasPreview(id,true) || !!covers.get(id)?.url
+    if (fast ? cachedLoads>=10 : networkLoads>=(visible?6:3)) continue
+    if (fast) cachedLoads++
+    else networkLoads++
+    const targets=new Set([node])
+    pendingArt.set(id,targets)
+    loaders.delete(node)
+    cover(t,true).then(url=>{
+      for (const target of targets) putPreview(target,url)
+    }).finally(()=>{
+      if (pendingArt.get(id)===targets) pendingArt.delete(id)
+      if (fast) cachedLoads--
+      else networkLoads--
+      pump()
+    })
   }
 }
 document.addEventListener('visibilitychange',pump)
@@ -598,6 +640,7 @@ function trackMenu(track) {
   } else opts.push(button(available(track) ? 'Удалить загрузку' : 'Скачать для офлайна',
     available(track) ? 'trash' : 'download',() => { closeSheet(); void download(track) }))
   opts.splice(1,0,button(library.likes.includes(track.id)?'Убрать из любимого':'В любимое','heart',()=>{closeSheet();void likeTrack(track)}))
+  if ($('#now').open) opts.splice(2,0,button('Настроить плеер','tune',()=>preferences.showPlayer(()=>trackMenu(track))))
   sheet(track.title,el('p','',[track.artist,track.album,track.year].filter(Boolean).join(' · ')),...opts)
 }
 async function download(t) {
@@ -621,7 +664,7 @@ async function download(t) {
       if (turn !== view) return
       downloaded.add(key)
       if (t.hasCover) {
-        const image = await artBlob(t).catch(() => null)
+        const image = covers.get(artKey(t))?.blob || await artBlob(t).catch(() => null)
         if (image && turn === view) await seal(imageKey(t),image).catch(() => {})
       }
       if (turn === view) notify('Сохранено на устройстве')
@@ -699,13 +742,8 @@ async function historyView() {
 function albumStyleOption(){
   const choose = (label,wide) => {
     const option = button(label,wideAlbums===wide?'check':wide?'photos':'disc',()=>{
-      wideAlbums = wide
-      void write('albumStyle',wide?'full':'square').catch(()=>notify('Не удалось сохранить вид обложек.'))
+      preferences.cover(wide)
       closeSheet()
-      if (selection?.kind==='album') {
-        $('#playlistHead').classList.toggle('wide',wide && !!$('#banner img'))
-        window.scrollTo(0,0)
-      }
     })
     option.setAttribute('aria-pressed',String(wideAlbums===wide))
     return option
@@ -715,14 +753,14 @@ function albumStyleOption(){
 }
 $('#profile').onclick = () => {
   if (mode === 'local') {
-    sheet('На устройстве',el('p','','Cavey 852 · Файлы останутся на этом устройстве после выхода.'),
-      albumStyleOption(),
+    sheet('На устройстве',el('p','','Cavey 853 · Файлы останутся на этом устройстве после выхода.'),
+      button('Настройки','settings',preferences.root),
       button('Добавить файлы','plus',() => { closeSheet(); $('#files').click() }),
       button('Вернуться ко входу','logout',() => {leave(); showLogin()}))
   } else {
     sheet(account.name || account.username,
-      el('p','',account.username + ' · ' + count(library.tracks.length) + ' · Cavey 852'),
-      albumStyleOption(),
+      el('p','',account.username + ' · ' + count(library.tracks.length) + ' · Cavey 853'),
+      button('Настройки','settings',preferences.root),
       button('История прослушиваний','history',historyView),
       button('Загрузки','download',() => {closeSheet(); openList('Скачано на телефон',[],null,'offline')}),
       button('Выйти из Cavey','logout',() => {
@@ -741,6 +779,31 @@ $('#sheet').onclick = e => {
   if (e.target === $('#sheet') && e.clientY < e.target.getBoundingClientRect().top) closeSheet()
 }
 
+function showArtwork(track) {
+  const valid=()=>player.track===track && lastTrack===track
+  const nodes=[$('#hero'),$('#expand .art')]
+  let best
+  function display(url) {
+    if (!url || !valid() || best===url) return
+    best=url
+    for (const node of nodes) {
+      const image=drawArt(node,url)
+      // Keep the preview in place until the original has decoded.
+      image.onload=()=>{
+        if (!valid() || url!==best) return
+        for (const other of node.querySelectorAll('img')) if(other!==image) other.remove()
+      }
+    }
+  }
+  const id=artKey(track),hit=covers.get(id)?.url
+  if (hit) display(hit)
+  else void quickArt(track,display)
+  void cover(track).then(url=>{
+    if (!valid()) return
+    display(url)
+    effects.afterTrack(url || best || '')
+  })
+}
 function position() {
   if (scrubbing || !player.track) return
   const t = player.active ? player.time : player.savedOffset || 0
@@ -753,7 +816,7 @@ function position() {
   const disabled=!d || !player.active
   if (seek.disabled!==disabled) seek.disabled=disabled
   seek.value = t
-  seek.style.setProperty('--played',progress*100+'%')
+  $('.railTrack span').style.transform='translate3d('+((progress-1)*100)+'%,0,0)'
   const current=time(t),remaining='−' + time(d-t)
   if (at.textContent!==current) at.textContent=current
   if (left.textContent!==remaining) left.textContent=remaining
@@ -791,13 +854,7 @@ function drawPlayer(kind) {
       else node.replaceChildren()
     }
     if (!t?.hasCover) effects.afterTrack('')
-    if (t?.hasCover && !reuseArt) cover(t).then(url => {
-      if (t === player.track) effects.afterTrack(url || '')
-      if (url && t === player.track) {
-        drawArt($('#hero'),url)
-        drawArt($('#expand .art'),url)
-      }
-    })
+    else if (!reuseArt) showArtwork(t)
   }
   if (!t) { effects.change(null,false);return }
   position()
@@ -842,14 +899,16 @@ $('#shuffle').onclick = () => {
   player.notify()
   notify('Очередь перемешана')
 }
-$('#seek').oninput = e => {
+const seek=$('#seek')
+seek.oninput = () => {
   scrubbing = true
-  const input = e.target
-  input.style.setProperty('--played',(input.value/input.max * 100) + '%')
-  $('#time').textContent = time(input.value)
+  const t=Number(seek.value)
+  $('.railTrack span').style.transform='translate3d('+((t/seek.max-1)*100)+'%,0,0)'
+  $('#time').textContent = time(t)
+  $('#length').textContent = '−'+time(seek.max-t)
 }
-$('#seek').onchange = e => {scrubbing = false; player.seek(Number(e.target.value))}
-$('#seek').onpointercancel = () => {scrubbing = false}
+seek.onchange = () => {scrubbing = false; player.seek(Number(seek.value))}
+seek.onpointercancel = () => {scrubbing = false;position()}
 $('#queue').onclick = () => {
   sheet('Очередь')
   const container = $('#options')
@@ -882,7 +941,12 @@ window.addEventListener('offline',() => {
 })
 window.addEventListener('online',() => {
   $('#offline').hidden = true
-  if (mode === 'cloud') void sync()
+  if (mode === 'cloud') {
+    void sync()
+    if (player.track?.hasCover && !covers.get(artKey(player.track))?.url) showArtwork(player.track)
+    for (const node of nearScreen) if (!node.querySelector('img')) queueArt(node,observers.get(node))
+    pump()
+  }
 })
 async function init() {
   // The public build gets the Apps Script address from the desktop pairing code.
@@ -984,6 +1048,13 @@ function startWave() {
   }
   playTracks(list)
 }
+function syncTabs(){
+  for (const name of ['home','media','wave','company','find']) {
+    const tab = $('#' + name + 'Tab')
+    tab.hidden = name === 'company' && mode==='local' || preferences.hidden(name)
+    tab.setAttribute('aria-pressed',String(originTab===name))
+  }
+}
 function render(reset=true) {
   if (!mode) return
   resetHub()
@@ -1000,14 +1071,13 @@ function render(reset=true) {
   $('#catalog').hidden = !isList && !empty
   const album = isList && selection?.kind==='album'
   $('.titleRow').hidden = !isList
-  $('#songFilter').hidden = $('#searchBox').hidden = !isList || album
   const playlist = library.playlists.find(p => 'list-' + p.id === filter)
+  $('#songFilter').hidden = $('#searchBox').hidden = !isList || album || !!playlist || filter==='liked'
   $('#library').classList.toggle('playlist',!!playlist || album)
   $('#library').classList.toggle('albumPage',album)
-  $('#search').placeholder = playlist ? 'Найти трек' : 'Трек, исполнитель или альбом'
   $('#playList').hidden = !playlist && !album
   $('#playlistTools').hidden = !playlist && !album
-  $('#shareList').hidden = $('#sortList').hidden = !playlist
+  $('#shareList').hidden = !playlist
   $('#mix').hidden = !!playlist || album
   $('#editBanner').hidden = !playlist?.mine
   if (album) {
@@ -1022,11 +1092,7 @@ function render(reset=true) {
     $('#heading').textContent = playlist.name
     void showBanner(playlist)
   }
-  for (const name of ['home','media','wave','company','find']) {
-    const tab = $('#' + name + 'Tab')
-    tab.hidden = name === 'company' && mode==='local'
-    tab.setAttribute('aria-pressed',String(originTab===name))
-  }
+  syncTabs()
   if (!isList) {
     resetRows($('#songs'))
     if (!empty || page==='company' || page==='media') renderPage(page,{
@@ -1091,7 +1157,10 @@ async function likeTrack(track) {
     drawPlayer('state')
     render(false)
     if (mode==='local') await write('likes',library.likes)
-    else await seal('library',library)
+    else {
+      await seal('library',library)
+      if (turn===view && liked && preferences.auto() && !available(track)) void download(track)
+    }
   } catch (e) {notify(errorText(e))}
   finally {$('#like').disabled=false}
 }
@@ -1114,22 +1183,22 @@ async function shareList(p) {
 }
 function listMenu(p) {
   const items = [button('Перемешать','shuffle',()=>{closeSheet();playTracks(shuffle(visible))}),
+    button('Сортировка и фильтры','tune',()=>listSorting(p)),
     button('Поделиться','share',()=>{closeSheet();void shareList(p)})]
   if (p.mine) items.push(button('Обложка плейлиста','banner',()=>bannerMenu(p)))
   sheet(p.name,...items)
 }
-$('#sortList').onclick = () => {
+function listSorting(playlist) {
   const modes = {default:'Как в плейлисте',title:'По названию',artist:'По исполнителю',duration:'По длительности'}
-  const playlist = library.playlists.find(p => 'list-' + p.id === filter)
+  const selected = selection.tags || []
   const tags = [...new Set((playlist?.trackIds || []).flatMap(id=>byId.get(id)?.tags || []))]
   const items = Object.entries(modes).map(([id,name])=>
     button(name,listSort === id ? 'check':null,()=>{listSort=id;closeSheet();search()}))
-  if (tags.length) items.push(el('p','','Мои теги'),...tags.map(tag=>button('#'+tag,null,()=>{
-    const field = $('#search')
-    field.value = (field.value.trim() + ' #' + tag).trim()
-    closeSheet()
-    search()
-  })))
+  const apply = values => { selection.tags=values; closeSheet(); search() }
+  if (selected.length) items.push(button('Сбросить теги','close',()=>apply([])))
+  if (tags.length) items.push(el('p','','Мои теги'),...tags.map(tag=>button('#'+tag,
+    selected.includes(tag)?'check':null,()=>apply(selected.includes(tag)?
+      selected.filter(item=>item!==tag):[...selected,tag]))))
   sheet('Сортировка и фильтры',...items)
 }
 function describeRelease(name, tracks) {
@@ -1155,8 +1224,13 @@ function showAlbum({name,ids}){
   $('#banner').append(art)
   if (!source) return
   // Use the full cover for both layouts. The list thumbnail may be a crop.
-  const key = artKey(source), preview = covers.get('small:'+key)?.url
-  if (preview) drawArt(art,preview)
+  let preview
+  void quickArt(source,url=>{
+    if (signal.aborted) return
+    preview=url
+    drawArt(art,url)
+    if (wideAlbums) header.classList.add('wide')
+  })
   cover(source).then(url=>{
     if (signal.aborted) return
     if (!url) {

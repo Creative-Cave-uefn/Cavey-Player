@@ -10,6 +10,7 @@
     "test:mobile": "node e2e/mobile.mjs webkit && node e2e/cloud.mjs webkit",
     "test:motion": "node e2e/motion.mjs webkit && node e2e/motion.mjs edge",
     "test:output": "node e2e/output.mjs",
+    "test:previews": "node e2e/previews.mjs",
     "test:edge": "node e2e/mobile.mjs edge && node e2e/cloud.mjs edge"
   },
   "dependencies": {

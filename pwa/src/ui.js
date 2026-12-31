@@ -1,4 +1,9 @@
 import Share from 'lucide/dist/esm/icons/share.mjs'
+import Moon from 'lucide/dist/esm/icons/moon.mjs'
+import Pin from 'lucide/dist/esm/icons/pin.mjs'
+import Square from 'lucide/dist/esm/icons/square.mjs'
+import Expand from 'lucide/dist/esm/icons/expand.mjs'
+import Settings from 'lucide/dist/esm/icons/settings.mjs'
 import {showSheet,hideSheet} from './motion.js'
 import Pencil from 'lucide/dist/esm/icons/pencil.mjs'
 import createElement from 'lucide/dist/esm/createElement.mjs'
@@ -64,6 +69,7 @@ const icons = {share:Share,edit:Pencil,qr:QrCode, eye:Eye, hidden:EyeOff, camera
   history:History, trash:Trash2, later:ListEnd, save:ArrowDownToLine, offline:WifiOff,
   disk:HardDrive, disc:Disc3,home:House,library:Library,people:Users,wave:Waves,sparks:Sparkles,
   radio:AudioLines,mic:MicVocal,right:ChevronRight,back:ChevronLeft,tune:Settings2,photos:Images,
+  moon:Moon,pin:Pin,square:Square,expand:Expand,settings:Settings,
   chat:MessageSquare,phone:Smartphone,check:Check,upload:Upload,banner:ImagePlus}
 export const $ = sel => document.querySelector(sel)
 export const el = (name, cls = '', text) => {
@@ -118,7 +124,10 @@ export function blankArt(node, track) {
 }
 export function drawArt(node, url) {
   const img = new Image()
-  img.loading = node.id==='hero'||node.closest('#expand,#banner') ? 'eager' : 'lazy'
+  // List art is already gated by our viewport observer. A second native
+  // lazy-loading pass can delay it until the next scroll in WebKit.
+  img.loading = 'eager'
+  if (node.id==='hero'||node.closest('#expand,#banner')) img.fetchPriority='high'
   img.decoding = 'async'
   img.alt = ''
   img.src = url

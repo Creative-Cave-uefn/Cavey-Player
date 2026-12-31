@@ -1,5 +1,6 @@
 import {projectSnapshot} from './gateway-library.js'
 import {brand,bake} from './ambient.js'
+import {shrink} from './previews.js'
 import {projectHistory} from './gateway-history.js'
 
 self.onmessage=async({data:{id,type,data}})=>{
@@ -18,6 +19,8 @@ self.onmessage=async({data:{id,type,data}})=>{
       }
       const result=await projectHistory({byId,resolve},me,parts)
       self.postMessage({id,result})
+    } else if(type==='preview') {
+      self.postMessage({id,result:await shrink(data)})
     } else {
       const textures=data?bake(data):brand()
       const result=textures.map(c=>c.transferToImageBitmap())

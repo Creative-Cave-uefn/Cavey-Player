@@ -262,7 +262,7 @@ export class CaveyGateway {
     await local
   }
 
-  async #drive(state, url, range, consume, signal) {
+  async #drive(state, url, range, consume, signal, priority='auto') {
     const lifetime = state.controller.signal
     let renewed = false
     for (let attempt = 0; ; attempt++) {
@@ -274,7 +274,7 @@ export class CaveyGateway {
       const headers = {Authorization: 'Bearer ' + token}
       if (range) headers.Range = `bytes=${range[0]}-${range[1] - 1}`
       try {
-        return await request(this.#fetch, url, {method: 'GET', headers},
+        return await request(this.#fetch, url, {method: 'GET', headers, priority},
           [signal, lifetime], url.endsWith('?alt=media') ? 240000 : 60000,
           async response => {
             if (response.ok) return consume(response)

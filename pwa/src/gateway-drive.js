@@ -142,7 +142,7 @@ export class DriveStore {
 
   async read(entry, options = {}) {
     const url = ROOT + '/' + entry.gid + '?alt=media'
-    const fetchBytes = (range, read) => this.get(url, range, read, options.signal)
+    const fetchBytes = (range, read) => this.get(url, range, read, options.signal, options.priority)
     return this.vault.read(entry, fetchBytes, options)
   }
 
@@ -194,13 +194,13 @@ async function typedBlob(blob, image, meta) {
   return blob.slice(0, blob.size, mime)
 }
 
-export async function readMedia(store, source, image, {signal, onProgress}) {
+export async function readMedia(store, source, image, {signal, onProgress, priority}) {
   if (!source && image) return null
   if (!source) throw notFound()
   const file = await store.locate(source.id, signal)
   checkAbort(signal)
   const meta = await store.vault.metadata(file)
-  const blob = await store.read(file, {signal, onProgress, offset: source.offset, length: source.length})
+  const blob = await store.read(file, {signal, onProgress, priority, offset: source.offset, length: source.length})
   checkAbort(signal)
   return typedBlob(blob, image, meta)
 }

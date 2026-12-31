@@ -51,7 +51,7 @@ export function hideSheet(){
   closing.onfinish=finish
 }
 
-export function motion({player,redraw,refresh,cloud}){
+export function motion({player,redraw,refresh,cloud,resume}){
   const ambient=createAmbient(reduced)
   const now=$('#now'),dock=$('#dock'),bar=$('#bar'),hero=$('#hero')
   const light=$('.nowLight'),shade=$('.nowShade'),nav=$('nav>div'),library=$('#library'),sheet=$('#sheet')
@@ -61,118 +61,122 @@ export function motion({player,redraw,refresh,cloud}){
   nav.prepend(pill)
   let reveal=0,stop,box,drag,swipe=0,lastActive,fromCover,swipeIn=0
   let ignoreClick=0,origin,navAnimation,screenAnimation,lastTab,lastPill
+  const main=$('main'),layers=[light,hero,shade,bar,...controls]
+  let pinned=false,returnFocus,frame=0
+  // The hidden panel has a layout. Read it all before changing visibility.
+  // offset* gives the unscaled bounds even while the paused cover shrinks.
   function measure(){
-    hero.style.transform=''
-    const view=now.getBoundingClientRect(),a=hero.getBoundingClientRect()
+    const view=now.getBoundingClientRect(),m=$('.mini').getBoundingClientRect()
     const src=$('#expand .art').getBoundingClientRect()
-    const m=$('.mini').getBoundingClientRect()
-    box={view,m,a,src}
-  }
-  function miniEcho(){
-    const echo=now.querySelector('.miniEcho')||document.createElement('div')
-    echo.className='miniEcho'
-    echo.setAttribute('aria-hidden','true')
-    echo.style.cssText='top:'+(box.m.top-box.view.top)+'px;left:'+(box.m.left-box.view.left)+'px;width:'+box.m.width+'px;height:'+box.m.height+'px'
-    echo.replaceChildren($('#expand .details').cloneNode(true))
-    for(const node of document.querySelectorAll('.mini .icon:not([hidden]) svg')){
-      if(node.getClientRects().length)echo.append(node.cloneNode(true))
-    }
-    if(!echo.isConnected)now.append(echo)
+    const w=hero.offsetWidth,h=hero.offsetHeight
+    const a={width:w,height:h,left:hero.offsetLeft+view.left,top:hero.offsetTop+view.top-now.scrollTop}
+    box={view,m,a,src,rest:now.classList.contains('resting')&&!now.classList.contains('fullCover') ? .8 : 1}
   }
   function geometry(p){
     const k=1-p
-    const {view,m,a,src}=box
-    // Only move the player layers. A changing full-screen clip and a
-    // transform on the entire backing library are expensive on WebKit.
+    const {view,m,a,src,rest}=box
     const x=(m.left-view.left)*k, y=(m.top-view.top)*k
     const sx=p+k*m.width/view.width, sy=p+k*m.height/view.height
     const backdrop='translate3d('+x+'px,'+y+'px,0) scale('+sx+','+sy+')'
     const edge=Math.min(src.width,src.height)
-    const dx=(src.left+edge/2-a.left-a.width/2)*k
-    const dy=(src.top+src.height/2-a.top-a.height/2)*k
-    const goal=now.classList.contains('resting') ? .8 : 1
-    const scale=goal*p+edge/Math.max(a.width,1)*k
+    const dx=(src.left+edge/2-a.left-a.width/2)*k/rest
+    const dy=(src.top+src.height/2-a.top-a.height/2)*k/rest
+    const scale=p+edge/Math.max(a.width,a.height,1)*k/rest
     const cover='translate3d('+dx+'px,'+dy+'px,0) scale('+scale+')'
-    const alpha=clamp((p-.35)/.65)
-    const fade={opacity:1-clamp(p*4)}
-    const travel=y=>({opacity:alpha,transform:'translate3d(0,'+k*y+'px,0)'})
-    return [{transform:backdrop},{transform:cover},{opacity:p},
-      fade,fade,travel(m.top-view.top),travel(src.top+src.height/2+src.width/2-a.bottom)]
-  }
-  function targets(){
-    return [light,hero,shade,bar,now.querySelector('.miniEcho'),...controls]
+    const travel=y=>({opacity:clamp((p-.32)/.68),transform:'translate3d(0,'+k*y+'px,0)'})
+    return [{transform:backdrop,opacity:clamp(p*3)},{transform:cover},{opacity:p},
+      {opacity:1-clamp(p*3)},travel(m.top-view.top),travel(src.top+src.height/2+edge/2-a.top-a.height)]
   }
   function paint(value){
     const styles=geometry(reveal=clamp(value))
-    targets().forEach((node,i)=>Object.assign(node.style,styles[Math.min(i,6)]))
+    layers.forEach((node,i)=>Object.assign(node.style,styles[i]))
   }
-  // Sample the Android spring once. The browser can then composite the
-  // transition without a JS callback and style invalidation on every frame.
-  function glide(to,v,response,z,done){
+  // Interpolate six compositor layers. The middle keyframe keeps the dock
+  // legible until its replacement arrives, even when reversing mid-gesture.
+  function glide(to,v,done){
     const from=reveal
-    if(skip()||!now.animate||from===to){
-      paint(to);done();return null
-    }
-    const w=2*Math.PI/response,x=from-to,b=v+z*w*x,f=w*Math.sqrt(1-z*z)
-    const duration=response*1.35
-    function at(t){
-      if(t>=duration)return to
-      const y=f>0?x*Math.cos(t*f)+b/f*Math.sin(t*f):x+b*t
-      return clamp(to+Math.exp(-z*w*t)*y)
-    }
-    const frames=Array.from({length:17},(_,i)=>geometry(at(duration*i/16)))
-    const animations=targets().map((node,i)=>node.animate(
-      frames.map(row=>row[Math.min(i,6)]),{duration:duration*1000,fill:'both'}))
+    if(skip()||!now.animate||from===to){reveal=to;done();return null}
+    const duration=clamp((to?410:365)*Math.sqrt(Math.abs(to-from))-Math.max(0,v*(to-from))*16,140,410)
+    const start=geometry(from),end=geometry(to)
+    const mid=(.33-from)/(to-from),between=mid>0&&mid<1?geometry(.33):null
+    const ease=v*(to-from)>1.2?'cubic-bezier(.16,.76,.22,1)':'cubic-bezier(.24,.69,.22,1)'
+    const animations=layers.map((node,i)=>{
+      const keys=[start[i],end[i]]
+      if(between && i!==1 && i!==2)keys.splice(1,0,{...between[i],offset:mid})
+      return node.animate(keys,{duration,easing:ease,fill:'both'})
+    })
     const first=animations[0]
     function cancel(){
       first.onfinish=null
-      for (const animation of animations) animation.cancel()
+      for(const animation of animations) animation.cancel()
     }
-    first.onfinish=()=>{cancel();paint(to);done()}
+    first.onfinish=()=>{cancel();reveal=to;done()}
     return ()=>{
-      const t=Number(first.currentTime||0)/1000
-      cancel();paint(at(t))
+      const p=first.effect.getComputedTiming().progress??0
+      cancel();paint(from+(to-from)*p)
     }
   }
-  function reset(){
-    stop?.();stop=null;reveal=0;box=null;swipe=0
-    light.style.transform=shade.style.opacity=hero.style.transform=bar.style.opacity=''
-    for(const node of controls)node.style.opacity=node.style.transform=''
-    now.querySelector('.miniEcho')?.remove()
+  function unlock(){
+    for(const node of layers)node.style.opacity=node.style.transform=''
     now.classList.remove('moving')
-    if(now.open)now.close()
-    ambient.moving(false);ambient.show()
+  }
+  function reset(){
+    cancelAnimationFrame(frame);frame=0
+    stop?.();stop=null;reveal=0;box=null;swipe=0
+    now.open=false
+    unlock()
+    for (const root of [main,bar]) root.removeAttribute('aria-hidden')
+    if(returnFocus?.isConnected && !sheet.open) returnFocus.focus({preventScroll:true})
+    returnFocus=null
+    ambient.moving(false)
+    resume()
   }
   function mount(){
     if(now.open)return
-    now.showModal()
+    measure()
+    const active=document.activeElement
+    returnFocus=active!==document.body && active?.matches(':focus-visible') ? active : null
+    if(!returnFocus && (bar.contains(active)||main.contains(active)))active.blur()
+    now.open=true
     now.classList.add('moving')
-    now.scrollTop=0
     ambient.moving(true)
     redraw()
-    ambient.show()
-    measure()
-    miniEcho()
-    paint(0)
+    ambient.show(box.view)
   }
-  function settle(open,velocity=0,gesture=false){
-    stop?.()
+  function opened(){
+    unlock()
+    bar.style.opacity='0'
+    // Applying inert to thousands of library rows forces a deep style pass.
+    // Shield pointer input in CSS and contain keyboard focus here instead.
+    if(returnFocus && !sheet.open)$('#collapse').focus({preventScroll:true})
+    for (const root of [main,bar]) root.setAttribute('aria-hidden','true')
+    ambient.moving(false)
+  }
+  function settle(open,velocity=0){
+    stop?.();stop=null
     if(open)mount()
     if(!now.open)return
+    if(!open&&reveal===1)measure()
     now.classList.add('moving')
     ambient.moving(true)
-    if(!open&&reveal===1){measure();miniEcho()}
-    stop=glide(open?1:0,velocity,gesture ? .36 : .34,open&&gesture ? .86 : 1,()=>{
+    stop=glide(open?1:0,velocity,()=>{
       stop=null
-      if(!open)return reset()
-      light.style.transform=hero.style.transform=''
-      for(const node of controls)node.style.opacity=node.style.transform=''
-      now.classList.remove('moving')
-      ambient.moving(false)
+      if(open)opened()
+      else reset()
     })
   }
-  function open(){settle(true)}
+  function open(){if(!now.open||stop)settle(true)}
   function close(){settle(false)}
+  window.addEventListener('keydown',e=>{
+    if(!now.open||sheet.open)return
+    if(e.key==='Escape'){e.preventDefault();close()}
+    if(e.key!=='Tab')return
+    const first=$('#collapse'),last=$('#queue')
+    if(!now.contains(e.target) || e.target===(e.shiftKey?first:last)){
+      e.preventDefault()
+      ;(e.shiftKey?last:first).focus({preventScroll:true})
+    }
+  })
   now.addEventListener('cancel',e=>{e.preventDefault();close()})
   sheet.addEventListener('cancel',e=>{e.preventDefault();hideSheet()})
   window.addEventListener('resize',()=>{
@@ -223,7 +227,7 @@ export function motion({player,redraw,refresh,cloud}){
   let lastY=0
   window.addEventListener('scroll',()=>{
     const y=window.scrollY
-    if(!now.open&&!sheet.open&&!drag&&compactWidth.matches&&!bar.hidden&&!dock.hidden){
+    if(!pinned&&!now.open&&!sheet.open&&!drag&&compactWidth.matches&&!bar.hidden&&!dock.hidden){
       if(y>60&&y-lastY>2&&document.activeElement?.tagName!=='INPUT')compact(true)
       else if(y<=4)compact(false)
     }
@@ -279,7 +283,7 @@ export function motion({player,redraw,refresh,cloud}){
     }
   }
   function beforeTrack(dir){
-    if(!now.open||skip()||!hero.firstElementChild||reveal!==1)return
+    if(!now.open||skip()||!hero.firstElementChild||reveal!==1||stop)return
     const old=hero.cloneNode(true)
     old.removeAttribute('id')
     old.removeAttribute('tabindex')
@@ -358,17 +362,14 @@ export function motion({player,redraw,refresh,cloud}){
         stop?.();stop=null
         mount()
         if(d.axis==='x' && now.classList.contains('moving')){
-          paint(1)
-          now.classList.remove('moving')
-          light.style.transform=hero.style.transform=''
-          ambient.moving(false)
-          for(const node of controls)node.style.opacity=node.style.transform=''
+          reveal=1
+          opened()
         }
         d.start=reveal
         if(d.axis==='y'){
+          if(reveal===1)measure()
           now.classList.add('moving')
           ambient.moving(true)
-          if(reveal===1){measure();miniEcho()}
         }
         for(const a of hero.getAnimations())if(a.effect?.getKeyframes().some(k=>k.transform))a.cancel()
       }
@@ -377,6 +378,10 @@ export function motion({player,redraw,refresh,cloud}){
     d.vx=(e.clientX-d.lastX)*1000/dt
     d.vy=(e.clientY-d.lastY)*1000/dt
     d.time=e.timeStamp;d.lastX=e.clientX;d.lastY=e.clientY
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(drag===d)flush(d)})
+  }
+  function flush(d){
+    const x=d.lastX-d.x,y=d.lastY-d.y
     if(d.axis==='x')setSwipe(x)
     else if(d.kind==='sheet')sheet.style.transform='translateY('+Math.max(0,y)+'px)'
     else paint(d.start-y/box.view.height)
@@ -386,6 +391,7 @@ export function motion({player,redraw,refresh,cloud}){
     if(!d||e.pointerId!==d.id)return
     drag=null
     if(!d.axis)return
+    if(frame){cancelAnimationFrame(frame);frame=0;flush(d)}
     const abort=e.type==='pointercancel'
     ignoreClick=performance.now()+240
     if(e.timeStamp-d.time>90||abort)d.vx=d.vy=0
@@ -401,7 +407,7 @@ export function motion({player,redraw,refresh,cloud}){
       releaseSwipe(abort?0:d.lastX-d.x,d.vx)
     }else{
       const v=-clamp(d.vy/box.view.height,-4,4)
-      settle(abort?d.kind==='now':reveal+v*.2>(d.kind==='dock' ? .3 : .7),v,true)
+      settle(abort?d.kind==='now':reveal+v*.2>(d.kind==='dock' ? .3 : .7),v)
     }
   }
   document.addEventListener('pointerdown',down)
@@ -410,6 +416,7 @@ export function motion({player,redraw,refresh,cloud}){
   document.addEventListener('pointercancel',up)
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&drag){
+      cancelAnimationFrame(frame);frame=0
       const k=drag.kind
       drag=null
       if(k==='sheet')sheet.style.transform=''
@@ -418,21 +425,16 @@ export function motion({player,redraw,refresh,cloud}){
     }
   })
   const seek=$('#seek')
-  let bounds
-  seek.addEventListener('pointerdown',()=>{bounds=seek.getBoundingClientRect()})
-  seek.addEventListener('pointermove',e=>{
-    if(!bounds||skip())return
-    const excess=e.clientX-clamp(e.clientX,bounds.left,bounds.right)
-    const x=clamp(33*excess/(60+.55*Math.abs(excess)),-9,9)
-    seek.style.translate=x+'px'
+  seek.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary || seek.disabled)return
+    seek.classList.add('scrub')
   })
-  const relax=()=>{
-    bounds=null
-    seek.style.translate=''
-  }
-  for(const name of ['pointerup','pointercancel','lostpointercapture'])seek.addEventListener(name,relax)
+  const relax=()=>seek.classList.remove('scrub')
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(name,relax)
+  window.addEventListener('blur',relax)
   pullToRefresh(library,refresh,cloud)
-  return {open,close,page,source,returnTo,beforeTrack,afterTrack,change,ambient,
+  return {open,close,page,source,returnTo,beforeTrack,afterTrack,change,ambient,tabs:()=>updatePill(false),
+    pin(value){pinned=value;if(value)compact(false)},
     launch(){launch(player.playing)},
     leave(){screenAnimation?.cancel();reset();ambient.clear();compact(false);lastActive=lastTab=lastPill=null}}
 }

@@ -92,6 +92,7 @@ export function createAmbient(reduced){
   let playing=false,track='',collection='',active='',target,previous,fadeAt=0
   let canvas,clock=0,speed=0,timer=0,stamp=0,hidden=false,revision=0,transition=false
   const cache=new Map()
+  let calm=false
   function size(){
     const w=innerWidth,h=innerHeight
     const scale=min(1,480/max(w,h))
@@ -110,17 +111,17 @@ export function createAmbient(reduced){
     // Draw the ambient texture on display frames up to 60 Hz. Gestures and
     // compositor animations still run at the full display refresh rate.
     if(stamp && dt < .015){timer=requestAnimationFrame(draw);return}
-    if(reduced.matches)speed=0
+    if(calm||reduced.matches)speed=0
     else speed+=((playing?1:0)-speed)*min(1,dt*.8)
     if(!playing&&speed<.03)speed=0
     clock+=dt*speed
     const w=canvas.width,h=canvas.height,g=canvas.getContext('2d',{alpha:false})
     g.fillStyle='#101014';g.fillRect(0,0,w,h)
-    const p=reduced.matches?1:min(1,(time-fadeAt)/600)
+    const p=calm||reduced.matches?1:min(1,(time-fadeAt)/600)
     if(previous&&p<1)layers(g,previous,clock,w,h)
     else previous=null
     layers(g,target,clock,w,h,previous ? 1-(1-p)**2 : 1)
-    if(!transition && !reduced.matches && (playing||speed>0||previous)){
+    if(!transition && !calm && !reduced.matches && (playing||speed>0||previous)){
       stamp=time
       timer=requestAnimationFrame(draw)
     }else stamp=0
@@ -129,20 +130,23 @@ export function createAmbient(reduced){
     if(!target||document.hidden||hidden||library.hidden)return
     stop();draw()
   }
-  function update(){
+  function update(bounds){
     if(library.hidden||document.hidden||hidden){stop();return}
     const next=now.open?full:base
-    if(next!==canvas){
+    const changed=canvas!==next
+    if(changed){
+      stop()
       canvas=next
-      const w=now.open?now.clientWidth:innerWidth,h=now.open?now.clientHeight:innerHeight
+      const w=now.open?(bounds?.width||now.clientWidth):innerWidth
+      const h=now.open?(bounds?.height||now.clientHeight):innerHeight
       const scale=min(1,480/max(w,h))
       const width=max(1,Math.round(w*scale)),height=max(1,Math.round(h*scale))
       if(canvas.width!==width)canvas.width=width
       if(canvas.height!==height)canvas.height=height
-      invalidate()
     }
     const url=(!now.open && collection)||track||'brand'
     if(url===active){if(!timer)invalidate();return}
+    if(changed && !cache.has(url))invalidate()
     active=url
     const id=++revision
     function apply(pack){
@@ -196,7 +200,8 @@ export function createAmbient(reduced){
     }
   },true)
   return {
-    show(){update();if(target)canvas?.classList.add('painted')},
+    show(bounds){update(bounds);if(target)canvas?.classList.add('painted')},
+    calm(value){if(calm!==value){calm=value;invalidate()}},
     moving(value){
       if(transition===value)return
       transition=value

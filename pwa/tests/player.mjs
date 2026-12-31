@@ -100,6 +100,30 @@ test('A hidden switch uses the prefetched cover immediately and ignores late cov
   assert.equal(env.mediaSession.metadata.artwork[0].src,'blob:art-three')
   player.clear()
 })
+test('Media Session accepts a preview immediately, upgrades it once and ignores stale artwork',async()=>{
+  const jobs={}
+  const {player,env,actions}=setup({
+    getArtwork:(track,preview)=>new Promise(resolve=>{jobs[track.id]={preview,resolve}})
+  })
+  player.setQueue(tracks.map(track=>({...track,hasCover:true})))
+  await tick()
+  const src=()=>env.mediaSession.metadata.artwork[0].src
+  jobs.one.preview({src:'blob:thumb-one'})
+  assert.equal(src(),'blob:thumb-one')
+  jobs.two.preview({src:'blob:thumb-two'})
+  assert.equal(src(),'blob:thumb-one')
+  actions.nexttrack()
+  assert.equal(src(),'blob:thumb-two')
+  jobs.one.preview({src:'blob:late-one'})
+  jobs.one.resolve({src:'blob:full-one'})
+  await tick()
+  assert.equal(src(),'blob:thumb-two')
+  jobs.two.resolve({src:'blob:full-two'})
+  await tick()
+  jobs.two.preview({src:'blob:late-two'})
+  assert.equal(src(),'blob:full-two')
+  player.clear()
+})
 test('A pending download keeps its request when advanced, and a failed cover is retried in the background',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
   const reads=[]

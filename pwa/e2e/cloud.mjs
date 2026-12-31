@@ -5,6 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {mkdir,readFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {fixture,key,server,me,pair} from './fixture.mjs'
+import {mockTransport} from './transport.mjs'
 import {silent} from './silent.mjs'
 import {preview} from '../preview.mjs'
 
@@ -34,26 +35,7 @@ const errors=[]
 page.setDefaultTimeout(10500)
 page.on('pageerror',e=>errors.push(e.message))
 const snap=name=>page.screenshot({path:folder + '/' + name + '.png',fullPage:true})
-// Install a test transport before the application starts. WebKit service
-// workers can bypass protocol-level Playwright routing. Never use a real
-// deployment URL in this suite, even for fabricated credentials.
-await page.exposeFunction('fixtureFetch',async (url,options)=>{
-  const response = await f.fetch(url,options)
-  return {status:response.status,headers:Object.fromEntries(response.headers),
-    body:Buffer.from(await response.arrayBuffer()).toString('base64')}
-})
-await page.addInitScript(({server})=>{
-  const real=window.fetch
-  window.fetch=async (url,init={})=>{
-    url=String(url)
-    if (url.startsWith(location.origin + '/') || url.startsWith('blob:')) return real(url,init)
-    if (url !== server && !url.startsWith('https://www.googleapis.com/')) throw new Error('Unexpected origin')
-    if (!navigator.onLine || init.signal?.aborted) throw new DOMException('Offline','AbortError')
-    const {signal,...options}=init
-    const {status,headers,body}=await window.fixtureFetch(url,options)
-    return new Response(Uint8Array.from(atob(body),c=>c.charCodeAt(0)),{status,headers})
-  }
-},{server})
+await mockTransport(page,f.fetch)
 try {
   await page.goto(origin)
   await page.waitForSelector('#login')
@@ -181,13 +163,14 @@ try {
   assert.equal(regular.x,controls.x)
   assert.ok(controls.y>=wide.height)
   await snap('banner')
-  const before = await page.locator('#sortList').boundingBox()
-  await page.fill('#search','#вечер')
-  assert.equal(await page.locator('#songs .row').count(),1)
-  assert.deepEqual(await page.locator('#sortList').boundingBox(),before)
-  await page.tap('#clearSearch')
-  assert.equal(await page.locator('#songs .row').count(),2)
-  await page.locator('#search').blur()
+  assert.ok(!await page.isVisible('#songFilter') && !await page.isVisible('#search'))
+  for (const [label,total] of [['#вечер',1],['Сбросить теги',2]]) {
+    await page.tap('#listMore')
+    await page.getByRole('button',{name:'Сортировка и фильтры'}).tap()
+    await page.getByRole('button',{name:label}).tap()
+    await page.waitForSelector('#sheet',{state:'hidden'})
+    assert.equal(await page.locator('#songs .row').count(),total)
+  }
   if(engine==='edge'){
     // Exercise the real decoder and media session with a hidden document.
     // This simulates visibility only. The OS is not actually locking a phone.

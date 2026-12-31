@@ -184,7 +184,11 @@ export class Player {
     if (!job.track.hasCover || !this.getArtwork || job.art || job.artPending) return
     job.artPending = true
     try {
-      const art = await this.getArtwork(job.track)
+      const art = await this.getArtwork(job.track, preview => {
+        if (job.art || job.controller.signal.aborted) return
+        job.preview = preview
+        if (this.active === job) this.metadata()
+      })
       if (!art || job.controller.signal.aborted) return
       job.art = art
       if (this.active === job) this.metadata()
@@ -404,7 +408,7 @@ export class Player {
     try {
       this.env.mediaSession.metadata = this.makeMetadata({
         title:t.title, artist:t.artist, album:t.album || '',
-        artwork: [this.active?.art ?? {src:'./icon.png', sizes:'256x256', type:'image/png'}]
+        artwork: [this.active?.art ?? this.active?.preview ?? {src:'./icon.png', sizes:'256x256', type:'image/png'}]
       })
     } catch { /* no metadata support */ }
   }
