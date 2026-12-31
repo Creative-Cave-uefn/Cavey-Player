@@ -1,0 +1,23 @@
+{
+  "name": "cavey-ios",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.mjs",
+    "start": "node preview.mjs",
+    "test:mobile": "node e2e/mobile.mjs webkit && node e2e/cloud.mjs webkit",
+    "test:edge": "node e2e/mobile.mjs edge && node e2e/cloud.mjs edge"
+  },
+  "dependencies": {
+    "hash-wasm": "4.13.0",
+    "jsqr": "1.4.0",
+    "lucide": "1.98.0",
+    "music-metadata": "13.12.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1"
+  }
+}

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101012">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cavey">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.googleapis.com; media-src 'self' blob:; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'">
+  <title>Cavey</title>
+  <link rel="icon" href="./icon.png">
+  <link rel="apple-touch-icon" href="./icon.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <audio id="audio" preload="auto" playsinline webkit-playsinline x-webkit-airplay="allow"></audio>
+  <input hidden type="file" id="files" accept="audio/*,.mp3,.m4a,.flac,.wav,.aac,.aiff,.opus,.ogg" multiple>
+  <input hidden type="file" id="photo" accept="image/*">
+  <main>
+    <section id="login" hidden>
+      <header class="brand"><img src="./icon.png" alt=""><h1>Cavey</h1></header>
+      <p class="welcome">Общая музыка, зашифрована ключом библиотеки</p>
+      <div class="loginBody">
+        <form id="credentials">
+          <div id="passwordFields" class="fields">
+            <label id="gatewayField" hidden>Шлюз библиотеки<input id="gateway" type="url" autocomplete="off" placeholder="https://script.google.com/…/exec" required></label>
+            <label>Логин<input type="text" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="Имя пользователя"></label>
+            <label>Пароль<span class="withButton"><input id="password" type="password" autocomplete="current-password" required placeholder="Пароль Cavey"><button type="button" class="icon" id="eye" aria-label="Показать пароль"><i data-i="eye"></i></button></span></label>
+            <label>Ключ библиотеки<button class="inlineHelp" id="keyInfo" type="button" aria-label="Где взять ключ?"><i data-i="help"></i></button>
+              <input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="64 символа" required pattern="[a-fA-F0-9]{64}" maxlength="64">
+            </label>
+          </div>
+          <div id="pairFields" class="fields" hidden>
+            <p class="hint">Откройте QR-код привязки устройства в Cavey на компьютере. Сфотографируйте его или вставьте код вручную.</p>
+            <button type="button" class="soft" id="scan"><i data-i="camera"></i>Считать QR-код с фото</button>
+            <label>Код с компьютера<input id="pair" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="caveypair:…"></label>
+          </div>
+          <p role="alert" id="loginError" hidden></p>
+          <button class="primary" id="enter" type="submit">Войти по паролю</button>
+          <button id="byPair" type="button" class="soft"><i data-i="qr"></i>Войти по QR-коду</button>
+          <p id="pairInfo" class="hint">На ПК откройте Настройки → Аккаунт → «Подключить ещё устройство»</p>
+          <button id="byPassword" hidden type="button" class="textAction">Войти по паролю</button>
+        </form>
+        <button class="textAction" id="local"><i data-i="folder"></i><span>Музыка на устройстве</span></button>
+      </div>
+    </section>
+    <section id="library" hidden>
+      <header class="top">
+        <button id="back" class="icon" aria-label="Назад" hidden><i data-i="back"></i></button>
+        <h1 id="heading"></h1>
+        <div id="playlistTools" hidden>
+          <button id="shareList" aria-label="Поделиться" class="icon"><i data-i="share"></i></button>
+          <button id="listMore" aria-label="Ещё" class="icon"><i data-i="more"></i></button>
+        </div>
+        <div class="actions">
+          <span id="offline" hidden>Офлайн</span>
+          <button id="refresh" class="circle" aria-label="Добавить музыку"><i data-i="download"></i></button>
+          <button id="profile" class="avatar" aria-label="Профиль"><i data-i="user"></i></button>
+        </div>
+      </header>
+      <p class="hint" id="sync" role="status" hidden></p>
+      <div id="hub"></div>
+      <div id="catalog">
+      <div id="playlistHead" hidden>
+        <div id="banner"></div>
+        <div id="playlistText"><h2></h2><p></p></div>
+      </div>
+      <div class="titleRow">
+        <div><p id="count" class="sub"></p></div>
+        <button id="playList" class="primary" hidden><i data-i="play"></i>Слушать</button>
+        <button id="editBanner" class="icon" hidden><i data-i="edit"></i>Изменить</button>
+        <button class="circle" id="mix" aria-label="Перемешать и слушать"><i data-i="shuffle"></i></button>
+      </div>
+      <div id="songFilter"><div id="searchBox"><i data-i="search"></i><input id="search" type="search" autocomplete="off" placeholder="Трек, исполнитель или альбом" aria-label="Поиск"><button id="clearSearch" class="icon" aria-label="Очистить" hidden><i data-i="close"></i></button></div>
+        <button id="sortList" class="icon" hidden aria-label="Сортировка и фильтры"><i data-i="tune"></i></button>
+      </div>
+      <div id="empty" hidden><div class="disc"><i data-i="music"></i></div><h2></h2><p></p><button class="primary" id="addFiles"><i data-i="plus"></i>Выбрать файлы</button></div>
+      <p class="sub" id="listCount" hidden></p>
+      <div id="songs"></div>
+      <button class="textAction" id="more" hidden>Показать ещё</button>
+      </div>
+    </section>
+    <p id="splash"><img src="./icon.png" alt="Cavey"></p>
+  </main>
+  <input type="file" id="bannerInput" accept="image/*" hidden>
+  <div id="bar" hidden>
+  <div id="dock" hidden>
+    <div class="mini">
+      <button id="expand"><span class="art"></span><span class="details"><b></b><small></small></span></button>
+      <button id="miniToggle" class="icon" aria-label="Слушать"><i data-i="play"></i></button>
+      <button id="miniNext" class="icon" aria-label="Следующий"><i data-i="next"></i></button>
+      <span class="progress"></span>
+    </div>
+  </div>
+  <nav aria-label="Cavey"><div>
+    <button id="homeTab"><i data-i="home"></i>Главная</button>
+    <button id="mediaTab"><i data-i="library"></i>Медиатека</button>
+    <button id="waveTab"><i data-i="wave"></i>Волна</button>
+    <button id="companyTab"><i data-i="people"></i>Компания</button>
+  </div><button id="findTab" aria-label="Поиск"><i data-i="search"></i></button></nav>
+  </div>
+  <dialog id="now" aria-label="Сейчас играет">
+    <div class="nowBody">
+      <button id="collapse" aria-label="Свернуть"><span></span></button>
+      <div id="hero" class="art"></div>
+      <div id="nowText"><div class="details"><h2></h2><p></p></div><button id="like" class="icon" aria-label="Добавить в любимое"><i data-i="heart"></i></button><button id="songMenu" class="icon" aria-label="Меню трека"><i data-i="more"></i></button></div>
+      <div class="slider"><input id="seek" min="0" max="1" step="0.1" type="range" value="0" aria-label="Перемотка"><div><span id="time">0:00</span><span id="length">0:00</span></div></div>
+      <div class="controls">
+        <button id="shuffle" class="icon" aria-label="Перемешать оставшиеся"><i data-i="shuffle"></i></button>
+        <button id="prev" class="icon" aria-label="Предыдущий"><i data-i="prev"></i></button>
+        <button id="toggle" class="circle large" aria-label="Слушать"><i data-i="play"></i></button>
+        <button id="next" class="icon" aria-label="Следующий"><i data-i="next"></i></button>
+        <button id="repeat" class="icon" aria-label="Повтор выключен"><i data-i="repeat"></i></button>
+      </div>
+      <div class="output">
+        <button id="save" class="icon" aria-label="Сохранить на устройстве"><i data-i="download"></i></button>
+        <button id="device"><i data-i="phone"></i><span>На устройстве</span></button>
+        <button class="icon" id="queue" aria-label="Очередь"><i data-i="queue"></i></button>
+      </div>
+      <p id="ready" class="sr" role="status"></p>
+    </div>
+  </dialog>
+  <dialog id="sheet" aria-labelledby="sheetTitle">
+    <header class="top"><h2 id="sheetTitle"></h2><button id="close" class="icon" aria-label="Закрыть"><i data-i="close"></i></button></header>
+    <div id="options"></div>
+  </dialog>
+  <output id="message" hidden></output>
+  <noscript>Для Cavey нужен JavaScript.</noscript>
+</body>
+</html>
