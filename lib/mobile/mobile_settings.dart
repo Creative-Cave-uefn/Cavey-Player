@@ -411,6 +411,13 @@ class _AccountSettings extends StatelessWidget {
             leading: const _SettingsIcon(Icons.cloud_outlined),
             chevron: false,
           ),
+          if (cavey != null)
+            KitRow(
+              title: 'Подключить ещё устройство',
+              subtitle: 'Войти в свой аккаунт по QR-коду',
+              leading: const _SettingsIcon(Icons.qr_code_rounded),
+              onTap: () => showMobilePairing(context, cavey),
+            ),
         ]),
         const SizedBox(height: 20),
         if (cavey != null && cavey.canSetPassword) ...[

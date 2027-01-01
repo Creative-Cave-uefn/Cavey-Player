@@ -137,6 +137,8 @@ class MobileServices {
     settings.crossfadeSec = 0;
     // Хранилище Cavey (шлюз на Google Диске или свой сервер): файлы шифруются на устройстве
     selectStorage(settings, kCaveyServer);
+    // Older Android profiles could retain the direct Drive flag after migration.
+    if (GdriveSession.isGateway(settings.vpsServer)) settings.backend = 'vps';
     GdriveSession.catalogFile = File('${store.sub('catalog').path}${Platform.pathSeparator}files.json');
     VpsDriveApi.heads = TrackHeads(store.sub('heads'), 150 * 1024 * 1024);
     final vpsMode = settings.backend == 'vps';

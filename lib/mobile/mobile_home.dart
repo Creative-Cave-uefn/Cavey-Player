@@ -122,9 +122,17 @@ class CaveyAndroid extends StatelessWidget {
           animation: Listenable.merge([services.accounts, services.library]),
           child: MobileShell(services: services),
           builder: (_, child) {
-            final vps = services.accounts is VpsAccountManager;
-            if (vps && !(services.accounts as VpsAccountManager).ready) return VpsLogin(services: services);
-            if (services.accounts.primary == null) return vps ? VpsLogin(services: services) : Login(services: services);
+            final accounts = services.accounts;
+            if (accounts is VpsAccountManager) {
+              if (!accounts.ready || accounts.signedOut || accounts.primary == null) {
+                return VpsLogin(services: services);
+              }
+              if (!services.library.hasHub) {
+                return CaveyConnect(key: ObjectKey(accounts.session), services: services);
+              }
+              return child!;
+            }
+            if (accounts.primary == null) return Login(services: services);
             if (!services.library.hasHub) return JoinLibrary(services: services);
             return child!;
           },
