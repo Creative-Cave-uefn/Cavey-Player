@@ -404,21 +404,41 @@ class _AccountSettings extends StatelessWidget {
       services: services,
       title: 'Аккаунт',
       children: [
-        KitGroup(glass: true, children: [
-          KitRow(
-            title: email.isEmpty ? 'Google' : email,
-            subtitle: cavey != null ? 'Аккаунт Cavey · ${cavey.session?.user.username ?? ''}' : 'Подключённый аккаунт Google Drive',
-            leading: const _SettingsIcon(Icons.cloud_outlined),
-            chevron: false,
-          ),
-          if (cavey != null)
+        AnimatedBuilder(
+          animation: accounts,
+          builder: (_, __) => KitGroup(glass: true, children: [
             KitRow(
-              title: 'Подключить ещё устройство',
-              subtitle: 'Войти в свой аккаунт по QR-коду',
-              leading: const _SettingsIcon(Icons.qr_code_rounded),
-              onTap: () => showMobilePairing(context, cavey),
+              title: email.isEmpty ? 'Google' : email,
+              subtitle: cavey != null ? 'Аккаунт Cavey · ${cavey.session?.user.username ?? ''}' : 'Подключённый аккаунт Google Drive',
+              leading: const _SettingsIcon(Icons.cloud_outlined),
+              chevron: false,
             ),
-        ]),
+            if (cavey != null)
+              KitRow(
+                title: 'Подключить ещё устройство',
+                subtitle: 'Войти в свой аккаунт по QR-коду',
+                leading: const _SettingsIcon(Icons.qr_code_rounded),
+                onTap: () => showMobilePairing(context, cavey),
+              ),
+            if (cavey != null && canManageMobileInvites(cavey))
+              KitRow(
+                title: 'Пригласить друзей',
+                subtitle: 'Создание и управление приглашениями',
+                leading: const _SettingsIcon(Icons.person_add_alt_rounded, accent: true),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => KitPage(
+                    services: services,
+                    title: 'Приглашения',
+                    showMiniPlayer: false,
+                    backgroundColor: MobileAmbient.native ? C.bg.withValues(alpha: 0.72) : C.bg,
+                    slivers: [
+                      SliverToBoxAdapter(child: MobileInvitesPanel(accounts: cavey)),
+                    ],
+                  ),
+                )),
+              ),
+          ]),
+        ),
         const SizedBox(height: 20),
         if (cavey != null && cavey.canSetPassword) ...[
           KitGroup(glass: true, children: [

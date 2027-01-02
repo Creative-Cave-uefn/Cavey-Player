@@ -40,6 +40,7 @@ import 'mobile_system.dart';
 import 'mobile_secret_gate.dart';
 import 'mobile_updater.dart';
 import 'mobile_vps_login.dart';
+import 'mobile_invites.dart';
 
 part 'mobile_motion.dart';
 part 'mobile_player.dart';
